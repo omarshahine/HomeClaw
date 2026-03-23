@@ -340,12 +340,13 @@ The `import-scene` command accepts a JSON file defining a scene and its actions:
 }
 ```
 
-The `assign-rooms` command accepts a JSON file mapping accessories to rooms:
+The `assign-rooms` command accepts a JSON file mapping accessories to rooms. Use `uuid` for precise matching when multiple accessories share the same name (e.g., fan + light from a ceiling fan):
 
 ```json
 {
   "assignments": [
     {"accessory": "Kitchen Light", "room": "Kitchen"},
+    {"uuid": "00000000-0000-5000-8000-000000000001", "room": "Front Door"},
     {"accessory": "Desk Lamp", "room": "Office"}
   ]
 }
