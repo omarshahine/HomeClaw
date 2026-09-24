@@ -138,7 +138,7 @@ struct FormatSceneReferencesTests {
                 ["id": "A", "name": "5CE9E000-0000-4000-8000-0000000000D3", "action_count": 2, "hidden": true]
             ]
         ]
-        #expect(formatSceneReferences(auto) == "5CE9E000-0000-4000-8000-0000000000D3 (hidden)")
+        #expect(formatSceneReferences(auto) == "5CE9E000-0000-4000-8000-0000000000D3 (A) (hidden)")
     }
 
     @Test("falls back to legacy scenes name array")
