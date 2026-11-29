@@ -283,6 +283,100 @@ final class SocketServer: @unchecked Sendable {
     /// - Throws: `WeekdaysArgError` if the arg is present but not an array,
     ///   contains a non-Int / non-Int-parseable-String element, contains an
     ///   `NSNumber`-bool, or contains an element outside `1...7`.
+    struct StandaloneCreateArgError: Error {
+        let message: String
+    }
+
+    /// Action source and predicate arguments shared by `create_time_automation`
+    /// and `create_presence_automation`.
+    struct StandaloneCreateArgs {
+        let sceneID: String?
+        let actions: [[String: String]]?
+        let weekdays: [Int]
+        let conditions: [[String: String]]
+        let timeConditions: [TimeCondition]
+        let durationSeconds: Int?
+    }
+
+    /// Strictly parse the shared arguments of the standalone-event create
+    /// commands. Every failure carries the exact socket error text.
+    static func parseStandaloneCreateArgs(_ args: [String: Any]) throws -> StandaloneCreateArgs {
+        let sceneID = args["scene_id"] as? String
+        // Strict parse: see `create_automation` for the rationale (distinguish
+        // absent from present-but-malformed so the "Either 'scene_id' or 'actions'…"
+        // error is reserved for the genuinely-missing case).
+        let actions: [[String: String]]?
+        do {
+            actions = try Self.parseAccessoryRowsArg(args["actions"], fieldName: "actions")
+        } catch let err as AccessoryRowsArgError {
+            throw StandaloneCreateArgError(message: err.message)
+        }
+        guard sceneID != nil || (actions != nil && !actions!.isEmpty) else {
+            throw StandaloneCreateArgError(message: "Either 'scene_id' or 'actions' array is required")
+        }
+        let weekdays: [Int]
+        do {
+            weekdays = try Self.parseWeekdaysArg(args["weekdays"])
+        } catch let err as WeekdaysArgError {
+            throw StandaloneCreateArgError(message: err.message)
+        }
+        let conditions: [[String: String]]
+        do {
+            conditions = try Self.parseAccessoryRowsArg(args["conditions"], fieldName: "conditions") ?? []
+        } catch let err as AccessoryRowsArgError {
+            throw StandaloneCreateArgError(message: err.message)
+        }
+        let timeAfterRaw: [String]
+        let timeBeforeRaw: [String]
+        do {
+            timeAfterRaw = try Self.parseStringArrayArg(args["time_after"], fieldName: "time_after")
+            timeBeforeRaw = try Self.parseStringArrayArg(args["time_before"], fieldName: "time_before")
+        } catch let err as StringArrayArgError {
+            throw StandaloneCreateArgError(message: err.message)
+        }
+        var timeConditions: [TimeCondition] = []
+        for raw in timeAfterRaw {
+            guard let tc = TimeCondition.parse(raw, relation: .after) else {
+                throw StandaloneCreateArgError(message: "Invalid 'time_after' value '\(raw)'. Use a clock time 'HH:MM' (zero-padded, e.g. '07:00') or sunrise/sunset with optional ±N minutes (e.g. 'sunset-30').")
+            }
+            timeConditions.append(tc)
+        }
+        for raw in timeBeforeRaw {
+            guard let tc = TimeCondition.parse(raw, relation: .before) else {
+                throw StandaloneCreateArgError(message: "Invalid 'time_before' value '\(raw)'. Use a clock time 'HH:MM' (zero-padded, e.g. '20:30') or sunrise/sunset with optional ±N minutes (e.g. 'sunrise+15').")
+            }
+            timeConditions.append(tc)
+        }
+        // Mirror the e6ffa1b validation pattern: distinguish absent from unparseable,
+        // and reject NSNumber-bool (`true`/`false` in JSON would otherwise become 1/0).
+        let durationSeconds: Int?
+        if let raw = args["duration_seconds"] {
+            let isBool: Bool = {
+                guard let nsNum = raw as? NSNumber else { return false }
+                return CFGetTypeID(nsNum) == CFBooleanGetTypeID()
+            }()
+            let parsed: Int? = isBool
+                ? nil
+                : ((raw as? Int) ?? (raw as? String).flatMap(Int.init))
+            guard let parsed, (1...86400).contains(parsed) else {
+                throw StandaloneCreateArgError(message:
+                    "'duration_seconds' must be a positive integer between 1 and 86400 (24 hours)"
+                )
+            }
+            durationSeconds = parsed
+        } else {
+            durationSeconds = nil
+        }
+        return StandaloneCreateArgs(
+            sceneID: sceneID,
+            actions: actions,
+            weekdays: weekdays,
+            conditions: conditions,
+            timeConditions: timeConditions,
+            durationSeconds: durationSeconds
+        )
+    }
+
     fileprivate static func parseWeekdaysArg(_ raw: Any?) throws -> [Int] {
         guard let raw else { return [] }
         guard let array = raw as? [Any] else {
@@ -1358,84 +1452,57 @@ final class SocketServer: @unchecked Sendable {
                 } catch let err as TimeSpec.ParseError {
                     return encodeResponse(success: false, error: "Invalid 'time' argument: \(err.message)")
                 }
-                let sceneID = args["scene_id"] as? String
-                // Strict parse: see `create_automation` for the rationale (distinguish
-                // absent from present-but-malformed so the "Either 'scene_id' or 'actions'…"
-                // error is reserved for the genuinely-missing case).
-                let actions: [[String: String]]?
+                let parsed: StandaloneCreateArgs
                 do {
-                    actions = try Self.parseAccessoryRowsArg(args["actions"], fieldName: "actions")
-                } catch let err as AccessoryRowsArgError {
+                    parsed = try Self.parseStandaloneCreateArgs(args)
+                } catch let err as StandaloneCreateArgError {
                     return encodeResponse(success: false, error: err.message)
-                }
-                guard sceneID != nil || (actions != nil && !actions!.isEmpty) else {
-                    return encodeResponse(success: false, error: "Either 'scene_id' or 'actions' array is required")
-                }
-                let weekdays: [Int]
-                do {
-                    weekdays = try Self.parseWeekdaysArg(args["weekdays"])
-                } catch let err as WeekdaysArgError {
-                    return encodeResponse(success: false, error: err.message)
-                }
-                let conditions: [[String: String]]
-                do {
-                    conditions = try Self.parseAccessoryRowsArg(args["conditions"], fieldName: "conditions") ?? []
-                } catch let err as AccessoryRowsArgError {
-                    return encodeResponse(success: false, error: err.message)
-                }
-                let timeAfterRaw: [String]
-                let timeBeforeRaw: [String]
-                do {
-                    timeAfterRaw = try Self.parseStringArrayArg(args["time_after"], fieldName: "time_after")
-                    timeBeforeRaw = try Self.parseStringArrayArg(args["time_before"], fieldName: "time_before")
-                } catch let err as StringArrayArgError {
-                    return encodeResponse(success: false, error: err.message)
-                }
-                var timeConditions: [TimeCondition] = []
-                for raw in timeAfterRaw {
-                    guard let tc = TimeCondition.parse(raw, relation: .after) else {
-                        return encodeResponse(success: false,
-                            error: "Invalid 'time_after' value '\(raw)'. Use a clock time 'HH:MM' (zero-padded, e.g. '07:00') or sunrise/sunset with optional ±N minutes (e.g. 'sunset-30').")
-                    }
-                    timeConditions.append(tc)
-                }
-                for raw in timeBeforeRaw {
-                    guard let tc = TimeCondition.parse(raw, relation: .before) else {
-                        return encodeResponse(success: false,
-                            error: "Invalid 'time_before' value '\(raw)'. Use a clock time 'HH:MM' (zero-padded, e.g. '20:30') or sunrise/sunset with optional ±N minutes (e.g. 'sunrise+15').")
-                    }
-                    timeConditions.append(tc)
-                }
-                // Mirror the e6ffa1b validation pattern: distinguish absent from unparseable,
-                // and reject NSNumber-bool (`true`/`false` in JSON would otherwise become 1/0).
-                let durationSeconds: Int?
-                if let raw = args["duration_seconds"] {
-                    let isBool: Bool = {
-                        guard let nsNum = raw as? NSNumber else { return false }
-                        return CFGetTypeID(nsNum) == CFBooleanGetTypeID()
-                    }()
-                    let parsed: Int? = isBool
-                        ? nil
-                        : ((raw as? Int) ?? (raw as? String).flatMap(Int.init))
-                    guard let parsed, (1...86400).contains(parsed) else {
-                        return encodeResponse(
-                            success: false,
-                            error: "'duration_seconds' must be a positive integer between 1 and 86400 (24 hours)"
-                        )
-                    }
-                    durationSeconds = parsed
-                } else {
-                    durationSeconds = nil
                 }
                 result = try await hk.createTimeAutomation(
                     name: name,
                     time: time,
-                    weekdays: weekdays,
-                    conditions: conditions,
-                    timeConditions: timeConditions,
-                    durationSeconds: durationSeconds,
-                    sceneID: sceneID,
-                    actions: actions,
+                    weekdays: parsed.weekdays,
+                    conditions: parsed.conditions,
+                    timeConditions: parsed.timeConditions,
+                    durationSeconds: parsed.durationSeconds,
+                    sceneID: parsed.sceneID,
+                    actions: parsed.actions,
+                    homeID: args["home_id"] as? String,
+                    dryRun: parseBool(args, key: "dry_run")
+                )
+
+            case "create_presence_automation":
+                guard let name = args["name"] as? String, !name.trimmingCharacters(in: .whitespaces).isEmpty else {
+                    return encodeResponse(success: false, error: "Missing or empty 'name' argument")
+                }
+                guard let rawEvent = args["presence_event"] as? String, !rawEvent.trimmingCharacters(in: .whitespaces).isEmpty else {
+                    return encodeResponse(success: false,
+                        error: "Missing or empty 'presence_event' argument. Use one of: \(PresenceSpec.eventVocabulary).")
+                }
+                if let rawUsers = args["presence_users"], !(rawUsers is String) {
+                    return encodeResponse(success: false, error: "'presence_users' must be a string: 'home' or 'current'")
+                }
+                let presence: PresenceSpec
+                do {
+                    presence = try PresenceSpec.parse(event: rawEvent, users: args["presence_users"] as? String)
+                } catch let err as PresenceSpec.ParseError {
+                    return encodeResponse(success: false, error: err.message)
+                }
+                let parsed: StandaloneCreateArgs
+                do {
+                    parsed = try Self.parseStandaloneCreateArgs(args)
+                } catch let err as StandaloneCreateArgError {
+                    return encodeResponse(success: false, error: err.message)
+                }
+                result = try await hk.createPresenceAutomation(
+                    name: name,
+                    presence: presence,
+                    weekdays: parsed.weekdays,
+                    conditions: parsed.conditions,
+                    timeConditions: parsed.timeConditions,
+                    durationSeconds: parsed.durationSeconds,
+                    sceneID: parsed.sceneID,
+                    actions: parsed.actions,
                     homeID: args["home_id"] as? String,
                     dryRun: parseBool(args, key: "dry_run")
                 )

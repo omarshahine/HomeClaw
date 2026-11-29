@@ -17,7 +17,7 @@ and **22 new `isDemoMode` branches** were added to `HomeKitManager` so the previ
 HomeKit-only commands work end-to-end against deterministic data: scene get/import/
 update/delete, room create/rename/remove + assign, accessory rename/remove, zone
 create/remove + room membership, search, device-map, and all 8 automation commands
-(list/get/create/create-time/delete/enable/disable/rewire/add-condition). Every branch
+(list/get/create/create-time/create-presence/delete/enable/disable/rewire/add-condition). Every branch
 is gated behind `isDemoMode`, so production behavior is untouched. Verified two ways:
 (1) the Catalyst app compiles clean under Swift 6 strict concurrency with the new
 branches; (2) a standalone harness drives the `DemoFixtures` model through 47
@@ -127,6 +127,7 @@ Legend: ✅ has test · 🅿️ parse-only today · ⬜ none today · → target
 | `automations get` | `get_automation` | ⬜ | L1 + L3 | add automation fixtures |
 | `automations create` | `create_automation` | ⬜ | L1 + L3 | add automation CRUD |
 | `automations create-time` | `create_time_automation` | 🅿️✅ | + L3 | add automation CRUD |
+| `automations create-presence` | `create_presence_automation` | 🅿️✅ | + L3 | demo `createPresenceAutomation` exists; live path needs L3 |
 | `automations add-condition` | `add_automation_condition` | 🅿️✅ | + L3 | add automation CRUD |
 | `automations edit` | `edit_automation` | 🅿️✅ | + L3 | demo `editAutomation` exists; live path needs L3 |
 | `automations delete/enable/disable/rewire` | `*_automation` | ⬜ | L1 + L3 | add automation CRUD |
