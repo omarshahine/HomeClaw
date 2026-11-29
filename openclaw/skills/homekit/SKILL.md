@@ -149,6 +149,17 @@ homeclaw-cli automations create --name "Movie Mode" \
 # Use --service-index for multi-button accessories (e.g., Aqara in fast mode); this picks the TRIGGER button
 # Note: inline actions create a visible scene (Apple uses a private API for hidden ones)
 
+# Presence triggers: when people arrive or leave home (like the Home app's
+# "People Arrive" / "People Leave"). Same --scene/--action/--condition/--time-*/--days/
+# --duration options as create. Preview with --dry-run and show the user first.
+homeclaw-cli automations create-presence --name "Welcome Home" --event anyone-arrives \
+  --action "<vacation-water-uuid>:power:false" --action "<smart-away-uuid>:power:false" \
+  --condition "<vacation-water-uuid>:power:true" --dry-run
+# --event: arrives (anyone-arrives), leaves (anyone-leaves), first-arrives, last-leaves
+# --users: home (default, anyone in the home) or current (only you; arrives/leaves only)
+# Needs location turned on for the home in the Home app; location/permission errors say what to change.
+# Over MCP: homekit_automations action=create_presence with presence_event / presence_users.
+
 # Threshold conditions: a condition compares with == by default; ordered comparisons
 # (<, <=, >, >=, !=, or mnemonics lt/lte/gt/gte/eq/ne) go in the value prefix, the JSON
 # row's "operator" key, or --operator on add-condition. All three are equivalent:

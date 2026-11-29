@@ -197,3 +197,52 @@ test('retarget_event rejects missing/ambiguous selectors and malformed apply bef
   await assert.rejects(handleAutomations({...append,event_id:eventUUID},send));
   assert.equal(calls.length,0);
 });
+
+// Presence triggers: create_presence forwards the event/users pair verbatim so
+// SocketServer's PresenceSpec owns the vocabulary, plus the shared predicates.
+test('create_presence forwards presence fields, conditions and dry_run', async () => {
+  const { calls, send } = fakeSend();
+  await handleAutomations({
+    action: 'create_presence',
+    name: 'Welcome Home',
+    presence_event: 'anyone_arrives',
+    presence_users: 'home',
+    actions: [{ accessory: 'Vacation Water Mode', property: 'power', value: 'false' }],
+    conditions: [{ accessory: 'Vacation Water Mode', property: 'power', value: 'true' }],
+    dry_run: true,
+  }, send);
+  assert.equal(calls.length, 1);
+  const [command, args] = calls[0];
+  assert.equal(command, 'create_presence_automation');
+  assert.equal(args.presence_event, 'anyone_arrives');
+  assert.equal(args.presence_users, 'home');
+  assert.equal(args.conditions.length, 1);
+  assert.equal(args.dry_run, 'true');
+});
+
+test('create_presence omits presence_users when absent', async () => {
+  const { calls, send } = fakeSend();
+  await handleAutomations({ action: 'create_presence', name: 'Bye', presence_event: 'last_leaves', scene_id: 'Away' }, send);
+  assert.ok(!Object.prototype.hasOwnProperty.call(calls[0][1], 'presence_users'));
+  assert.equal(calls[0][1].scene_id, 'Away');
+});
+
+test('create_presence requires presence_event and an action source', async () => {
+  const { send } = fakeSend();
+  await assert.rejects(handleAutomations({ action: 'create_presence', name: 'X', scene_id: 'S' }, send), /presence_event is required/);
+  await assert.rejects(handleAutomations({ action: 'create_presence', name: 'X', presence_event: 'arrives' }, send), /scene_id or actions/);
+});
+
+// Greptile #206: a malformed predicate must reach the strict socket parser, not vanish.
+test('create_presence forwards malformed predicates so the socket can refuse them', async () => {
+  const { calls, send } = fakeSend();
+  await handleAutomations({
+    action: 'create_presence', name: 'X', presence_event: 'arrives', scene_id: 'S',
+    time_after: 'sunset', weekdays: 'mon', conditions: { accessory: 'A' }, time_before: [],
+  }, send);
+  const [, args] = calls[0];
+  assert.equal(args.time_after, 'sunset');
+  assert.equal(args.weekdays, 'mon');
+  assert.deepEqual(args.conditions, { accessory: 'A' });
+  assert.ok(!Object.prototype.hasOwnProperty.call(args, 'time_before'), 'empty arrays still mean "none"');
+});

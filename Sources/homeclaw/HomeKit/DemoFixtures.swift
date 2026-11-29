@@ -556,6 +556,49 @@ enum DemoFixtures {
         return auto.createResult(dryRun: dryRun)
     }
 
+    /// Create a presence automation ("when anyone arrives", ...).
+    @MainActor
+    static func createPresenceAutomation(
+        name: String,
+        presence: PresenceSpec,
+        sceneName: String?,
+        actions: [[String: String]]?,
+        conditions: [[String: String]],
+        timeAfter: [String],
+        timeBefore: [String],
+        weekdays: [Int],
+        weekdaysAutoFilled: Bool,
+        durationSeconds: Int?,
+        dryRun: Bool
+    ) -> [String: Any] {
+        let auto = DemoAutomation(
+            id: UUID().uuidString,
+            name: name,
+            enabled: true,
+            triggerType: "presence",
+            accessoryName: nil,
+            pressType: nil,
+            serviceIndex: nil,
+            characteristic: nil,
+            triggerValue: nil,
+            time: nil,
+            inlineActions: sceneName == nil,
+            actions: actions ?? [],
+            sceneName: sceneName,
+            conditions: conditions,
+            timeAfter: timeAfter,
+            timeBefore: timeBefore,
+            weekdays: weekdays,
+            weekdaysAutoFilled: weekdaysAutoFilled,
+            durationSeconds: durationSeconds,
+            presenceEvent: presence.event.rawValue,
+            presenceUsers: presence.users.rawValue,
+            presenceSummary: presence.summary
+        )
+        if !dryRun { automations.append(auto) }
+        return auto.createResult(dryRun: dryRun)
+    }
+
     @MainActor
     static func deleteAutomation(id: String, dryRun: Bool) throws -> [String: Any]? {
         guard let idx = try automationIndex(for: id) else { return nil }
@@ -1051,7 +1094,7 @@ enum DemoFixtures {
         let id: String
         var name: String
         var enabled: Bool
-        var triggerType: String   // "button" | "characteristic" | "time"
+        var triggerType: String   // "button" | "characteristic" | "time" | "presence"
         var accessoryName: String?
         var pressType: String?
         var serviceIndex: Int?
@@ -1067,6 +1110,10 @@ enum DemoFixtures {
         var weekdays: [Int]
         var weekdaysAutoFilled: Bool
         var durationSeconds: Int?
+        /// Presence trigger fields (`triggerType == "presence"` only).
+        var presenceEvent: String? = nil
+        var presenceUsers: String? = nil
+        var presenceSummary: String? = nil
         /// Scenes attached via `rewire` on top of the original target.
         var extraSceneNames: [String] = []
 
@@ -1086,6 +1133,7 @@ enum DemoFixtures {
         private var eventSummary: String {
             switch triggerType {
             case "time": return "at \(time ?? "?")"
+            case "presence": return presenceSummary ?? "on presence change"
             case "characteristic": return "\(accessoryName ?? "?") \(characteristic ?? "?") = \(triggerValue ?? "?")"
             default: return "\(accessoryName ?? "?") \(pressType ?? "single") press"
             }
@@ -1129,6 +1177,8 @@ enum DemoFixtures {
             switch triggerType {
             case "time":
                 events.append(["accessory": "Time", "press_type": time ?? "?"])
+            case "presence":
+                events.append(["type": "presence", "trigger_type": "presence", "summary": presenceSummary ?? "on presence change"])
             case "characteristic":
                 events.append(["accessory": accessoryName ?? "?", "press_type": "\(characteristic ?? "?") = \(triggerValue ?? "?")"])
             default:
@@ -1167,6 +1217,10 @@ enum DemoFixtures {
             case "characteristic":
                 result["characteristic"] = characteristic
                 result["trigger_value"] = triggerValue
+            case "presence":
+                result["presence_event"] = presenceEvent
+                result["presence_users"] = presenceUsers
+                result["event_summary"] = presenceSummary
             default:
                 break
             }

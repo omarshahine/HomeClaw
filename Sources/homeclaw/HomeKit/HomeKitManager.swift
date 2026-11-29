@@ -2329,17 +2329,132 @@ final class HomeKitManager: NSObject, Observable {
             throw ControlError.invalidArgument(err.message)
         }
 
-        // Resolve conditions up-front (shared with createAutomation).
-        let (resolvedConditions, conditionWarnings) = try resolveConditions(conditions, in: home)
-        // Ambiguous-service warnings from condition and action rows (#87).
-        var rowWarnings = conditionWarnings
+        // Derive the read-side trigger_type tag to match what
+        // `AccessoryModel.automationSummary` will render on subsequent list/get.
+        let triggerTypeTag: String
+        switch timeSpec {
+        case .calendar: triggerTypeTag = "calendar"
+        case .significantTime: triggerTypeTag = "significant_time"
+        }
 
         // iOS 15+ marks time-conditional automations without weekday gating as
         // "unreliable", and that warning applies just as strongly when the
         // trigger event IS itself a time-of-day fire — the OS treats `endEvent`,
         // `recurrences`, and predicate-gated time windows the same way. Auto-fill
         // all 7 days when no `--days` was provided so the trigger actually fires.
-        let weekdaysAutoFilled = weekdays.isEmpty
+        return try await createStandaloneEventAutomation(
+            name: name,
+            home: home,
+            triggerEvent: timeSpec.makeEvent(),
+            triggerFields: ["trigger_type": triggerTypeTag, "time": timeSpec.canonicalString],
+            weekdays: weekdays,
+            weekdaysAutoFilled: weekdays.isEmpty,
+            conditions: conditions,
+            timeConditions: timeConditions,
+            durationSeconds: durationSeconds,
+            sceneID: sceneID,
+            actions: actions,
+            dryRun: dryRun,
+            logDescription: "time automation '\(name)': \(timeSpec.canonicalString)"
+        )
+    }
+
+    /// Create a presence automation: an `HMPresenceEvent` ("when anyone arrives",
+    /// "when the last person leaves", ...) as the trigger event, with the same
+    /// action sources and predicate vocabulary as `createTimeAutomation`.
+    ///
+    /// Weekday auto-fill follows `createAutomation`, not `createTimeAutomation`:
+    /// the trigger event is not time-of-day, so the gate is only auto-filled when
+    /// explicit time conditions (`time_after` / `time_before`) are present.
+    ///
+    /// HomeKit evaluates presence on the home hub from the residents' devices, so
+    /// the home needs location turned on. `PresenceSpec.describeTriggerError`
+    /// turns the location and permission failures into actionable messages.
+    func createPresenceAutomation(
+        name: String,
+        presence: PresenceSpec,
+        weekdays: [Int] = [],
+        conditions: [[String: String]] = [],
+        timeConditions: [TimeCondition] = [],
+        durationSeconds: Int? = nil,
+        sceneID: String? = nil,
+        actions: [[String: String]]? = nil,
+        homeID: String? = nil,
+        dryRun: Bool = false
+    ) async throws -> [String: Any] {
+        await waitForReady()
+        try Self.validateConditionRowShapes(conditions)
+        let weekdaysAutoFilled = !timeConditions.isEmpty && weekdays.isEmpty
+        if Self.isDemoMode {
+            let echoes = Self.timeEchoes(timeConditions)
+            return DemoFixtures.createPresenceAutomation(
+                name: name,
+                presence: presence,
+                sceneName: sceneID,
+                actions: actions,
+                conditions: Self.normalizedConditionRows(conditions),
+                timeAfter: echoes.after,
+                timeBefore: echoes.before,
+                weekdays: weekdaysAutoFilled ? [1, 2, 3, 4, 5, 6, 7] : weekdays,
+                weekdaysAutoFilled: weekdaysAutoFilled,
+                durationSeconds: durationSeconds,
+                dryRun: dryRun
+            )
+        }
+        let home = try resolveHome(homeID: homeID)
+        return try await createStandaloneEventAutomation(
+            name: name,
+            home: home,
+            triggerEvent: presence.makeEvent(),
+            triggerFields: [
+                "trigger_type": "presence",
+                "presence_event": presence.event.rawValue,
+                "presence_users": presence.users.rawValue,
+                "event_summary": presence.summary,
+            ],
+            weekdays: weekdays,
+            weekdaysAutoFilled: weekdaysAutoFilled,
+            conditions: conditions,
+            timeConditions: timeConditions,
+            durationSeconds: durationSeconds,
+            sceneID: sceneID,
+            actions: actions,
+            dryRun: dryRun,
+            logDescription: "presence automation '\(name)': \(presence.summary)",
+            mapTriggerError: PresenceSpec.describeTriggerError
+        )
+    }
+
+    /// Shared tail of `createTimeAutomation` and `createPresenceAutomation`: both
+    /// build a standalone `HMEventTrigger` around one non-accessory event (a time of
+    /// day or a presence change) with the same action-source, predicate, weekday,
+    /// duration and cleanup handling. `triggerFields` (trigger_type plus the
+    /// event's own echo keys) are merged into the dry-run and success responses.
+    /// `mapTriggerError` rewrites an `addTrigger` failure, e.g. into a presence
+    /// specific location/authorization message.
+    fileprivate func createStandaloneEventAutomation(
+        name: String,
+        home: HMHome,
+        triggerEvent: HMEvent,
+        triggerFields: [String: Any],
+        weekdays: [Int],
+        weekdaysAutoFilled: Bool,
+        conditions: [[String: String]],
+        timeConditions: [TimeCondition],
+        durationSeconds: Int?,
+        sceneID: String?,
+        actions: [[String: String]]?,
+        dryRun: Bool,
+        logDescription: String,
+        mapTriggerError: (Error) -> Error = { $0 }
+    ) async throws -> [String: Any] {
+        // Resolve conditions up-front (shared with createAutomation).
+        let (resolvedConditions, conditionWarnings) = try resolveConditions(conditions, in: home)
+        // Ambiguous-service warnings from condition and action rows (#87).
+        var rowWarnings = conditionWarnings
+
+        // The caller decides whether to auto-fill (see `createTimeAutomation` and
+        // `createPresenceAutomation`); an auto-filled gate is all seven days.
         let effectiveWeekdays: [Int] = weekdaysAutoFilled ? [1, 2, 3, 4, 5, 6, 7] : weekdays
 
         // Echo conditions / time conditions back to the caller, identical shape to createAutomation.
@@ -2354,16 +2469,8 @@ final class HomeKitManager: NSObject, Observable {
         }
         let (timeAfterEcho, timeBeforeEcho) = Self.timeEchoes(timeConditions)
 
-        // Derive the read-side trigger_type tag to match what
-        // `AccessoryModel.automationSummary` will render on subsequent list/get.
-        let triggerTypeTag: String
-        switch timeSpec {
-        case .calendar: triggerTypeTag = "calendar"
-        case .significantTime: triggerTypeTag = "significant_time"
-        }
-
         let attachPredicateFields: ([String: Any]) -> [String: Any] = { existing in
-            var r = existing
+            var r = existing.merging(triggerFields) { current, _ in current }
             if !effectiveWeekdays.isEmpty { r["weekdays"] = effectiveWeekdays }
             if weekdaysAutoFilled { r["weekdays_auto_filled"] = true }
             if !conditionsEcho.isEmpty { r["conditions"] = conditionsEcho }
@@ -2387,8 +2494,6 @@ final class HomeKitManager: NSObject, Observable {
                     "inline_actions": true,
                     "name": name,
                     "home": home.name,
-                    "trigger_type": triggerTypeTag,
-                    "time": timeSpec.canonicalString,
                     "action_count": resolvedActions.count,
                     "actions": resolvedActions.map { action in
                         AccessoryModel.addingServiceSelector(to: [
@@ -2452,8 +2557,6 @@ final class HomeKitManager: NSObject, Observable {
                     "dry_run": true,
                     "name": name,
                     "home": home.name,
-                    "trigger_type": triggerTypeTag,
-                    "time": timeSpec.canonicalString,
                     "scene": existingSet.name,
                 ]
                 if let durationSeconds { result["duration_seconds"] = durationSeconds }
@@ -2468,7 +2571,6 @@ final class HomeKitManager: NSObject, Observable {
 
         // Build the complete trigger before adding it to the home. Weekday gates
         // belong in `recurrences`; the remaining conditions belong in `predicate`.
-        let triggerEvent = timeSpec.makeEvent()
         let triggerPredicate = buildCombinedPredicate(
             existing: nil,
             resolvedConditions: resolvedConditions,
@@ -2501,7 +2603,7 @@ final class HomeKitManager: NSObject, Observable {
                     }
                 }
             }
-            throw error
+            throw mapTriggerError(error)
         }
 
         // Step 1b: optional HMDurationEvent.
@@ -2536,13 +2638,11 @@ final class HomeKitManager: NSObject, Observable {
         }
 
         let actionLabel = isInlineActionSet ? "\(actionSet.actions.count) inline action(s)" : actionSet.name
-        AppLogger.homekit.info("[\(home.name)] Created time automation '\(name)': \(timeSpec.canonicalString) → \(actionLabel)")
+        AppLogger.homekit.info("[\(home.name)] Created \(logDescription) → \(actionLabel)")
         var result: [String: Any] = [
             "id": trigger.uniqueIdentifier.uuidString,
             "name": name,
             "home": home.name,
-            "trigger_type": triggerTypeTag,
-            "time": timeSpec.canonicalString,
             "enabled": true,
             "dry_run": false,
             "action_count": actionSet.actions.count,

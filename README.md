@@ -304,6 +304,17 @@ homeclaw-cli automations create --name "Table Light Off" \
   --accessory "Dining Button" --press single \
   --action-json '{"accessory":"<uuid>","property":"power","value":"false","service_index":2}'
 
+# Presence: fire when people arrive or leave home (HMPresenceEvent)
+# --event arrives | leaves | first-arrives | last-leaves (aliases anyone-arrives, anyone-leaves)
+# --users home (anyone in the home, default) | current (only you; arrives/leaves only)
+homeclaw-cli automations create-presence --name "Welcome Home" \
+  --event anyone-arrives \
+  --action "Vacation Water Mode:power:false" \
+  --action "Lutron Smart Away:power:false" \
+  --condition "Vacation Water Mode:power:true" --dry-run
+homeclaw-cli automations create-presence --name "Away Lights" \
+  --event last-leaves --time-after sunset --scene "Away"
+
 homeclaw-cli automations delete "<name-or-uuid>"             # Delete automation
 homeclaw-cli automations enable "<name-or-uuid>"             # Enable
 homeclaw-cli automations disable "<name-or-uuid>"            # Disable
