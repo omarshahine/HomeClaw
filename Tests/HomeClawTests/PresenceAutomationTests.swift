@@ -86,6 +86,10 @@ final class PresenceAutomationTests: XCTestCase {
         XCTAssertThrowsError(try SocketServer.parseStandaloneCreateArgs([:]), "needs scene_id or actions")
         XCTAssertThrowsError(try SocketServer.parseStandaloneCreateArgs(["scene_id": "S", "duration_seconds": true]))
         XCTAssertThrowsError(try SocketServer.parseStandaloneCreateArgs(["scene_id": "S", "time_before": ["6:30"]]))
+        // Greptile #206: non-array predicates are refused, never dropped.
+        XCTAssertThrowsError(try SocketServer.parseStandaloneCreateArgs(["scene_id": "S", "time_after": "sunset"]))
+        XCTAssertThrowsError(try SocketServer.parseStandaloneCreateArgs(["scene_id": "S", "weekdays": "mon"]))
+        XCTAssertThrowsError(try SocketServer.parseStandaloneCreateArgs(["scene_id": "S", "conditions": ["accessory": "A"]]))
     }
 
     func testDemoCreateEchoesPresenceFieldsAndDryRunDoesNotStore() throws {

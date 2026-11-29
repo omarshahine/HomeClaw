@@ -956,7 +956,11 @@ enum ToolHandlers {
                 guard let event = string(args, "presence_event") else { throw HomeKitManager.ControlError.invalidArgument("presence_event is required") }
                 let presence: PresenceSpec
                 do { presence = try PresenceSpec.parse(event: event, users: string(args, "presence_users")) } catch let err as PresenceSpec.ParseError { throw HomeKitManager.ControlError.invalidArgument(err.message) }
-                return try await hk.createPresenceAutomation(name: name, presence: presence, weekdays: weekdays, conditions: conditions, timeConditions: timeConditions, durationSeconds: int(args, "duration_seconds"), sceneID: string(args, "scene_id"), actions: actions, homeID: home, dryRun: dry)
+                // Same strict parser as the socket command, so a malformed predicate
+                // (e.g. time_after as a bare string) is refused instead of dropped.
+                let parsed: SocketServer.StandaloneCreateArgs
+                do { parsed = try SocketServer.parseStandaloneCreateArgs(args) } catch let err as SocketServer.StandaloneCreateArgError { throw HomeKitManager.ControlError.invalidArgument(err.message) }
+                return try await hk.createPresenceAutomation(name: name, presence: presence, weekdays: parsed.weekdays, conditions: parsed.conditions, timeConditions: parsed.timeConditions, durationSeconds: parsed.durationSeconds, sceneID: parsed.sceneID, actions: parsed.actions, homeID: home, dryRun: dry)
             }
             if action == "create_time" {
                 guard let time = string(args, "time") else { throw HomeKitManager.ControlError.invalidArgument("time is required") }

@@ -232,3 +232,17 @@ test('create_presence requires presence_event and an action source', async () =>
   await assert.rejects(handleAutomations({ action: 'create_presence', name: 'X', scene_id: 'S' }, send), /presence_event is required/);
   await assert.rejects(handleAutomations({ action: 'create_presence', name: 'X', presence_event: 'arrives' }, send), /scene_id or actions/);
 });
+
+// Greptile #206: a malformed predicate must reach the strict socket parser, not vanish.
+test('create_presence forwards malformed predicates so the socket can refuse them', async () => {
+  const { calls, send } = fakeSend();
+  await handleAutomations({
+    action: 'create_presence', name: 'X', presence_event: 'arrives', scene_id: 'S',
+    time_after: 'sunset', weekdays: 'mon', conditions: { accessory: 'A' }, time_before: [],
+  }, send);
+  const [, args] = calls[0];
+  assert.equal(args.time_after, 'sunset');
+  assert.equal(args.weekdays, 'mon');
+  assert.deepEqual(args.conditions, { accessory: 'A' });
+  assert.ok(!Object.prototype.hasOwnProperty.call(args, 'time_before'), 'empty arrays still mean "none"');
+});

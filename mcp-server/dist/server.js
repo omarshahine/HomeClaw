@@ -17809,17 +17809,11 @@ async function handleAutomations(args, send = sendCommand) {
       if (args.presence_users != null) socketArgs.presence_users = args.presence_users;
       if (args.scene_id) socketArgs.scene_id = args.scene_id;
       if (args.actions) socketArgs.actions = args.actions;
-      if (Array.isArray(args.weekdays) && args.weekdays.length > 0) {
-        socketArgs.weekdays = args.weekdays;
-      }
-      if (Array.isArray(args.conditions) && args.conditions.length > 0) {
-        socketArgs.conditions = args.conditions;
-      }
-      if (Array.isArray(args.time_after) && args.time_after.length > 0) {
-        socketArgs.time_after = args.time_after;
-      }
-      if (Array.isArray(args.time_before) && args.time_before.length > 0) {
-        socketArgs.time_before = args.time_before;
+      for (const key of ["weekdays", "conditions", "time_after", "time_before"]) {
+        const value = args[key];
+        if (value == null) continue;
+        if (Array.isArray(value) && value.length === 0) continue;
+        socketArgs[key] = value;
       }
       if (args.duration_seconds != null) {
         const d = args.duration_seconds;
