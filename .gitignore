@@ -25,10 +25,10 @@ device-map*.md
 # Node.js
 node_modules/
 
-# Astro site (not in npm workspaces — has its own lock file)
+# Astro site (not in npm workspaces). Its package-lock.json is committed so the
+# deploy workflow can use `npm ci` and cf/wrangler cannot drift apart.
 site/dist/
 site/.astro/
-site/package-lock.json
 
 # AI coding tool directories
 .adal/

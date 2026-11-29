@@ -12,12 +12,12 @@
     "deploy": "astro build && cf-wrangler build && cf deploy --prebuilt"
   },
   "dependencies": {
+    "@tailwindcss/vite": "^4.0.0",
     "astro": "^7.2.10",
-    "tailwindcss": "^4.0.0",
-    "@tailwindcss/vite": "^4.0.0"
+    "tailwindcss": "^4.0.0"
   },
   "devDependencies": {
-    "cf": "1.0.0-beta.18",
-    "wrangler": "^4.0.0"
+    "cf": "1.0.0-rc.6",
+    "wrangler": "4.169.1"
   }
 }
