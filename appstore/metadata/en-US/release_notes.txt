@@ -1,16 +1,5 @@
 New
-- Add another explicit-value trigger to an existing automation without recreating it. The new trigger is an OR alternative; the original conditions and linked actions stay in place.
-- Automation conditions now support numeric thresholds such as less than, at most, greater than and at least, including decimal values, through the CLI and MCP tools.
-- Pick a button or switch: scenes and automations can now target one service on accessories that have several of the same kind, such as a dual relay or a multi-gang switch. Add service_name, service_id or service_index to an action or condition. Scenes read back with the service they use, so you can export and re-import them without losing it. When a row could match more than one service, HomeClaw now tells you instead of quietly picking the first.
-- Edit an automation in place: the new automations edit command changes an automation's name, time, weekdays, conditions, time window or auto-revert without deleting and recreating it. Preview with --dry-run, and HomeClaw checks the result after writing.
-- Replace an accessory: the new automations migrate-actions command plans moving an old accessory's actions in your automations onto its replacement. It shows each change before anything is written. Scenes in your Scenes list can be updated with --apply. Actions built into an automation can only be edited by Apple's Home app, so for those you get step-by-step Home app instructions.
-- Matter details: Matter accessories now show their Matter node ID in list, get, search and device-map, so you can match them to what your network sees.
-- Reachability events: HomeClaw now records when an accessory stops responding and when it comes back. Webhook triggers can opt in to these.
+- Arrival and departure automations: the new automations create-presence command, and the create_presence MCP tool, create Home automations that run when people arrive or leave. For example: when anyone arrives home, turn off Vacation mode. Choose anyone in the home or only you, pick the first arrival or the last departure, add conditions, a time window and days, and preview with --dry-run.
 
-Fixed
-- Multi-channel accessory discovery includes channel names and service selectors in JSON list, search, rooms and device-map results. Search matches channel names and Display As categories; per-channel values are marked last-known.
-- Onboarding keeps Continue visible when choosing among many homes.
-- Menu scenes remain visible when their room has no displayed accessories. Selected Only disables scenes that include excluded or unresolved accessories, and blank scene names have a readable label.
-- Invalid and non-finite numeric comparison values are rejected before an automation is changed.
-- Sunrise and sunset conditions now read back as before or after sunrise or sunset instead of unknown.
-- Updated the bundled MCP SDK and npm to fix security advisories.
+Improved
+- Clear messages when the Home's location or people settings stop an arrival or departure automation from being created.
