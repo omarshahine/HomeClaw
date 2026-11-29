@@ -10,6 +10,7 @@ struct Automations: ParsableCommand {
             GetAutomation.self,
             CreateAutomation.self,
             CreateTimeAutomation.self,
+            CreatePresenceAutomation.self,
             DeleteAutomation.self,
             EnableAutomation.self,
             DisableAutomation.self,
@@ -826,6 +827,229 @@ struct CreateTimeAutomation: ParsableCommand {
             if let durationSeconds = result["duration_seconds"] as? Int {
                 print("  Auto-off: \(CreateAutomation.formatDuration(durationSeconds))")
             }
+        }
+        RowJSON.printWarnings(result)
+    }
+}
+
+// MARK: - Create (presence)
+
+struct CreatePresenceAutomation: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "create-presence",
+        abstract: "Create an automation triggered when people arrive or leave home",
+        discussion: """
+            Creates a HomeKit automation whose trigger event is a presence change
+            (HMPresenceEvent), like the Home app's "People Arrive" and "People Leave"
+            automations.
+
+            --event values:
+              arrives         Every time someone arrives (alias: anyone-arrives)
+              leaves          Every time someone leaves (alias: anyone-leaves)
+              first-arrives   The first person arrives while nobody is home
+              last-leaves     The last person leaves and the home is empty
+
+            --users values:
+              home            Anyone who shares the home (default)
+              current         Only you (the HomeKit user HomeClaw runs as).
+                              Works with arrives and leaves only.
+
+            The predicate flags (--days, --condition, --time-after, --time-before,
+            --duration) compose with --event the same way they do on `create`.
+
+            Presence triggers need location turned on for the home in the Home app,
+            and a home hub. HomeKit errors about location or permissions are shown
+            with the setting to change.
+
+            EXAMPLES
+              # Anyone arrives: turn vacation modes off, only if vacation mode is on
+              homeclaw-cli automations create-presence \\
+                --name "Welcome Home" --event anyone-arrives \\
+                --action "Vacation Water Mode:power:false" \\
+                --action "Lutron Smart Away:power:false" \\
+                --condition "Vacation Water Mode:power:true" \\
+                --dry-run
+
+              # Last person leaves after dark
+              homeclaw-cli automations create-presence \\
+                --name "Away Lights" --event last-leaves \\
+                --time-after sunset --scene "Away"
+            """
+    )
+
+    @Option(name: .long, help: "Name for the automation")
+    var name: String
+
+    @Option(name: .long, help: "Presence event: arrives, leaves, first-arrives, last-leaves (aliases: anyone-arrives, anyone-leaves, every-entry, every-exit, first-entry, last-exit).")
+    var event: String
+
+    @Option(name: .long, help: "Whose presence counts: home (anyone in the home, default) or current (only you; arrives/leaves only).")
+    var users: String?
+
+    @Option(name: .long, help: "Scene name or UUID to trigger (alternative to --action)")
+    var scene: String?
+
+    @Option(name: .long, parsing: .upToNextOption, help: "Inline action as 'accessory:property:value' (repeatable, alternative to --scene). Accessory names with colons are not supported; use --action-json instead.")
+    var action: [String] = []
+
+    @Option(name: .customLong("action-json"), parsing: .singleValue, help: "Inline action as a JSON object (repeatable), for rows the positional form can't express, e.g. one gang of a multi-gang accessory: '{\"accessory\":\"Covelight\",\"property\":\"power\",\"value\":\"false\",\"service_index\":2}'. Keys: accessory, property (or characteristic), value, room, service_name, service_id, service_index.")
+    var actionJSON: [String] = []
+
+    @Option(name: .long, help: "Comma-separated weekdays the automation may fire on: mon,tue,wed,thu,fri,sat,sun (or numeric 1-7 where 1=Sun). When omitted, the automation fires every day.")
+    var days: String?
+
+    @Option(name: .long, parsing: .upToNextOption, help: "Extra characteristic predicate ANDed into the trigger as 'accessory:property:value' (repeatable). Example: 'Vacation Water Mode:power:true'. A leading comparison in the value makes it a threshold: 'Lux Sensor:current_light_level:<30'. Note: accessory names containing colons are not supported via --condition; use --condition-json instead.")
+    var condition: [String] = []
+
+    @Option(name: .customLong("condition-json"), parsing: .singleValue, help: "Condition as a JSON object (repeatable), for rows the positional form can't express. Keys: accessory, property (or characteristic), value, operator (==, !=, <, <=, >, >= or eq/ne/lt/lte/gt/gte), room, service_name, service_id, service_index.")
+    var conditionJSON: [String] = []
+
+    @Option(name: .long, parsing: .upToNextOption, help: "Time predicate (repeatable): trigger only fires after the given time. Format: 'HH:MM' or '<sunrise|sunset>[±N]' where N is minutes. Implies weekday auto-fill if --days is omitted.")
+    var timeAfter: [String] = []
+
+    @Option(name: .long, parsing: .upToNextOption, help: "Time predicate (repeatable): trigger only fires before the given time. Same format as --time-after.")
+    var timeBefore: [String] = []
+
+    @Option(name: .long, help: "Auto-revert the trigger's actions after this many seconds via HMDurationEvent (1-86400).")
+    var duration: Int?
+
+    @Option(name: .long, help: "Home name or UUID (defaults to primary home)")
+    var home: String?
+
+    @Flag(name: .long, help: "Preview changes without creating")
+    var dryRun = false
+
+    @Flag(name: .long, help: "Output raw JSON")
+    var json = false
+
+    /// Canonical wire values for `--event` / `--users`. Mirrors `PresenceSpec.parse`
+    /// in the app (the source of truth the socket re-validates against) but throws
+    /// CLI-shaped errors naming the offending flag.
+    static func canonicalPresence(event rawEvent: String, users rawUsers: String?) throws -> (event: String, users: String) {
+        func normalize(_ raw: String) -> String {
+            raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+                .replacingOccurrences(of: "-", with: "_")
+                .replacingOccurrences(of: " ", with: "_")
+        }
+        let events: [String: String] = [
+            "arrives": "arrives", "anyone_arrives": "arrives", "every_entry": "arrives",
+            "leaves": "leaves", "anyone_leaves": "leaves", "every_exit": "leaves",
+            "first_arrives": "first_arrives", "first_entry": "first_arrives",
+            "last_leaves": "last_leaves", "last_exit": "last_leaves",
+        ]
+        let userTypes: [String: String] = [
+            "home": "home", "home_users": "home", "anyone": "home", "everyone": "home",
+            "current": "current", "current_user": "current", "me": "current",
+        ]
+        let eventKey = normalize(rawEvent)
+        guard let event = events[eventKey] else {
+            throw ValidationError("Invalid --event '\(rawEvent)'. Use arrives, leaves, first-arrives, or last-leaves (aliases: anyone-arrives, anyone-leaves).")
+        }
+        let usersKey = rawUsers.map(normalize) ?? ""
+        let users: String
+        if usersKey.isEmpty {
+            users = "home"
+        } else if let parsed = userTypes[usersKey] {
+            users = parsed
+        } else {
+            throw ValidationError("Invalid --users '\(rawUsers ?? "")'. Use home (anyone in the home) or current (only you).")
+        }
+        if users == "current" {
+            if event == "first_arrives" || event == "last_leaves" {
+                throw ValidationError("--event \(rawEvent) needs --users home: first/last only make sense across several people. For just you, use --event arrives or leaves.")
+            }
+            if eventKey.hasPrefix("anyone_") {
+                throw ValidationError("--event \(rawEvent) means anyone in the home, which contradicts --users current. Use --event arrives or leaves.")
+            }
+        }
+        return (event, users)
+    }
+
+    /// Socket arguments for this invocation. Split out of `run()` so tests can
+    /// check the mapping without a running app.
+    func socketArgs() throws -> [String: Any] {
+        try CreateAutomation.validateActionSource(scene: scene, action: action, actionJSON: actionJSON)
+        let presence = try Self.canonicalPresence(event: event, users: users)
+
+        var args: [String: Any] = [
+            "name": name,
+            "presence_event": presence.event,
+            "presence_users": presence.users,
+            "dry_run": dryRun,
+        ]
+
+        if let scene {
+            args["scene_id"] = scene
+        } else {
+            args["actions"] = try CreateAutomation.rows(positional: action, json: actionJSON, flag: "--action-json", parse: CreateAutomation.parseActionRow)
+        }
+        if let days {
+            args["weekdays"] = try CreateAutomation.parseWeekdays(days)
+        }
+        if !condition.isEmpty || !conditionJSON.isEmpty {
+            args["conditions"] = try CreateAutomation.rows(positional: condition, json: conditionJSON, flag: "--condition-json", parse: CreateAutomation.parseConditionRow)
+        }
+        if !timeAfter.isEmpty {
+            args["time_after"] = try timeAfter.map { try CreateAutomation.validateTimeSpec($0, flag: "--time-after") }
+        }
+        if !timeBefore.isEmpty {
+            args["time_before"] = try timeBefore.map { try CreateAutomation.validateTimeSpec($0, flag: "--time-before") }
+        }
+        if let duration {
+            guard (1...86400).contains(duration) else {
+                throw ValidationError("--duration must be a positive integer between 1 and 86400 (24 hours)")
+            }
+            args["duration_seconds"] = duration
+        }
+        if let home { args["home_id"] = home }
+        return args
+    }
+
+    func run() throws {
+        let args = try socketArgs()
+        let response = try SocketClient.sendAny(command: "create_presence_automation", args: args)
+
+        guard response.success else {
+            throw CommandFailure(response.error ?? "Unknown error")
+        }
+
+        if shouldOutputJSON(json) {
+            printJSON(response.data?.value)
+            return
+        }
+
+        guard let result = response.data?.value as? [String: Any] else {
+            print("Done.")
+            return
+        }
+
+        let autoName = result["name"] as? String ?? name
+        let trigger = result["event_summary"] as? String ?? (args["presence_event"] as? String ?? event)
+        let actionCount = result["action_count"] as? Int
+        let isInline = result["inline_actions"] as? Bool ?? false
+
+        if result["dry_run"] as? Bool ?? false {
+            print("DRY RUN — would create automation '\(autoName)'")
+            print("  Trigger: \(trigger)")
+            if isInline, let actions = result["actions"] as? [[String: String]] {
+                print("  Actions:")
+                for a in actions {
+                    print("    \(RowJSON.targetLabel(a)): \(a["characteristic"] ?? "?") = \(a["value"] ?? "?")")
+                }
+            } else if let sceneName = result["scene"] as? String {
+                print("  Scene: \(sceneName)")
+            }
+        } else if isInline {
+            print("Created automation '\(autoName)' with \(actionCount ?? 0) inline action(s)")
+            print("  \(trigger) → \(actionCount ?? 0) action(s)")
+        } else {
+            print("Created automation '\(autoName)'")
+            print("  \(trigger) → \(result["scene"] as? String ?? "?")")
+        }
+        CreateAutomation.printPredicateFields(from: result)
+        if let durationSeconds = result["duration_seconds"] as? Int {
+            print("  Auto-off: \(CreateAutomation.formatDuration(durationSeconds))")
         }
         RowJSON.printWarnings(result)
     }

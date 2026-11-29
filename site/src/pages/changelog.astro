@@ -10,6 +10,23 @@ import MarkdownPage from '../layouts/MarkdownPage.astro';
 
   <hr />
 
+  <h3>Version 1.0.17</h3>
+  <p class="timestamp">November 2026</p>
+  <h4>New</h4>
+  <ul>
+    <li>
+      <strong>Presence triggers</strong>: new <code>automations create-presence</code> subcommand fires when people
+      arrive or leave home, like the Home app's People Arrive and People Leave automations. Pick
+      <code>--event arrives</code>, <code>leaves</code>, <code>first-arrives</code> or <code>last-leaves</code>, and
+      <code>--users home</code> or <code>current</code>. It takes the same scene, action, condition, time window,
+      weekday and auto-revert options as <code>create</code>, so "when anyone arrives, turn vacation mode off, only if
+      it is on" is one command. Over MCP use <code>homekit_automations</code> with <code>action=create_presence</code>.
+      Location and permission errors from HomeKit now say which setting to change.
+    </li>
+  </ul>
+
+  <hr />
+
   <h3>Version 1.0.15</h3>
   <p class="timestamp">October 2026</p>
   <h4>New</h4>
