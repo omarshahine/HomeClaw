@@ -27,6 +27,32 @@ import MarkdownPage from '../layouts/MarkdownPage.astro';
 
   <hr />
 
+  <h3>Version 1.0.16</h3>
+  <p class="timestamp">November 2026</p>
+  <h4>New</h4>
+  <ul>
+    <li>
+      <strong>Add a trigger</strong>: add another explicit-value trigger to an existing automation without recreating
+      it. The new trigger is an OR alternative, and the original conditions and actions stay in place.
+    </li>
+    <li>
+      <strong>Numeric thresholds</strong>: automation conditions support less than, at most, greater than and at least,
+      including decimal values, in the CLI and MCP tools.
+    </li>
+  </ul>
+  <h4>Fixed</h4>
+  <ul>
+    <li>
+      Multi-channel accessories include channel names and service selectors in JSON <code>list</code>,
+      <code>search</code>, <code>rooms</code> and <code>device-map</code> results, and search matches channel names.
+    </li>
+    <li>Onboarding keeps Continue visible when choosing among many homes.</li>
+    <li>Menu scenes stay visible when their room has no displayed accessories, and blank scene names get a readable label.</li>
+    <li>Invalid and non-finite numeric comparison values are rejected before an automation is changed.</li>
+  </ul>
+
+  <hr />
+
   <h3>Version 1.0.15</h3>
   <p class="timestamp">October 2026</p>
   <h4>New</h4>
