@@ -40,9 +40,13 @@ jobs:
           # 5 -> 7 upgrade; 24 matches every other workflow in this repo.
           node-version: 24
 
-      # site/package-lock.json is gitignored here, so `npm ci` is not available.
+      # npm ci installs exactly what site/package-lock.json records. The deploy
+      # broke on 2026-11-29 because the lockfile was gitignored and `npm install`
+      # floated wrangler ^4 to a release whose `cf-wrangler build` writes Build
+      # Output Specification v1 (.cloudflare/output/v1), while cf stayed pinned
+      # at a beta that only reads v0. Bump cf and wrangler together.
       - name: Install dependencies
-        run: npm install
+        run: npm ci
         working-directory: site
 
       # astro build -> cf-wrangler build (Build Output) -> cf deploy --prebuilt.
