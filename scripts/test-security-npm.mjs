@@ -87,6 +87,20 @@ test('minimatch handles amplification patterns within a bounded child process', 
   assert.equal(result.status, 0, result.stderr);
 });
 
+test('glob caps brace expansion in ignore patterns within a bounded child process', t => {
+  // GHSA-qxr8-q827-836c: before glob 14.0.6, ignore patterns skipped the
+  // braceExpandMax limit, so a large brace range expanded without bound.
+  const root = fs.mkdtempSync(join(tmpdir(), 'npm-glob-ignore-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(join(root, 'kept.js'), '');
+  const result = spawnSync(process.execPath, ['--input-type=commonjs', '-e',
+    "const {globSync}=require(process.argv[1]); const found=globSync('*.js',{cwd:process.argv[2],ignore:'{1..200000}.js'}); if(!found.includes('kept.js')) process.exit(1)",
+    npmRequire.resolve('glob'), root,
+  ], { encoding: 'utf8', timeout: 5000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test('OpenClaw resolves its declared limiter while legacy consumers retain theirs', async () => {
   const fromOpenClaw = createRequire(new URL('../node_modules/openclaw/package.json', import.meta.url));
   const version = from => JSON.parse(fs.readFileSync(join(dirname(from.resolve('p-limit')), 'package.json'), 'utf8')).version;
