@@ -27,7 +27,7 @@ Use native Xcode MCP for supported project, build, test, preview, and runtime op
 
 Use Codex native controls for app and simulator UI interaction. The project configuration does not add the `ui-automation` or `xcode-ide` proxy workflow. Do not start a second native bridge or Device Hub instance.
 
-If native MCP access is unavailable, report its exact readiness or capability failure. For native macOS CLI/bridge or Swift Package operations, the pinned XcodeBuildMCP CLI is a fallback with the same `DEVELOPER_DIR` and worktree. For Catalyst app builds, use the existing repo script described below; the XcodeBuildMCP CLI shares the same missing variant selector as its MCP backend. Do not silently alternate between tools or switch to beta Xcode. Full app builds are not required to validate configuration-only changes.
+If native MCP access is unavailable, report its exact readiness or capability failure. For native macOS CLI/bridge or Swift Package operations, the pinned XcodeBuildMCP CLI is a fallback with the same `DEVELOPER_DIR` and worktree. For Catalyst app builds, use the existing repo script described below; the XcodeBuildMCP CLI shares the same missing variant selector as its MCP backend. Do not silently alternate between tools or switch to beta Xcode. Full app builds are not required to validate configuration-only changes; validate them with parser, shell-syntax, and mocked toolchain checks.
 
 CLI fallback example, run from the active worktree root only after reporting the native MCP failure or missing capability:
 
