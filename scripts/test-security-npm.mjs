@@ -15,11 +15,11 @@ const npmRoot = dirname(npmManifest);
 const semver = npmRequire('semver');
 
 test('installed security bundle contains the pinned upstream fixes', () => {
-  assert.equal(npmRequire('./package.json').version, '12.2.1+security.20261031');
+  assert.equal(npmRequire('./package.json').version, '12.2.3+security.20261201');
   for (const [name, version] of Object.entries({
-    'ip-address': '10.7.4', undici: '6.29.1', glob: '14.0.3',
-    minimatch: '11.0.3', 'path-scurry': '3.0.0',
-    '@isaacs/nonrecursive-glob-match': '1.0.3',
+    'ip-address': '10.7.5', undici: '6.29.1', glob: '14.0.6',
+    minimatch: '11.0.8', 'path-scurry': '3.0.0',
+    '@isaacs/nonrecursive-glob-match': '1.1.0',
   })) {
     assert.equal(npmRequire(`${name}/package.json`).version, version, name);
   }

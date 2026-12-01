@@ -27,6 +27,6 @@
     "minimatch": "11.0.3"
   },
   "dependencies": {
-    "npm": "file:vendor/npm-12.2.1-security.20261031.tgz"
+    "npm": "file:vendor/npm-12.2.3-security.20261201.tgz"
   }
 }
