@@ -69,7 +69,7 @@ When the background task completes (exit 0), read the tail of the log to capture
 
 2. **Final report**: version, build number, External status, tag URL, App Store Connect URL (`https://appstoreconnect.apple.com/apps/6759682551/testflight`).
 
-3. Per global memory, generate a TestFlight tester update message (see `memory/testflight-updates.md`) and offer to send it.
+3. Per global memory, generate a TestFlight tester update message (template: "TestFlight tester update template" in `docs/agent-notes/release.md`) and offer to send it.
 
 ## If a step fails
 
