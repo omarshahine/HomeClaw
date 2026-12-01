@@ -1,38 +1,26 @@
 {
-  "archive": "npm-12.2.1-security.20261031.tgz",
-  "packageVersion": "12.2.1+security.20261031",
-  "sha256": "30da6d0a20b463c82c85023420643b15f4ab7a8963ac1742bdebf18deb829610",
-  "integrity": "sha512-0UKnnw+Z+nlRg+tB+UpsPlHZasXTxEbQ81kdPMmHTMvCKMCt/OubuFFVNu/RUbDvoCfVZY3SEtBwz17m/YwfzQ==",
+  "archive": "npm-12.2.3-security.20261201.tgz",
+  "packageVersion": "12.2.3+security.20261201",
+  "sha256": "c8b964520dbcbf7cf159ce706abd312fe5d72e654c1a69752ea324c17205f595",
+  "integrity": "sha512-6CN1OnyUPZNu/YMr+dYMA93wDYfHi6dbPpHFt3VgQNPAWxNajIB42KnYduuJyRkEpraGWnOpxfqDP3VOMpijGQ==",
   "sources": [
     {
       "name": "npm",
-      "version": "12.2.1",
-      "tarball": "https://registry.npmjs.org/npm/-/npm-12.2.1.tgz",
-      "integrity": "sha512-bKCmFRVT/BB+YPEYbZwQ1XUI3N5t4xKSpU1MxOjo7z3iWzKBJ0ZXRC1xFdEN+TC7N5TdywaBzf2dMXGJq/e2PQ=="
-    },
-    {
-      "name": "ip-address",
-      "version": "10.7.4",
-      "tarball": "https://registry.npmjs.org/ip-address/-/ip-address-10.7.4.tgz",
-      "integrity": "sha512-DWBMKyeM25D70nrIiTkgQth59/G+naKOTep6huF9j+GmeK3DMD60Zvxg5d5qQnz+38AHgou6ean2LECX+lrKDg=="
-    },
-    {
-      "name": "undici",
-      "version": "6.29.1",
-      "tarball": "https://registry.npmjs.org/undici/-/undici-6.29.1.tgz",
-      "integrity": "sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsNDh4lTFHhTr2XOZjKkYgueD12ZmGA=="
+      "version": "12.2.3",
+      "tarball": "https://registry.npmjs.org/npm/-/npm-12.2.3.tgz",
+      "integrity": "sha512-ovmNRRe76Jvcp1E6iOePQ6H9Zr4XMOrqgfaeGNhtRvP3XSl2Lo/a9C1N5/jRlLLrsqCem/omgGdZHpZ5a6yn1Q=="
     },
     {
       "name": "glob",
-      "version": "14.0.3",
-      "tarball": "https://registry.npmjs.org/glob/-/glob-14.0.3.tgz",
-      "integrity": "sha512-A1vjIwC3qpdCso45Iw127gnp7sPhqgY8lUQhDrArIs+GbmfaaVPFuoyy7WyLT9EPZCRZ7j7aLdwUhQmHWesEow=="
+      "version": "14.0.6",
+      "tarball": "https://registry.npmjs.org/glob/-/glob-14.0.6.tgz",
+      "integrity": "sha512-OwXjVP2svY5EyLY75Vek96C8qK43gqrt4xsZ+qSILdnaEiJPXkd62mcfUSNx/TQErQRdu5uM5kF67sfONragKw=="
     },
     {
       "name": "minimatch",
-      "version": "11.0.3",
-      "tarball": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.3.tgz",
-      "integrity": "sha512-iny/40PEGkNJQ5/Pv6z3nm6FbRAby32GeZRjCUJk2WnNDbgPSTcdI+DDvLqsgBdD4cD5sMtMheqPPnehCCa8Nw=="
+      "version": "11.0.8",
+      "tarball": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.8.tgz",
+      "integrity": "sha512-nFQuYSTVrGvysVBps5Ih+0BdnYFN/Cj3C816r6+p7yK+FHrVLGE4O4N9AFwykrlNlvM2HYt+Rad1Uiro6h88Ig=="
     },
     {
       "name": "path-scurry",
@@ -42,9 +30,9 @@
     },
     {
       "name": "@isaacs/nonrecursive-glob-match",
-      "version": "1.0.3",
-      "tarball": "https://registry.npmjs.org/@isaacs/nonrecursive-glob-match/-/nonrecursive-glob-match-1.0.3.tgz",
-      "integrity": "sha512-SI7kyKHq4XXDRozw+r9GlRZkia1ZkFrpLW98r2IC2Bpr8YkFGE3fvjzmxCG0x78A++69HmDNrDvSMYBZmHGpKA=="
+      "version": "1.1.0",
+      "tarball": "https://registry.npmjs.org/@isaacs/nonrecursive-glob-match/-/nonrecursive-glob-match-1.1.0.tgz",
+      "integrity": "sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw=="
     }
   ],
   "changedFiles": [
@@ -56,6 +44,10 @@
     "node_modules/@isaacs/nonrecursive-glob-match/dist/commonjs/index.js.map",
     "node_modules/@isaacs/nonrecursive-glob-match/dist/commonjs/index.min.js",
     "node_modules/@isaacs/nonrecursive-glob-match/dist/commonjs/index.min.js.map",
+    "node_modules/@isaacs/nonrecursive-glob-match/dist/commonjs/numeric-range.d.ts",
+    "node_modules/@isaacs/nonrecursive-glob-match/dist/commonjs/numeric-range.d.ts.map",
+    "node_modules/@isaacs/nonrecursive-glob-match/dist/commonjs/numeric-range.js",
+    "node_modules/@isaacs/nonrecursive-glob-match/dist/commonjs/numeric-range.js.map",
     "node_modules/@isaacs/nonrecursive-glob-match/dist/commonjs/package.json",
     "node_modules/@isaacs/nonrecursive-glob-match/dist/commonjs/parse-class.d.ts",
     "node_modules/@isaacs/nonrecursive-glob-match/dist/commonjs/parse-class.d.ts.map",
@@ -67,6 +59,10 @@
     "node_modules/@isaacs/nonrecursive-glob-match/dist/esm/index.js.map",
     "node_modules/@isaacs/nonrecursive-glob-match/dist/esm/index.min.js",
     "node_modules/@isaacs/nonrecursive-glob-match/dist/esm/index.min.js.map",
+    "node_modules/@isaacs/nonrecursive-glob-match/dist/esm/numeric-range.d.ts",
+    "node_modules/@isaacs/nonrecursive-glob-match/dist/esm/numeric-range.d.ts.map",
+    "node_modules/@isaacs/nonrecursive-glob-match/dist/esm/numeric-range.js",
+    "node_modules/@isaacs/nonrecursive-glob-match/dist/esm/numeric-range.js.map",
     "node_modules/@isaacs/nonrecursive-glob-match/dist/esm/package.json",
     "node_modules/@isaacs/nonrecursive-glob-match/dist/esm/parse-class.d.ts",
     "node_modules/@isaacs/nonrecursive-glob-match/dist/esm/parse-class.d.ts.map",
@@ -74,6 +70,7 @@
     "node_modules/@isaacs/nonrecursive-glob-match/dist/esm/parse-class.js.map",
     "node_modules/@isaacs/nonrecursive-glob-match/package.json",
     "node_modules/@isaacs/nonrecursive-glob-match/src/index.ts",
+    "node_modules/@isaacs/nonrecursive-glob-match/src/numeric-range.ts",
     "node_modules/@isaacs/nonrecursive-glob-match/src/parse-class.ts",
     "node_modules/@npmcli/arborist/package.json",
     "node_modules/@npmcli/map-workspaces/package.json",
@@ -147,29 +144,6 @@
     "node_modules/glob/src/pattern.ts",
     "node_modules/glob/src/processor.ts",
     "node_modules/glob/src/walker.ts",
-    "node_modules/ip-address/README.md",
-    "node_modules/ip-address/dist/address-error.d.ts",
-    "node_modules/ip-address/dist/address-error.js.map",
-    "node_modules/ip-address/dist/common.d.ts",
-    "node_modules/ip-address/dist/common.js.map",
-    "node_modules/ip-address/dist/ip-address.d.ts",
-    "node_modules/ip-address/dist/ip-address.js.map",
-    "node_modules/ip-address/dist/ipv4.d.ts",
-    "node_modules/ip-address/dist/ipv4.js",
-    "node_modules/ip-address/dist/ipv4.js.map",
-    "node_modules/ip-address/dist/ipv6.d.ts",
-    "node_modules/ip-address/dist/ipv6.js",
-    "node_modules/ip-address/dist/ipv6.js.map",
-    "node_modules/ip-address/dist/v4/constants.d.ts",
-    "node_modules/ip-address/dist/v4/constants.js.map",
-    "node_modules/ip-address/dist/v6/constants.d.ts",
-    "node_modules/ip-address/dist/v6/constants.js",
-    "node_modules/ip-address/dist/v6/constants.js.map",
-    "node_modules/ip-address/dist/v6/helpers.d.ts",
-    "node_modules/ip-address/dist/v6/helpers.js.map",
-    "node_modules/ip-address/dist/v6/regular-expressions.d.ts",
-    "node_modules/ip-address/dist/v6/regular-expressions.js.map",
-    "node_modules/ip-address/package.json",
     "node_modules/libnpmdiff/package.json",
     "node_modules/minimatch/README.md",
     "node_modules/minimatch/dist/commonjs/assert-valid-pattern.d.ts",
@@ -179,6 +153,7 @@
     "node_modules/minimatch/dist/commonjs/brace-expressions.js",
     "node_modules/minimatch/dist/commonjs/escape.d.ts",
     "node_modules/minimatch/dist/commonjs/escape.d.ts.map",
+    "node_modules/minimatch/dist/commonjs/escape.js",
     "node_modules/minimatch/dist/commonjs/escape.js.map",
     "node_modules/minimatch/dist/commonjs/index.d.ts",
     "node_modules/minimatch/dist/commonjs/index.d.ts.map",
@@ -186,6 +161,7 @@
     "node_modules/minimatch/dist/commonjs/index.js.map",
     "node_modules/minimatch/dist/commonjs/unescape.d.ts",
     "node_modules/minimatch/dist/commonjs/unescape.d.ts.map",
+    "node_modules/minimatch/dist/commonjs/unescape.js",
     "node_modules/minimatch/dist/commonjs/unescape.js.map",
     "node_modules/minimatch/dist/esm/assert-valid-pattern.d.ts",
     "node_modules/minimatch/dist/esm/assert-valid-pattern.d.ts.map",
@@ -194,6 +170,7 @@
     "node_modules/minimatch/dist/esm/brace-expressions.js",
     "node_modules/minimatch/dist/esm/escape.d.ts",
     "node_modules/minimatch/dist/esm/escape.d.ts.map",
+    "node_modules/minimatch/dist/esm/escape.js",
     "node_modules/minimatch/dist/esm/escape.js.map",
     "node_modules/minimatch/dist/esm/index.d.ts",
     "node_modules/minimatch/dist/esm/index.d.ts.map",
@@ -201,6 +178,7 @@
     "node_modules/minimatch/dist/esm/index.js.map",
     "node_modules/minimatch/dist/esm/unescape.d.ts",
     "node_modules/minimatch/dist/esm/unescape.d.ts.map",
+    "node_modules/minimatch/dist/esm/unescape.js",
     "node_modules/minimatch/dist/esm/unescape.js.map",
     "node_modules/minimatch/package.json",
     "node_modules/npm-packlist/node_modules/ignore-walk/package.json",
@@ -215,122 +193,69 @@
     "node_modules/path-scurry/dist/esm/index.js",
     "node_modules/path-scurry/dist/esm/index.js.map",
     "node_modules/path-scurry/package.json",
-    "node_modules/undici/README.md",
-    "node_modules/undici/docs/docs/api/Client.md",
-    "node_modules/undici/index.d.ts",
-    "node_modules/undici/lib/dispatcher/agent.js",
-    "node_modules/undici/lib/dispatcher/client-h1.js",
-    "node_modules/undici/lib/dispatcher/client-h2.js",
-    "node_modules/undici/lib/dispatcher/client.js",
-    "node_modules/undici/lib/dispatcher/dispatcher-base.js",
-    "node_modules/undici/lib/llhttp/.gitkeep",
-    "node_modules/undici/lib/web/eventsource/eventsource-stream.js",
-    "node_modules/undici/lib/web/eventsource/eventsource.js",
-    "node_modules/undici/lib/web/fetch/index.js",
-    "node_modules/undici/lib/web/websocket/receiver.js",
-    "node_modules/undici/package.json",
-    "node_modules/undici/types/README.md",
-    "node_modules/undici/types/agent.d.ts",
-    "node_modules/undici/types/api.d.ts",
-    "node_modules/undici/types/balanced-pool.d.ts",
-    "node_modules/undici/types/cache.d.ts",
-    "node_modules/undici/types/client.d.ts",
-    "node_modules/undici/types/connector.d.ts",
-    "node_modules/undici/types/content-type.d.ts",
-    "node_modules/undici/types/cookies.d.ts",
-    "node_modules/undici/types/diagnostics-channel.d.ts",
-    "node_modules/undici/types/dispatcher.d.ts",
-    "node_modules/undici/types/env-http-proxy-agent.d.ts",
-    "node_modules/undici/types/errors.d.ts",
-    "node_modules/undici/types/eventsource.d.ts",
-    "node_modules/undici/types/fetch.d.ts",
-    "node_modules/undici/types/file.d.ts",
-    "node_modules/undici/types/filereader.d.ts",
-    "node_modules/undici/types/formdata.d.ts",
-    "node_modules/undici/types/global-dispatcher.d.ts",
-    "node_modules/undici/types/global-origin.d.ts",
-    "node_modules/undici/types/handlers.d.ts",
-    "node_modules/undici/types/header.d.ts",
-    "node_modules/undici/types/index.d.ts",
-    "node_modules/undici/types/interceptors.d.ts",
-    "node_modules/undici/types/mock-agent.d.ts",
-    "node_modules/undici/types/mock-client.d.ts",
-    "node_modules/undici/types/mock-errors.d.ts",
-    "node_modules/undici/types/mock-interceptor.d.ts",
-    "node_modules/undici/types/mock-pool.d.ts",
-    "node_modules/undici/types/patch.d.ts",
-    "node_modules/undici/types/pool-stats.d.ts",
-    "node_modules/undici/types/pool.d.ts",
-    "node_modules/undici/types/proxy-agent.d.ts",
-    "node_modules/undici/types/readable.d.ts",
-    "node_modules/undici/types/retry-agent.d.ts",
-    "node_modules/undici/types/retry-handler.d.ts",
-    "node_modules/undici/types/util.d.ts",
-    "node_modules/undici/types/webidl.d.ts",
-    "node_modules/undici/types/websocket.d.ts",
     "package.json"
   ],
   "changedManifestDependencies": {
     "node_modules/@npmcli/arborist/package.json": {
       "minimatch": {
         "from": "^10.0.3",
-        "to": "^11.0.3"
+        "to": "^11.0.8"
       }
     },
     "node_modules/@npmcli/map-workspaces/package.json": {
       "glob": {
         "from": "^13.0.0",
-        "to": "^14.0.3"
+        "to": "^14.0.6"
       },
       "minimatch": {
         "from": "^10.0.3",
-        "to": "^11.0.3"
+        "to": "^11.0.8"
       }
     },
     "node_modules/@npmcli/package-json/package.json": {
       "glob": {
         "from": "^13.0.0",
-        "to": "^14.0.3"
+        "to": "^14.0.6"
       }
     },
     "node_modules/@tufjs/models/package.json": {
       "minimatch": {
         "from": "^10.2.1",
-        "to": "^11.0.3"
+        "to": "^11.0.8"
       }
     },
     "node_modules/cacache/package.json": {
       "glob": {
         "from": "^13.0.0",
-        "to": "^14.0.3"
+        "to": "^14.0.6"
       }
     },
     "node_modules/libnpmdiff/package.json": {
       "minimatch": {
         "from": "^10.0.3",
-        "to": "^11.0.3"
+        "to": "^11.0.8"
       }
     },
     "node_modules/npm-packlist/node_modules/ignore-walk/package.json": {
       "minimatch": {
         "from": "^10.0.3",
-        "to": "^11.0.3"
+        "to": "^11.0.8"
       }
     },
     "node_modules/npm-packlist/package.json": {
       "glob": {
         "from": "^13.0.6",
-        "to": "^14.0.3"
+        "to": "^14.0.6"
       }
     },
     "package.json": {
       "glob": {
         "from": "^13.0.6",
-        "to": "^14.0.3"
+        "to": "^14.0.6"
       },
       "minimatch": {
         "from": "^10.2.5",
-        "to": "^11.0.3"
+        "to": "^11.0.8"
       }
     }
   },

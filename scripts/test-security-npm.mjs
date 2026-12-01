@@ -15,11 +15,11 @@ const npmRoot = dirname(npmManifest);
 const semver = npmRequire('semver');
 
 test('installed security bundle contains the pinned upstream fixes', () => {
-  assert.equal(npmRequire('./package.json').version, '12.2.1+security.20261031');
+  assert.equal(npmRequire('./package.json').version, '12.2.3+security.20261201');
   for (const [name, version] of Object.entries({
-    'ip-address': '10.7.4', undici: '6.29.1', glob: '14.0.3',
-    minimatch: '11.0.3', 'path-scurry': '3.0.0',
-    '@isaacs/nonrecursive-glob-match': '1.0.3',
+    'ip-address': '10.7.5', undici: '6.29.1', glob: '14.0.6',
+    minimatch: '11.0.8', 'path-scurry': '3.0.0',
+    '@isaacs/nonrecursive-glob-match': '1.1.0',
   })) {
     assert.equal(npmRequire(`${name}/package.json`).version, version, name);
   }
@@ -85,6 +85,22 @@ test('minimatch handles amplification patterns within a bounded child process', 
   ], { encoding: 'utf8', timeout: 2000 });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
+});
+
+test('glob applies braceExpandMax to ignore patterns', t => {
+  // GHSA-qxr8-q827-836c: before glob 14.0.6, ignore patterns skipped the
+  // braceExpandMax limit. With a limit of 2, '{a,b,c}.js' may expand to only
+  // a.js and b.js, so c.js must still be found. Vulnerable glob ignores all three.
+  const root = fs.mkdtempSync(join(tmpdir(), 'npm-glob-ignore-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const name of ['a.js', 'b.js', 'c.js', 'd.js']) fs.writeFileSync(join(root, name), '');
+  const result = spawnSync(process.execPath, ['--input-type=commonjs', '-e',
+    "const {globSync}=require(process.argv[1]); process.stdout.write(JSON.stringify(globSync('*.js',{cwd:process.argv[2],ignore:'{a,b,c}.js',braceExpandMax:2}).sort()))",
+    npmRequire.resolve('glob'), root,
+  ], { encoding: 'utf8', timeout: 5000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), ['c.js', 'd.js']);
 });
 
 test('OpenClaw resolves its declared limiter while legacy consumers retain theirs', async () => {
