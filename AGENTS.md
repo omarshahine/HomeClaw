@@ -269,3 +269,5 @@ Clawpatch: run `clawpatch --help`. Keep `.clawpatch/` ignored; curated features 
 - `docs/agent-notes/onboarding.md`: read when changing onboarding scenes or the OnboardingKit dependency.
 - `docs/agent-notes/agent-workflow.md`: read when committing through skills (`commit-commands:commit`, never bare `commit`) or waiting on Greptile (its MCP plugin fails here; use `gh api`).
 - Hidden action sets: see `docs/PRIVATE_API.md` (write side needs an Apple-only entitlement).
+
+Apple's Xcode skills (swiftui-specialist, swiftui-whats-new-27, app-resizability, app-intents-specialist, app-intents-whats-new-27) come from the global install: ~/.agents/skills, linked into ~/.claude/skills (dotfiles); see the global AGENTS.md.
