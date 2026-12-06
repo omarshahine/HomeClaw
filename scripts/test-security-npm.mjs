@@ -15,15 +15,17 @@ const npmRoot = dirname(npmManifest);
 const semver = npmRequire('semver');
 
 test('installed security bundle contains the pinned upstream fixes', () => {
-  assert.equal(npmRequire('./package.json').version, '12.2.3+security.20261201');
+  assert.equal(npmRequire('./package.json').version, '12.2.3+security.20261206');
   for (const [name, version] of Object.entries({
     'ip-address': '10.7.5', undici: '6.29.1', glob: '14.0.6',
-    minimatch: '11.0.8', 'path-scurry': '3.0.0',
+    tar: '7.5.24', minimatch: '11.0.10', 'path-scurry': '3.0.0',
     '@isaacs/nonrecursive-glob-match': '1.1.0',
   })) {
     assert.equal(npmRequire(`${name}/package.json`).version, version, name);
   }
-  assert.equal(require('minimatch/package.json').version, '11.0.3');
+  assert.equal(require('minimatch/package.json').version, '11.0.10');
+  assert.equal(createRequire(new URL('../node_modules/openclaw/package.json', import.meta.url))('tar/package.json').version, '7.5.24');
+  assert.equal(require('ws/package.json').version, '8.23.1');
 });
 
 test('bundled npm consumers resolve compatible patched dependency ranges', () => {
@@ -36,7 +38,7 @@ test('bundled npm consumers resolve compatible patched dependency ranges', () =>
       if (fs.existsSync(manifestPath)) {
         const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
         const fromPackage = createRequire(manifestPath);
-        for (const name of ['glob', 'minimatch', 'path-scurry', '@isaacs/nonrecursive-glob-match']) {
+        for (const name of ['tar', 'glob', 'minimatch', 'path-scurry', '@isaacs/nonrecursive-glob-match']) {
           const range = manifest.dependencies?.[name];
           if (!range) continue;
           const version = fromPackage(`${name}/package.json`).version;
