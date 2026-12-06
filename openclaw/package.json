@@ -54,12 +54,12 @@
     "node": ">=22.19.0"
   },
   "dependencies": {
-    "@sinclair/typebox": "^0.34.48",
-    "openclaw": "^2026.6.5"
+    "@sinclair/typebox": "^0.34.48"
   },
   "devDependencies": {
     "@types/node": "^25.5.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "openclaw": "^2026.6.5"
   },
   "peerDependencies": {
     "openclaw": ">=2026.3.23"
