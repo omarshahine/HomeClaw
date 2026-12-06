@@ -28,7 +28,7 @@ final class MCPTransportParityTests: XCTestCase {
         let headers = try await initialize(server)
         let tools = try await advertisedTools(server, headers: headers)
         let httpAccessory = try XCTUnwrap(tools.first { $0["name"] as? String == "homekit_accessories" })
-        XCTAssertEqual(try actions(in: httpAccessory), ["list", "get", "search"])
+        XCTAssertEqual(try actions(in: httpAccessory), ["list", "get", "get_lock_state", "search"])
         let calls = await registry.calls
         XCTAssertTrue(calls.isEmpty, "tools/list must not execute any handler")
     }

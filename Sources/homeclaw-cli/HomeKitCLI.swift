@@ -8,6 +8,7 @@ struct HomeKitCLI: ParsableCommand {
         subcommands: [
             List.self,
             Get.self,
+            GetLockState.self,
             Set.self,
             Scenes.self,
             GetScene.self,

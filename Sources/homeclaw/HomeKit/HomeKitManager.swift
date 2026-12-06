@@ -260,22 +260,6 @@ fileprivate struct ResolvedCondition {
     let comparison: ConditionComparison
 }
 
-/// One-shot resume guard for `HomeKitManager.readValueWithTimeout`. The HomeKit
-/// completion handler and the timeout timer race to resume the continuation; only
-/// the first `claim()` returns true, so the continuation resumes exactly once.
-/// `@unchecked Sendable` is sound because all mutable state is guarded by the lock.
-fileprivate final class ReadResumeGuard: @unchecked Sendable {
-    private let lock = NSLock()
-    private var claimed = false
-    func claim() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if claimed { return false }
-        claimed = true
-        return true
-    }
-}
-
 /// Central HomeKit interface. Must run on @MainActor because HMHomeManager
 /// requires main-thread delegate callbacks.
 @MainActor
@@ -511,6 +495,38 @@ final class HomeKitManager: NSObject, Observable {
             detail = AccessoryReadReport.applyingNoRefresh(to: detail)
         }
         return detail
+    }
+
+    /// Read only the bolt state of an explicitly identified, exposed lock.
+    func getLockState(id: String, homeID: String, serviceID: String) async throws -> [String: Any]? {
+        await waitForReady()
+        guard let homeUUID = UUID(uuidString: homeID),
+              let accessoryUUID = UUID(uuidString: id),
+              let serviceUUID = UUID(uuidString: serviceID) else {
+            throw ControlError.invalidArgument("id, home_id and service_id must be UUIDs")
+        }
+        let home = try LockStateRead.unique(homes.filter { $0.uniqueIdentifier == homeUUID }, kind: "home")
+        guard let accessory = home.accessories.first(where: { $0.uniqueIdentifier == accessoryUUID }),
+              isAccessoryAllowed(accessory) else { return nil }
+        let service = try LockStateRead.service(
+            in: accessory.services, id: serviceUUID, identifier: { $0.uniqueIdentifier },
+            isLock: { $0.serviceType == HMServiceTypeLockMechanism }
+        )
+        let current = try LockStateRead.unique(service.characteristics.filter {
+            $0.characteristicType == HMCharacteristicTypeCurrentLockMechanismState
+                && $0.properties.contains(HMCharacteristicPropertyReadable)
+        }, kind: "current lock state")
+        let attestation = !Task.isCancelled && accessory.isReachable
+            ? await readValueWithTimeout(current, timeout: LockStateRead.timeout)
+            : .completed(succeeded: false)
+        var report = AccessoryReadReport()
+        report.record(characteristicID: current.uniqueIdentifier, attestation: attestation)
+        // Permission can change while the HomeKit read is suspended.
+        guard isAccessoryAllowed(accessory), homes.contains(where: { $0.uniqueIdentifier == homeUUID }) else { return nil }
+        let detail = AccessoryModel.accessoryDetail(accessory, readReport: report)
+        var payload = try LockStateRead.payload(detail: detail, serviceID: service.uniqueIdentifier.uuidString, report: report)
+        payload["home_id"] = home.uniqueIdentifier.uuidString
+        return payload
     }
 
     // MARK: - Control
@@ -5397,31 +5413,15 @@ final class HomeKitManager: NSObject, Observable {
     private func readValueWithTimeout(
         _ characteristic: HMCharacteristic, timeout: TimeInterval = HomeKitManager.readTimeout
     ) async -> CharacteristicReadAttestation {
-        let logger = AppLogger.homekit
-        // One-shot guard: whichever of the HomeKit completion or the timer fires
-        // first resumes the continuation; the loser is a no-op.
-        let guardBox = ReadResumeGuard()
-        return await withCheckedContinuation {
-            (continuation: CheckedContinuation<CharacteristicReadAttestation, Never>) in
-            // Cancellable timer leg: when HomeKit responds before the deadline we
-            // cancel it, so a large readSupportedValues loop (50–100+ characteristics)
-            // doesn't leave a burst of no-op main-thread wakeups draining 6s later.
-            let timerWork = DispatchWorkItem {
-                guard guardBox.claim() else { return }
-                logger.warning("readValue timed out after \(timeout, format: .fixed(precision: 0))s; serving last-known value")
-                continuation.resume(returning: .completed(succeeded: false))
-            }
+        await BoundedCharacteristicRead.run(timeout: timeout, onTimeout: {
+            AppLogger.homekit.warning("readValue timed out after \(timeout, format: .fixed(precision: 0))s; serving last-known value")
+        }) { completion in
             characteristic.readValue { error in
-                timerWork.cancel()
-                guard guardBox.claim() else { return }
                 if let error {
-                    logger.debug("readValue failed: \(error.localizedDescription, privacy: .public)")
+                    AppLogger.homekit.debug("readValue failed: \(error.localizedDescription, privacy: .public)")
                 }
-                continuation.resume(
-                    returning: .completed(succeeded: error == nil, at: Date())
-                )
+                completion(error == nil)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: timerWork)
         }
     }
 

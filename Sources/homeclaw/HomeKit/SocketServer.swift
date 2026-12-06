@@ -759,6 +759,17 @@ final class SocketServer: @unchecked Sendable {
             case "list_all_accessories":
                 result = await hk.listAllAccessories()
 
+            case "get_lock_state":
+                guard let id = args["id"] as? String,
+                      let homeID = args["home_id"] as? String,
+                      let serviceID = args["service_id"] as? String else {
+                    return encodeResponse(success: false, error: "Missing id, home_id, or service_id")
+                }
+                guard let value = try await hk.getLockState(id: id, homeID: homeID, serviceID: serviceID) else {
+                    return encodeResponse(success: false, error: "Accessory not found")
+                }
+                result = value
+
             case "get_accessory":
                 guard let id = args["id"] as? String else {
                     return encodeResponse(success: false, error: "Missing 'id' argument")
