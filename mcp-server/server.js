@@ -19,7 +19,7 @@ import {
 } from '../lib/handlers/homekit.js';
 
 const server = new Server(
-  { name: 'homeclaw', version: '1.0.17' },
+  { name: 'homeclaw', version: '1.0.18' },
   { capabilities: { tools: {} } }
 );
 
