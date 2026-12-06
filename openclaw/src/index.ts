@@ -154,6 +154,16 @@ export const TOOLS: ToolDef[] = [
 		buildArgs: (params) => ['get', String(params.accessory), '--json'],
 	},
 	{
+		name: 'homekit_get_lock_state',
+		description: 'Read only one lock service current bolt state with a six-second read timeout. Requires exact UUIDs. Check read.succeeded and observed_at; other values are last_known. Never locks or unlocks.',
+		parameters: Type.Object({
+			accessory: Type.String({ description: 'Exact accessory UUID' }),
+			home_id: Type.String({ description: 'Exact home UUID' }),
+			service_id: Type.String({ description: 'Exact LockMechanism service UUID' }),
+		}),
+		buildArgs: (params) => ['get-lock-state', String(params.accessory), '--home', String(params.home_id), '--service-id', String(params.service_id), '--json'],
+	},
+	{
 		name: 'homekit_search',
 		description:
 			'Search HomeKit accessories by name, room, or category. Returns matching devices with basic info.',

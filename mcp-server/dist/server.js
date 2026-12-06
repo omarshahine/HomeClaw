@@ -17066,13 +17066,13 @@ var tools = [
   },
   {
     name: "homekit_accessories",
-    description: "Manage HomeKit accessories: list all, get details, search by name/room/category, or control (set characteristic values). Returns only accessories visible under the current filter configuration. Defaults to configured home if home_id not specified.",
+    description: "Manage HomeKit accessories: list all, get details, get_lock_state (read-only current bolt read, six-second read timeout; requires exact home_id, accessory_id and service_id UUIDs; inspect read.succeeded and observed_at, other values are last_known), search by name/room/category, or control (set characteristic values). Returns only accessories visible under the current filter configuration. Defaults to configured home if home_id not specified.",
     inputSchema: {
       type: "object",
       properties: {
         action: {
           type: "string",
-          enum: ["list", "get", "search", "control"],
+          enum: ["list", "get", "get_lock_state", "search", "control"],
           description: "Action to perform. Default: list"
         },
         home_id: {
@@ -17085,7 +17085,7 @@ var tools = [
         },
         accessory_id: {
           type: "string",
-          description: "Accessory UUID or name (get/control actions)"
+          description: "Accessory UUID or name (get/control); exact UUID required for get_lock_state"
         },
         query: {
           type: "string",
@@ -17113,7 +17113,7 @@ var tools = [
         },
         service_id: {
           type: "string",
-          description: "Unique UUID of the specific service to write to (control action). Listed as `service_id` in the ambiguity error and as `id` per service in the get action output. Use this when two services share a name."
+          description: "Unique UUID of the specific service (required for get_lock_state; also used by control). Listed as `service_id` in the ambiguity error and as `id` per service in the get action output. Use this when two services share a name."
         },
         service_index: {
           type: "number",
@@ -17680,6 +17680,12 @@ async function handleAccessories(args, send = sendCommand) {
       const result = await send("get_accessory", socketArgs);
       validateFreshAccessoryPayload(result, { allowStale: args.no_refresh === true });
       return result;
+    }
+    case "get_lock_state": {
+      for (const key of ["accessory_id", "home_id", "service_id"]) {
+        if (!args[key]) throw new Error(`${key} is required for get_lock_state action`);
+      }
+      return send("get_lock_state", { id: args.accessory_id, home_id: args.home_id, service_id: args.service_id });
     }
     case "search": {
       if (!args.query) throw new Error("query is required for search action");

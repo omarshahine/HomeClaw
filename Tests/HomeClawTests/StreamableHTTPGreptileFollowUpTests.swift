@@ -219,10 +219,10 @@ final class StreamableHTTPGreptileFollowUpTests: XCTestCase {
         let tools = try XCTUnwrap((object["result"] as? [String: Any])?["tools"] as? [[String: Any]])
         let accessory = try XCTUnwrap(tools.first { $0["name"] as? String == "homekit_accessories" })
         let properties = try XCTUnwrap((accessory["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
-        for removed in ["characteristic", "value", "service_type", "service_name", "service_id", "service_index", "verify"] {
+        for removed in ["characteristic", "value", "service_type", "service_name", "service_index", "verify"] {
             XCTAssertNil(properties[removed], removed)
         }
-        for kept in ["action", "home_id", "room", "accessory_id", "query", "category", "no_refresh"] {
+        for kept in ["service_id", "action", "home_id", "room", "accessory_id", "query", "category", "no_refresh"] {
             XCTAssertNotNil(properties[kept], kept)
         }
         let description = try XCTUnwrap(accessory["description"] as? String)

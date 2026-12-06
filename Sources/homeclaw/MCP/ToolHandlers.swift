@@ -22,7 +22,7 @@ enum ToolHandlers {
       },
       {
         "name": "homekit_accessories",
-        "description": "Manage HomeKit accessories: list all, get details, search by name/room/category, or control (set characteristic values). Returns only accessories visible under the current filter configuration. Defaults to configured home if home_id not specified.",
+        "description": "Manage HomeKit accessories: list all, get details, get_lock_state (read-only current bolt read, six-second read timeout; requires exact home_id, accessory_id and service_id UUIDs; inspect read.succeeded and observed_at, other values are last_known), search by name/room/category, or control (set characteristic values). Returns only accessories visible under the current filter configuration. Defaults to configured home if home_id not specified.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -31,6 +31,7 @@ enum ToolHandlers {
               "enum": [
                 "list",
                 "get",
+                "get_lock_state",
                 "search",
                 "control"
               ],
@@ -46,7 +47,7 @@ enum ToolHandlers {
             },
             "accessory_id": {
               "type": "string",
-              "description": "Accessory UUID or name (get/control actions)"
+              "description": "Accessory UUID or name (get/control); exact UUID required for get_lock_state"
             },
             "query": {
               "type": "string",
@@ -74,7 +75,7 @@ enum ToolHandlers {
             },
             "service_id": {
               "type": "string",
-              "description": "Unique UUID of the specific service to write to (control action). Listed as `service_id` in the ambiguity error and as `id` per service in the get action output. Use this when two services share a name."
+              "description": "Unique UUID of the specific service (required for get_lock_state; also used by control). Listed as `service_id` in the ambiguity error and as `id` per service in the get action output. Use this when two services share a name."
             },
             "service_index": {
               "type": "number",
@@ -779,6 +780,12 @@ enum ToolHandlers {
                         let noRefresh = bool(args, "no_refresh")
                         guard let value = try await hk.getAccessory(id: id, homeID: string(args, "home_id"), refresh: !noRefresh) else { throw HomeKitManager.ControlError.accessoryNotFound(id) }
                         return try freshAccessory(value, noRefresh: noRefresh)
+                    case "get_lock_state":
+                        guard let id = string(args, "accessory_id"), let home = string(args, "home_id"), let service = string(args, "service_id") else {
+                            throw HomeKitManager.ControlError.invalidArgument("accessory_id, home_id and service_id are required")
+                        }
+                        guard let value = try await hk.getLockState(id: id, homeID: home, serviceID: service) else { throw HomeKitManager.ControlError.accessoryNotFound(id) }
+                        return value
                     case "search":
                         guard let query = string(args, "query") else { throw HomeKitManager.ControlError.invalidArgument("query is required") }
                         return await hk.searchAccessories(query: query, category: string(args, "category"), homeID: string(args, "home_id"))

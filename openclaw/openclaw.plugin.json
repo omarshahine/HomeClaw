@@ -27,6 +27,7 @@
       "homekit_device_map",
       "homekit_list",
       "homekit_get",
+      "homekit_get_lock_state",
       "homekit_search",
       "homekit_set",
       "homekit_scenes",
@@ -169,6 +170,14 @@
     "homekit_automations_migrate_actions": {
       "optional": true,
       "sideEffecting": true
+    },
+    "homekit_get_lock_state": {
+      "profiles": [
+        "coding",
+        "messaging",
+        "full"
+      ],
+      "replaySafe": true
     }
   }
 }
