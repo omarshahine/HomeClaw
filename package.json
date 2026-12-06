@@ -16,7 +16,8 @@
     "postinstall": "node scripts/patch-openclaw-minimatch.mjs"
   },
   "devDependencies": {
-    "esbuild": "^0.28.1"
+    "esbuild": "^0.28.1",
+    "npm": "file:vendor/npm-12.2.3-security.20261206.tgz"
   },
   "overrides": {
     "undici": "8.12.3",
@@ -24,9 +25,8 @@
       "npm": "$npm",
       "zod": "4.6.7"
     },
-    "minimatch": "11.0.3"
-  },
-  "dependencies": {
-    "npm": "file:vendor/npm-12.2.3-security.20261201.tgz"
+    "minimatch": "11.0.10",
+    "tar": "7.5.24",
+    "ws": "8.23.1"
   }
 }

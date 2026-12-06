@@ -51,8 +51,17 @@ jobs:
           npm ls --all
           node --test scripts/test-security-npm.mjs
 
+      - name: Verify packed and app-copied plugin with the host SDK
+        run: |
+          npx --no-install tsc -p openclaw/tsconfig.json
+          node scripts/check-openclaw-contracts.mjs
+          node --test scripts/test-openclaw-package.mjs
+
+      # Only enumerated dev-tool tar advisories/paths are excepted, until 2027-01-04; see #212.
       - name: Audit the complete dependency tree
-        run: npm audit
+        run: |
+          node --test scripts/audit-dependencies.test.mjs
+          node scripts/audit-dependencies.mjs
 
       - name: Verify native MCP schema parity
         run: |

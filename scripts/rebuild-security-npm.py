@@ -23,18 +23,18 @@ CHECK = parser.parse_args().check
 
 ROOT = Path(__file__).resolve().parent.parent
 VENDOR = ROOT / "vendor"
-VERSION = "12.2.3+security.20261201"
-ARCHIVE = "npm-12.2.3-security.20261201.tgz"
+VERSION = "12.2.3+security.20261206"
+ARCHIVE = "npm-12.2.3-security.20261206.tgz"
 SOURCES = json.loads((VENDOR / "npm-security-sources.json").read_text())
 EXPECTED = {
     "npm": "12.2.3",
-    "glob": "14.0.6", "minimatch": "11.0.8", "path-scurry": "3.0.0",
+    "tar": "7.5.24", "glob": "14.0.6", "minimatch": "11.0.10", "path-scurry": "3.0.0",
     "@isaacs/nonrecursive-glob-match": "1.1.0",
 }
 PATCHES = {name: version for name, version in EXPECTED.items() if name != "npm"}
 # npm bundles its dependencies, so root overrides cannot replace these files.
 # Update the bundled consumers' declared ranges as well as the package bytes.
-RANGES = {"glob": "^14.0.6", "minimatch": "^11.0.8", "path-scurry": "^3.0.0"}
+RANGES = {"tar": "^7.5.24", "glob": "^14.0.6", "minimatch": "^11.0.10", "path-scurry": "^3.0.0"}
 if len(SOURCES) != len(EXPECTED) or {s["name"]: s["version"] for s in SOURCES} != EXPECTED:
     raise ValueError("Unexpected source package set")
 WORK = Path(tempfile.mkdtemp(prefix="npm-security-bundle-"))
