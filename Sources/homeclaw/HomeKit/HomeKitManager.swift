@@ -4844,6 +4844,8 @@ final class HomeKitManager: NSObject, Observable {
         "current_tilt_angle", "target_tilt_angle", "swing_mode",
         "target_fan_state", "current_fan_state",
         "current_heating_cooling", "target_heating_cooling",
+        "current_heater_cooler_state", "target_heater_cooler_state",
+        "heating_threshold", "cooling_threshold",
         "current_humidity", "target_humidity", "current_light_level",
         "charging_state", "lock_current_state", "lock_target_state",
         "current_door_state", "target_door_state", "contact_state",

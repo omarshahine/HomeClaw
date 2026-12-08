@@ -1215,6 +1215,8 @@ enum AccessoryModel {
         let interesting: Set<String> = [
             "power", "brightness", "current_temperature", "target_temperature",
             "current_heating_cooling", "target_heating_cooling",
+            "current_heater_cooler_state", "target_heater_cooler_state",
+            "heating_threshold", "cooling_threshold",
             "lock_current_state", "lock_target_state",
             "current_door_state", "target_door_state",
             "motion_detected", "contact_state", "battery_level",
