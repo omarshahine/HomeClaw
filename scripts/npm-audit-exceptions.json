@@ -34,5 +34,21 @@
     "GHSA-rgjp-p5j7-w36x",
     "GHSA-wpwg-r92p-fjjh",
     "GHSA-xm6h-2993-3ch9"
+  ],
+  "scopedAdvisories": [
+    {
+      "advisories": [
+        "GHSA-5qxq-cgm8-6j7r",
+        "GHSA-343g-5v7x-x325"
+      ],
+      "added": "2026-12-08T00:00:00Z",
+      "reviewBy": "2026-12-22T23:59:59Z",
+      "paths": [
+        "node_modules/npm/node_modules/tar",
+        "node_modules/tar"
+      ],
+      "reason": "Both advisories require extracting an attacker-supplied archive through the async tar API. These copies belong only to the development npm toolchain and OpenClaw host SDK; neither is shipped with HomeClaw or its packed plugin, and no HomeClaw runtime path invokes them on archive input. Development installs use the locked registry dependencies and the integrity-pinned vendor rebuild sources. This exception does not cover applications that install or extract untrusted archives with these developer tools.",
+      "upgradeBlocker": "First patched version is tar 8.0.0. Its create API returns a Web ReadableStream without on, pipe or concat; the pinned pacote and libnpmdiff consumers require those Node stream methods. Latest npm 12.2.3 and pacote 22.0.2 still require tar 7. Recheck compatible parent releases by the review date; do not extend this exception automatically."
+    }
   ]
 }

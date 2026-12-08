@@ -671,7 +671,8 @@ final class HomeKitManager: NSObject, Observable {
 
         // Check writability via properties
         let properties = hmCharacteristic.properties
-        guard properties.contains(HMCharacteristicPropertyWritable) else {
+        guard !CharacteristicMapper.isSecurityState(CharacteristicMapper.name(for: hmCharacteristic.characteristicType)),
+              properties.contains(HMCharacteristicPropertyWritable) else {
             throw ControlError.characteristicNotWritable(characteristic)
         }
 
@@ -2911,7 +2912,7 @@ final class HomeKitManager: NSObject, Observable {
             }
 
             guard let (characteristic, warning) = try resolveRowCharacteristic(
-                property: property, on: accessory, row: action, rowLabel: "Action \(offset + 1)"
+                property: property, on: accessory, row: action, rowLabel: "Action \(offset + 1)", forWrite: true
             ) else {
                 throw ControlError.writeFailed("Characteristic '\(property)' not found on \(accessory.name)")
             }
@@ -3690,8 +3691,17 @@ final class HomeKitManager: NSObject, Observable {
         guard target.properties.contains(HMCharacteristicPropertySupportsEventNotification) else {
             throw ControlError.invalidArgument("The characteristic does not support event notifications")
         }
+        let normalizedValue: String
+        if CharacteristicMapper.isSecurityState(characteristic) {
+            guard let state = CharacteristicMapper.securityStateValue(value, property: characteristic) else {
+                throw ControlError.invalidArgument("Invalid security system state for \(characteristic)")
+            }
+            normalizedValue = state.stringValue
+        } else {
+            normalizedValue = value
+        }
         guard let metadata = target.metadata,
-              let typed = CharacteristicEventAppend.value(value, format: metadata.format,
+              let typed = CharacteristicEventAppend.value(normalizedValue, format: metadata.format,
                   minimum: metadata.minimumValue?.doubleValue, maximum: metadata.maximumValue?.doubleValue,
                   valid: metadata.validValues?.map(\.doubleValue)) else {
             throw ControlError.invalidArgument("An explicit finite boolean/numeric trigger value matching the characteristic's format, bounds and valid values is required")
@@ -4366,7 +4376,7 @@ final class HomeKitManager: NSObject, Observable {
             // import would silently lose the action, and an update would remove the
             // existing action on that service.
             guard let (characteristic, selectorWarning) = try resolveRowCharacteristic(
-                property: property, on: accessory, row: action, rowLabel: "Action \(offset + 1)"
+                property: property, on: accessory, row: action, rowLabel: "Action \(offset + 1)", forWrite: true
             ) else {
                 warnings.append("Characteristic '\(property)' not found on \(accessory.name)")
                 continue
@@ -4521,7 +4531,7 @@ final class HomeKitManager: NSObject, Observable {
             // import would silently lose the action, and an update would remove the
             // existing action on that service.
             guard let (characteristic, selectorWarning) = try resolveRowCharacteristic(
-                property: property, on: accessory, row: action, rowLabel: "Action \(offset + 1)"
+                property: property, on: accessory, row: action, rowLabel: "Action \(offset + 1)", forWrite: true
             ) else {
                 warnings.append("Characteristic '\(property)' not found on \(accessory.name)")
                 continue
@@ -4847,6 +4857,7 @@ final class HomeKitManager: NSObject, Observable {
         "current_humidity", "target_humidity", "current_light_level",
         "charging_state", "lock_current_state", "lock_target_state",
         "current_door_state", "target_door_state", "contact_state",
+        "security_system_current_state", "security_system_target_state",
     ]
 
     /// Plain-value core of `validateConditionOperand`, so it is testable without an
@@ -4927,6 +4938,10 @@ final class HomeKitManager: NSObject, Observable {
         characteristic: HMCharacteristic,
         comparison: ConditionComparison
     ) -> (NSCopying & NSObjectProtocol)? {
+        let canonicalProperty = CharacteristicMapper.name(for: characteristic.characteristicType)
+        if CharacteristicMapper.isSecurityState(canonicalProperty) {
+            return CharacteristicMapper.securityStateValue(raw, property: canonicalProperty)
+        }
         if let number = Self.orderedNumericConditionOperand(
             raw, format: characteristic.metadata?.format, comparison: comparison) {
             return number
@@ -4938,6 +4953,8 @@ final class HomeKitManager: NSObject, Observable {
     /// Handles: ON/OFF, percentages (85%), temperatures (45.5deg), mireds (400mireds),
     /// lock states (Locked/Unlocked), and bare numbers.
     private func parseActionValue(_ raw: String, property: String) -> (NSCopying & NSObjectProtocol)? {
+        // Security systems are observable only, including scene and automation actions.
+        guard !CharacteristicMapper.isSecurityState(property.lowercased()) else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
 
         // Properties that are always numeric — never interpret "0"/"1" as boolean
@@ -5869,7 +5886,8 @@ final class HomeKitManager: NSObject, Observable {
     ///   characteristic the accessory doesn't have at all. Skipping that row would
     ///   let `updateScene` delete the existing action on the gang it was aimed at.
     private func resolveRowCharacteristic(
-        property: String, on accessory: HMAccessory, row: [String: String], rowLabel: String
+        property: String, on accessory: HMAccessory, row: [String: String], rowLabel: String,
+        forWrite: Bool = false
     ) throws -> (characteristic: HMCharacteristic, warning: String?)? {
         let selector = try Self.rowServiceSelector(from: row, label: rowLabel)
         switch findCharacteristic(
@@ -5877,6 +5895,9 @@ final class HomeKitManager: NSObject, Observable {
             serviceName: selector.name, serviceID: selector.id, serviceIndex: selector.index
         ) {
         case .found(let characteristic, _, _):
+            if forWrite && CharacteristicMapper.isSecurityState(CharacteristicMapper.name(for: characteristic.characteristicType)) {
+                throw ControlError.characteristicNotWritable(property)
+            }
             return (characteristic, nil)
         case .notFound:
             if let message = Self.rowNotFoundError(
@@ -5900,6 +5921,9 @@ final class HomeKitManager: NSObject, Observable {
                 guard case .found(let characteristic, _, _) = findCharacteristic(
                     named: property, on: accessory, serviceID: first.id
                 ) else { return nil }
+                if forWrite && CharacteristicMapper.isSecurityState(CharacteristicMapper.name(for: characteristic.characteristicType)) {
+                    throw ControlError.characteristicNotWritable(property)
+                }
                 AppLogger.homekit.notice("\(warning, privacy: .public)")
                 return (characteristic, warning)
             }

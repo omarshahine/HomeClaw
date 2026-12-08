@@ -639,3 +639,11 @@ Use `homeclaw-cli get-lock-state <accessory-uuid> --home <home-uuid> --service-i
 The socket command is `get_lock_state` with `id`, `home_id`, and `service_id`. The stdio and HTTP MCP action is `homekit_accessories` with `action: "get_lock_state"`, `accessory_id`, `home_id`, and `service_id`. OpenClaw exposes `homekit_get_lock_state` with `accessory`, `home_id`, and `service_id`.
 
 Only current lock state is read, with a six-second HomeKit read timeout after readiness. `refreshed` and `read.succeeded` attest success; `read.observed_at` is the actual successful completion time. Failed reads return `refreshed: false`, no observation timestamp, and `value_source: "last_known"`. Target state and other service values are explicitly last-known. Consumers must inspect attestation and observation age before treating a value as fresh. This command never writes lock state.
+
+### Security system automation states
+
+Read or trigger on `security_system_current_state` (0x66) and
+`security_system_target_state` (0x67). For create, append-event, retarget-event,
+and conditions, use `0`/`stay`, `1`/`away`, `2`/`night`, `3`/`disarmed`;
+current state also accepts `4`/`triggered`. Names are case-insensitive.
+Both characteristics are read-only through HomeClaw, including scene actions.

@@ -371,6 +371,25 @@ homeclaw-cli status | jq .                   # Auto-detects non-TTY
 OUTPUT_FORMAT=json homeclaw-cli list          # Force JSON via env var
 ```
 
+### Security system states
+
+`security_system_current_state` (0x66) and `security_system_target_state` (0x67)
+are available for reads, events, automation triggers (`create`, `append-event`,
+`retarget-event`), and characteristic conditions. Both remain read-only through
+HomeClaw, including scene and automation actions.
+
+Values are `0` / `stay`, `1` / `away`, `2` / `night`, and `3` / `disarmed`.
+Current state also accepts `4` / `triggered`. Names are case-insensitive;
+fractional and out-of-range values are rejected. Read/event output keeps numeric
+states so existing clients can continue interpreting them.
+
+```bash
+homeclaw-cli automations create --name "Alarm Away" --accessory "Security Panel" --characteristic security_system_current_state --trigger-value away --action "Indicator:power:true"
+```
+
+The same names and values work through MCP automation tools. OpenClaw users can
+run these commands through the HomeKit skill.
+
 ### Button Programming Notes
 
 **Inline vs scene:** Use `--action` for simple button-to-device mappings. This creates a scene named after the automation. Use `--scene` to trigger an existing scene instead. Note: Apple's Home app uses a private API for hidden automation-only action sets; inline actions created via HomeClaw will appear as visible scenes in the Home app.

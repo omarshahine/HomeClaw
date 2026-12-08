@@ -40,3 +40,43 @@ for (const [label, change] of [
     assert.ok(auditViolations(input).length > 0);
   });
 }
+
+function scopedFixture() {
+  const input = fixture();
+  input.policy.advisories = [];
+  input.policy.scopedAdvisories = [{
+    advisories: ['GHSA-fixture'], added: '2026-12-05T00:00:00Z',
+    reviewBy: '2026-12-22T23:59:59Z', paths: ['node_modules/npm/node_modules/tar'],
+    reason: 'Development-only archive tooling is absent from runtime artifacts.',
+    upgradeBlocker: 'The fixed major version breaks the pinned consumer stream API.',
+  }];
+  return input;
+}
+
+test('dated scoped exceptions cover only their named advisories and paths', () => {
+  assert.deepEqual(auditViolations(scopedFixture()), []);
+});
+
+for (const [label, change] of [
+  ['review date reached', f => { f.now = new Date('2026-12-23T00:00:00Z'); }],
+  ['future added date', f => { f.policy.scopedAdvisories[0].added = '2026-12-07T00:00:00Z'; }],
+  ['invalid date', f => { f.policy.scopedAdvisories[0].reviewBy = 'invalid'; }],
+  ['global expiry extension', f => { f.policy.scopedAdvisories[0].reviewBy = '2027-02-01T00:00:00Z'; }],
+  ['missing rationale', f => { delete f.policy.scopedAdvisories[0].reason; }],
+  ['missing blocker', f => { delete f.policy.scopedAdvisories[0].upgradeBlocker; }],
+  ['unknown path', f => { f.policy.scopedAdvisories[0].paths.push('node_modules/other/node_modules/tar'); }],
+  ['uncovered node', f => {
+    f.policy.paths['node_modules/tar'] = ['node_modules/openclaw'];
+    f.policy.scopedAdvisories[0].paths = ['node_modules/tar'];
+  }],
+  ['unnamed advisory', f => { f.report.vulnerabilities.tar.via.push({ name: 'tar', url: 'https://github.com/advisories/GHSA-other' }); }],
+  ['runtime consumer', f => { f.explanation[0].dev = false; }],
+  ['malformed entries', f => { f.policy.scopedAdvisories = {}; }],
+  ['null entry', f => { f.policy.scopedAdvisories = [null]; }],
+]) {
+  test(`scoped exception rejects ${label}`, () => {
+    const input = scopedFixture();
+    change(input);
+    assert.ok(auditViolations(input).length > 0);
+  });
+}

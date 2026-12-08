@@ -21,6 +21,24 @@ export function auditViolations({ report, explanation, policy, manifest, plugin,
       failures.push(`Unapproved tar consumer: ${entry.location}`);
     }
   }
+  // New advisories need their own dated, path-scoped rationale. They never
+  // inherit the broader advisory list or silently extend its expiry.
+  const scoped = policy.scopedAdvisories ?? [];
+  const validScoped = Array.isArray(scoped) ? scoped.filter(entry => {
+    const added = new Date(entry?.added);
+    const review = new Date(entry?.reviewBy);
+    const valid = typeof entry?.added === 'string' && typeof entry?.reviewBy === 'string'
+      && Array.isArray(entry.advisories) && entry.advisories.length > 0
+      && entry.advisories.every(id => typeof id === 'string' && /^GHSA-[a-z0-9-]+$/.test(id))
+      && Array.isArray(entry.paths) && entry.paths.length > 0
+      && entry.paths.every(path => Object.hasOwn(paths, path))
+      && typeof entry.reason === 'string' && entry.reason.trim().length > 0
+      && typeof entry.upgradeBlocker === 'string' && entry.upgradeBlocker.trim().length > 0
+      && added <= now && now < review && review <= new Date(policy.expires);
+    if (!valid) failures.push('Invalid or expired scoped tar advisory exception');
+    return valid;
+  }) : [];
+  if (!Array.isArray(scoped)) failures.push('Malformed scoped tar advisory exceptions');
   const covered = new Set();
   const vulnerabilities = report.vulnerabilities;
   const tar = vulnerabilities.tar;
@@ -29,7 +47,9 @@ export function auditViolations({ report, explanation, policy, manifest, plugin,
     if (tar.nodes?.length && tar.nodes.every(node => paths[node]
         && explanation.some(entry => entry.location === node))
         && tar.via?.length && tar.via.every(via => typeof via === 'object'
-          && via.name === 'tar' && ids.has(via.url?.replace('https://github.com/advisories/', '')))) covered.add('tar');
+          && via.name === 'tar' && (ids.has(via.url?.replace('https://github.com/advisories/', ''))
+            || validScoped.some(entry => entry.advisories.includes(via.url?.replace('https://github.com/advisories/', ''))
+              && tar.nodes.every(node => entry.paths.includes(node)))))) covered.add('tar');
   }
   // npm/OpenClaw meta-vulnerabilities are waived only when every contributing
   // advisory is the already-covered tar finding, at these exact tool paths.
@@ -64,7 +84,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const explanation = query(['explain', 'tar', '--json'], [0]);
     const failures = auditViolations({ report, explanation, policy, manifest: read('package.json'), plugin: read('openclaw/package.json') });
     if (failures.length) throw new Error(failures.join('\n'));
-    console.log(`Audit passed; only enumerated development-tool tar advisories excepted until ${policy.expires}. ${policy.issue}`);
+    const scopedReviews = (policy.scopedAdvisories ?? []).map(entry => entry.reviewBy);
+    console.log(`Audit passed; only enumerated development-tool tar advisories excepted until ${policy.expires}.`
+      + (scopedReviews.length ? ` Scoped exceptions require review by ${scopedReviews.sort()[0]}.` : '')
+      + ` ${policy.issue}`);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
