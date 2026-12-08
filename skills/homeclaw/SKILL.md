@@ -30,7 +30,7 @@ The plugin registers 8 MCP tools.
 | `homekit_status` | Check bridge connectivity, home count, accessory count |
 | `homekit_accessories` | List, get details, search, or control accessories |
 | `homekit_rooms` | List rooms and their accessories |
-| `homekit_scenes` | List, inspect, trigger, or update scenes |
+| `homekit_scenes` | List, inspect, trigger, import, update, or delete scenes (rename via `homekit_manage` action `rename_scene`) |
 | `homekit_device_map` | Get LLM-optimized device map with semantic types, aliases, and zone hierarchy |
 | `homekit_events` | Query recent HomeKit events (characteristic changes, scene triggers, control actions) |
 | `homekit_automations` | Manage automations: list, create (inline actions or scene), delete, enable/disable |
@@ -206,6 +206,10 @@ homeclaw-cli update-scene - --merge < scene.json
 The CLI replaces the full action list when you omit `--merge`. An empty list clears the scene in replacement mode.
 
 > **Sandbox file access.** `homeclaw-cli` is sandboxed to the app group, so it can only open files under `~/Library/Group Containers/group.com.shahine.homeclaw/` (or system paths). Files in `/tmp`, `~/Desktop`, or agent temp dirs fail with *"couldn't be opened because you don't have permission to view it"* — this is **not** fixed by granting Full Disk Access. Pipe JSON via stdin (`-`), or place the file in the group container.
+
+### Rename a scene
+
+`homeclaw-cli rename-scene "<name-or-uuid>" "<new-name>" [--dry-run] [--json]` (MCP: `homekit_manage` with `action: "rename_scene"`, `id`, `new_name`). The scene keeps its UUID, so automations, Siri and Home app tiles that use it keep working. A name shared by several scenes is refused with their UUIDs; pass the UUID. Hidden, automation-owned action sets (`"hidden": true` in `scenes --json`) are refused: only Apple's Home app can change them, so rename the automation instead. Names must start with a letter or number and end with a letter, number or period (`Lights (2)` is refused), and must differ from the current name and from every other scene's name. JSON result: `old_name`, `new_name`, `id`, `home`, `dry_run`.
 
 ### Detach a hidden scene from a button (CLI)
 

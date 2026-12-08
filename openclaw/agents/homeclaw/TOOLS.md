@@ -22,6 +22,7 @@ These commands modify HomeKit state and must NEVER be used by this agent:
 - `set` — changes accessory characteristic values
 - `trigger` — triggers a scene
 - `delete-scene` — deletes a scene
+- `rename-scene` — renames a scene
 - `import-scene` — imports a scene
 - `assign-rooms` — reassigns accessories to rooms
 
