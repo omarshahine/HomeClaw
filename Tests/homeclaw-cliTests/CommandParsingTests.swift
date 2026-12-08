@@ -463,6 +463,37 @@ struct StructureCommandParsingTests {
         #expect(throws: (any Error).self) { _ = try AssignRooms.parse([]) }
     }
 
+    @Test("rename-scene takes scene + new name, with --home / --dry-run / --json")
+    func renameScene() throws {
+        let cmd = try RenameScene.parse(["Movie Time", "Movie Night", "--home", "Cabin", "--dry-run", "--json"])
+        #expect(cmd.scene == "Movie Time")
+        #expect(cmd.newName == "Movie Night")
+        #expect(cmd.home == "Cabin")
+        #expect(cmd.dryRun == true)
+        #expect(cmd.json == true)
+
+        let plain = try RenameScene.parse(["Movie Time", "Movie Night"])
+        #expect(plain.home == nil)
+        #expect(plain.dryRun == false)
+        #expect(plain.json == false)
+    }
+
+    @Test("rename-scene requires both positionals")
+    func renameSceneMissingArg() {
+        #expect(throws: (any Error).self) { _ = try RenameScene.parse([]) }
+        #expect(throws: (any Error).self) { _ = try RenameScene.parse(["Movie Time"]) }
+        #expect(throws: (any Error).self) { _ = try RenameScene.parse(["A", "B", "C"]) }
+    }
+
+    @Test("rename-scene summary reads old_name / new_name / dry_run")
+    func renameSceneSummary() {
+        #expect(RenameScene.summary(["old_name": "Movie Time", "new_name": "Movie Night", "dry_run": false])
+            == "Renamed scene 'Movie Time' → 'Movie Night'")
+        #expect(RenameScene.summary(["old_name": "Movie Time", "new_name": "Movie Night", "dry_run": true])
+            == "DRY RUN — would rename scene 'Movie Time' → 'Movie Night'")
+        #expect(RenameScene.summary([:]) == "Renamed scene '?' → '?'")
+    }
+
     @Test("rename-room requires both positionals")
     func renameRoomMissingArg() {
         #expect(throws: (any Error).self) { _ = try RenameRoom.parse(["Den"]) }

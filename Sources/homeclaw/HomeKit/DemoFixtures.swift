@@ -271,6 +271,26 @@ enum DemoFixtures {
         return ["updated": true, "name": scenes[idx].name, "id": scenes[idx].id, "home": homeName, "action_count": actions.count]
     }
 
+    /// Mirrors `HomeKitManager.renameScene`: same name rules, same result shape.
+    /// Returns nil when no scene matches.
+    @MainActor
+    static func renameScene(id: String, newName: String, dryRun: Bool) throws -> [String: Any]? {
+        guard let idx = scenes.firstIndex(where: { $0.matches(id) }) else { return nil }
+        let oldName = scenes[idx].name
+        let others = scenes.indices.filter { $0 != idx }.map { scenes[$0].name }
+        if let problem = SceneRename.problem(newName: newName, currentName: oldName, otherSceneNames: others) {
+            throw HomeKitManager.ControlError.invalidArgument("\(problem) (scene '\(oldName)' in \(homeName))")
+        }
+        var result: [String: Any] = ["old_name": oldName, "new_name": newName, "id": scenes[idx].id, "home": homeName]
+        if dryRun {
+            result["dry_run"] = true
+            return result
+        }
+        scenes[idx].name = newName
+        result["dry_run"] = false
+        return result
+    }
+
     @MainActor
     static func deleteScene(name: String, dryRun: Bool) -> [String: Any]? {
         guard let idx = scenes.firstIndex(where: { $0.matches(name) }) else { return nil }

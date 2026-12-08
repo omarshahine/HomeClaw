@@ -1080,6 +1080,23 @@ final class SocketServer: @unchecked Sendable {
                     dryRun: parseBool(args, key: "dry_run")
                 )
 
+            case "rename_scene":
+                // Same argument names as rename / rename_room: 'id' (alias 'scene')
+                // takes a scene name or UUID, 'name' / 'new_name' the new name.
+                // 'home' is accepted as well as 'home_id', as the other scene commands use it.
+                guard let id = args["id"] as? String ?? args["scene"] as? String else {
+                    return encodeResponse(success: false, error: "Missing 'id' or 'scene' argument")
+                }
+                guard let newName = args["name"] as? String ?? args["new_name"] as? String else {
+                    return encodeResponse(success: false, error: "Missing 'name' or 'new_name' argument")
+                }
+                result = try await hk.renameScene(
+                    id: id,
+                    newName: newName,
+                    homeID: args["home_id"] as? String ?? args["home"] as? String,
+                    dryRun: parseBool(args, key: "dry_run")
+                )
+
             case "assign_rooms":
                 guard let assignments = args["assignments"] as? [[String: String]] else {
                     return encodeResponse(success: false, error: "Missing 'assignments' array")
