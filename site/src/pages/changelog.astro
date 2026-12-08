@@ -17,8 +17,8 @@ import MarkdownPage from '../layouts/MarkdownPage.astro';
       <strong>Rename a scene</strong>: new <code>rename-scene &lt;scene&gt; &lt;new name&gt;</code> command renames a
       scene in place, so it keeps its ID and the automations, Siri phrases and Home app tiles that use it keep working.
       It takes <code>--home</code>, <code>--dry-run</code> and <code>--json</code>. A name shared by several scenes is
-      refused with their IDs, and so are names HomeKit would reject, such as the current name or one ending in
-      <code>)</code>. Scenes that belong to an automation and are hidden from the Home app can't be renamed. Over MCP use
+      refused with their IDs; the new name must differ from the current one and from every other scene's, including
+      those owned by automations. Scenes that belong to an automation and are hidden from the Home app can't be renamed. Over MCP use
       <code>homekit_manage</code> with <code>action=rename_scene</code>; OpenClaw gets an optional
       <code>homekit_rename_scene</code> tool.
     </li>

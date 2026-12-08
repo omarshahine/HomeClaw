@@ -258,7 +258,7 @@ homeclaw-cli trigger "Good Night" --home "Cabin"
 # Scene management
 homeclaw-cli delete-scene "Old Scene"
 homeclaw-cli rename-scene "Movie Time" "Movie Night"   # Rename in place; the UUID (and automations using it) stay
-homeclaw-cli rename-scene "<scene-uuid>" "Movie Night" --dry-run
+homeclaw-cli rename-scene "<scene-uuid>" "Movie Night" --dry-run  # Refuses names other scenes use, incl. automation-owned ones
 homeclaw-cli import-scene scene.json --dry-run   # Preview before creating
 homeclaw-cli import-scene scene.json              # Create scene from JSON
 homeclaw-cli assign-rooms rooms.json --dry-run    # Preview room assignments

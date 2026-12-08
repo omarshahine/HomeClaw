@@ -118,7 +118,7 @@ Legend: ✅ has test · 🅿️ parse-only today · ⬜ none today · → target
 | `import-scene` | `import_scene` | ⬜ | L1 + L3 | **add scene CRUD to fixtures** |
 | `update-scene` | `update_scene` | ⬜ | L1 + L3 | add scene CRUD |
 | `delete-scene` | `delete_scene` | ⬜ | L1 + L3 | add scene CRUD |
-| `rename-scene` | `rename_scene` | 🅿️✅ | + L3 | demo `renameScene` exists; `SceneRenameTests` cover the name rules and HomeKit error mapping |
+| `rename-scene` | `rename_scene` | 🅿️✅ | + L3 | demo `renameScene` exists; `SceneRenameTests` cover lookup, hidden/ambiguous refusal, name rules, dry run and HomeKit error mapping |
 | `config` | `get_config` / `set_config` | ⬜ | L1 + L2 | **add config state to fixtures** |
 | `device-map` | `device_map` | ⬜ | L1 + L3 | none |
 | `events` | `events` | ⬜ | L1 + L2 | add event log to fixtures |

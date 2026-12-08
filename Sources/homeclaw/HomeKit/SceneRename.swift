@@ -1,27 +1,87 @@
 import Foundation
 import HomeKit
 
-/// Pure rules for `rename-scene`, kept apart from `HomeKitManager` so they can be
-/// unit-tested without a live home.
+/// The `rename-scene` decision, kept apart from `HomeKitManager` so it can be
+/// unit-tested without a live home. Generic over the scene type: the live path
+/// passes `(HMActionSet, hidden)` entries, the demo path its fixtures, and tests
+/// plain tuples.
 ///
 /// HomeKit renames a scene in place with `HMActionSet.updateName`, so the scene
 /// keeps its UUID and every automation, Siri phrase and Home app tile that points
-/// at it keeps working. These checks catch the names HomeKit would refuse before
-/// anything is written, so a `--dry-run` reports them too.
+/// at it keeps working.
 enum SceneRename {
+    /// Resolves `query` among `scenes`, checks `newName`, and calls `write` unless
+    /// `dryRun`. Returns the `{old_name, new_name, id, home, dry_run}` result.
+    ///
+    /// - `query` matches by UUID (case-insensitive) first, then by name
+    ///   (case-insensitive), across visible and hidden (trigger-owned) sets alike.
+    /// - Several name matches throw `ambiguousScene` listing each UUID (#136).
+    /// - A hidden, automation-owned set is refused (#62): it is not a scene in the
+    ///   Home app, and only Apple's Home app may write it (docs/PRIVATE_API.md).
+    /// - `newName` is checked by `problem(newName:currentName:otherSceneNames:)`
+    ///   against every other set, hidden ones included. Character rules are left
+    ///   to HomeKit; `write` should map its errors with `describeError`.
+    @MainActor
+    static func rename<Scene>(
+        _ query: String,
+        to newName: String,
+        among scenes: [Scene],
+        name: (Scene) -> String,
+        id: (Scene) -> String,
+        hidden: (Scene) -> Bool,
+        homeName: String,
+        dryRun: Bool,
+        write: @MainActor (Scene) async throws -> Void
+    ) async throws -> [String: Any] {
+        let scene: Scene
+        switch HomeKitManager.matchIdentifier(query, in: scenes, id: id, name: name) {
+        case .found(let match):
+            scene = match
+        case .ambiguous(let matches):
+            throw HomeKitManager.ControlError.ambiguousScene(
+                query, candidates(matches.map { (name($0), id($0), hidden($0)) }))
+        case .notFound:
+            throw HomeKitManager.ControlError.sceneNotFound(query)
+        }
+
+        let oldName = name(scene)
+        let sceneID = id(scene)
+        if hidden(scene) {
+            throw HomeKitManager.ControlError.invalidArgument(hiddenSceneMessage(name: oldName, id: sceneID))
+        }
+        let otherNames = scenes.filter { id($0) != sceneID }.map(name)
+        if let problem = problem(newName: newName, currentName: oldName, otherSceneNames: otherNames) {
+            throw HomeKitManager.ControlError.invalidArgument("\(problem) (scene '\(oldName)' in \(homeName))")
+        }
+
+        var result: [String: Any] = [
+            "old_name": oldName,
+            "new_name": newName,
+            "id": sceneID,
+            "home": homeName,
+        ]
+        if dryRun {
+            result["dry_run"] = true
+            return result
+        }
+        try await write(scene)
+        result["dry_run"] = false
+        return result
+    }
+
     /// Why `newName` can't replace `currentName`, or nil if it can.
     ///
     /// - A blank name is refused.
     /// - The scene's current name is refused: HomeKit answers that rename with
     ///   `HMError.renameWithSimilarName`.
-    /// - A name another scene in the home already uses (case-insensitively, as
-    ///   lookups by name are) is refused: two scenes with one name make every
-    ///   later lookup by that name ambiguous.
-    /// - HomeKit requires names to start with a letter or a number and to end
-    ///   with a letter, a number or a period, so `Lights (2)` or ` Lights` are
-    ///   refused here rather than by HomeKit after the request is sent.
+    /// - A name another action set in the home already uses (case-insensitively,
+    ///   as lookups by name are), hidden automation-owned ones included, is
+    ///   refused: two sets with one name make every later lookup by that name
+    ///   ambiguous.
     ///
-    /// The message repeats only the caller's own name, never another scene's.
+    /// Which characters a name may contain is HomeKit's call; its errors are
+    /// rewritten by `describeError`. The message repeats only the caller's own
+    /// name, never another scene's.
     static func problem(newName: String, currentName: String, otherSceneNames: [String]) -> String? {
         if newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "a scene name can't be blank"
@@ -30,13 +90,7 @@ enum SceneRename {
             return "'\(newName)' is already this scene's name; HomeKit refuses a rename to the same name"
         }
         if otherSceneNames.contains(where: { $0.localizedCaseInsensitiveCompare(newName) == .orderedSame }) {
-            return "another scene is already named '\(newName)'; pick a name no other scene uses"
-        }
-        if let first = newName.first, !(first.isLetter || first.isNumber) {
-            return "HomeKit requires a scene name to start with a letter or a number; '\(newName)' starts with '\(first)'"
-        }
-        if let last = newName.last, !(last.isLetter || last.isNumber || last == ".") {
-            return "HomeKit requires a scene name to end with a letter, a number or a period; '\(newName)' ends with '\(last)'"
+            return "another scene (or automation-owned action set) is already named '\(newName)'; pick a name nothing else in the home uses"
         }
         return nil
     }
@@ -58,8 +112,9 @@ enum SceneRename {
         })
     }
 
-    /// Rewrites the HomeKit errors a scene rename can hit into messages that say
-    /// what to change. Any other error is returned unchanged.
+    /// Rewrites the HomeKit errors a scene rename can hit into messages that name
+    /// the HomeKit error, keeping HomeKit's own text. Any other error is returned
+    /// unchanged.
     static func describeError(_ error: Error, newName: String) -> Error {
         let nsError = error as NSError
         guard nsError.domain == HMErrorDomain, let code = HMError.Code(rawValue: nsError.code) else {
@@ -70,13 +125,13 @@ enum SceneRename {
         case .renameWithSimilarName:
             reason = "HomeKit refused '\(newName)' because it is the same as, or too similar to, the scene's current name (renameWithSimilarName)"
         case .objectWithSimilarNameExistsInHome, .objectWithSimilarNameExists:
-            reason = "HomeKit refused '\(newName)' because something in this home already has a similar name"
+            reason = "HomeKit refused '\(newName)' because something in this home already has a similar name (objectWithSimilarNameExists)"
         case .nameContainsProhibitedCharacters:
-            reason = "HomeKit refused '\(newName)' because it contains characters HomeKit doesn't allow in names"
+            reason = "HomeKit refused '\(newName)' because it contains characters HomeKit doesn't allow in names (nameContainsProhibitedCharacters)"
         case .nameDoesNotStartWithValidCharacters:
-            reason = "HomeKit refused '\(newName)': a name must start with a letter or a number"
+            reason = "HomeKit refused '\(newName)' because of the characters it starts with (nameDoesNotStartWithValidCharacters)"
         case .nameDoesNotEndWithValidCharacters:
-            reason = "HomeKit refused '\(newName)': a name must end with a letter or a number"
+            reason = "HomeKit refused '\(newName)' because of the characters it ends with (nameDoesNotEndWithValidCharacters)"
         default:
             return error
         }
