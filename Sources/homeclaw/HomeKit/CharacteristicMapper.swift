@@ -22,6 +22,8 @@ enum CharacteristicMapper {
         HMCharacteristicTypeTargetRelativeHumidity: "target_humidity",
         HMCharacteristicTypeCurrentLockMechanismState: "lock_current_state",
         HMCharacteristicTypeTargetLockMechanismState: "lock_target_state",
+        HMCharacteristicTypeCurrentSecuritySystemState: "security_system_current_state",
+        HMCharacteristicTypeTargetSecuritySystemState: "security_system_target_state",
         HMCharacteristicTypeCurrentDoorState: "current_door_state",
         HMCharacteristicTypeTargetDoorState: "target_door_state",
         HMCharacteristicTypeObstructionDetected: "obstruction_detected",
@@ -432,8 +434,26 @@ enum CharacteristicMapper {
         return "\(value)"
     }
 
+    /// Security states are numeric enums, including when used as trigger or condition operands.
+    static func isSecurityState(_ name: String) -> Bool {
+        name == "security_system_current_state" || name == "security_system_target_state"
+    }
+
+    static func securityStateValue(_ raw: String, property: String) -> NSNumber? {
+        guard isSecurityState(property) else { return nil }
+        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let names = ["stay": 0, "away": 1, "night": 2, "disarmed": 3, "triggered": 4]
+        guard let value = names[token] ?? Int(token),
+              (0...(property == "security_system_current_state" ? 4 : 3)).contains(value) else { return nil }
+        return NSNumber(value: value)
+    }
+
     /// Parses a string value into the appropriate type for writing to a characteristic.
     static func parseValue(_ stringValue: String, for characteristic: HMCharacteristic) -> Any? {
+        let property = name(for: characteristic.characteristicType)
+        if isSecurityState(property) {
+            return securityStateValue(stringValue, property: property)
+        }
         let metadata = characteristic.metadata
 
         // Boolean types

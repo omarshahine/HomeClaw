@@ -453,11 +453,11 @@
         },
         "characteristic": {
           "type": "string",
-          "description": "Characteristic name to trigger on (e.g., motion_detected, contact_state, occupancy_detected, current_temperature). Alternative to press_type for non-button triggers. (create action)"
+          "description": "Characteristic name to trigger on (e.g., motion_detected, contact_state, occupancy_detected, current_temperature, security_system_current_state, security_system_target_state). Alternative to press_type for non-button triggers. (create action)"
         },
         "trigger_value": {
           "type": "string",
-          "description": "Explicit value that triggers the automation, for create / append_event / retarget_event. Event append and retarget require a finite boolean/numeric value matching metadata; never defaults to any change."
+          "description": "Explicit value that triggers the automation, for create / append_event / retarget_event. Event append and retarget require a finite boolean/numeric value matching metadata; never defaults to any change. Security states accept 0/stay, 1/away, 2/night, 3/disarmed, and 4/triggered (current state only); both security characteristics are read-only through HomeClaw."
         },
         "service_index": {
           "type": "number",
