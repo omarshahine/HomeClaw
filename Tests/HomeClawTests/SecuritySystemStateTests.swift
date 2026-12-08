@@ -14,6 +14,9 @@ final class SecuritySystemStateTests: XCTestCase {
             XCTAssertEqual(CharacteristicMapper.characteristicType(forName: name), type)
             XCTAssertFalse(CharacteristicMapper.isWritable(type))
             XCTAssertTrue(CharacteristicMapper.isWebhookRelevant(name))
+            // Cache warmup and accessory callbacks both use this filter before
+            // subscribing to notifications or logging events.
+            XCTAssertTrue(AccessoryModel.isInterestingState(name))
             XCTAssertEqual(CharacteristicMapper.formatValue(1, for: type), "1")
         }
     }

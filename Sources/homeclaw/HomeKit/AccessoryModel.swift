@@ -1216,6 +1216,7 @@ enum AccessoryModel {
             "power", "brightness", "current_temperature", "target_temperature",
             "current_heating_cooling", "target_heating_cooling",
             "lock_current_state", "lock_target_state",
+            "security_system_current_state", "security_system_target_state",
             "current_door_state", "target_door_state",
             "motion_detected", "contact_state", "battery_level",
             "active", "current_humidity", "color_temperature",
