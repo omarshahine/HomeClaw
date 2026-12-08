@@ -1006,63 +1006,28 @@ final class HomeKitManager: NSObject, Observable {
     ) async throws -> [String: Any] {
         await waitForReady()
         if Self.isDemoMode {
-            guard let result = try DemoFixtures.renameScene(id: id, newName: newName, dryRun: dryRun) else {
-                throw ControlError.sceneNotFound(id)
-            }
-            return result
+            return try await DemoFixtures.renameScene(id: id, newName: newName, dryRun: dryRun)
         }
         let home = try resolveHome(homeID: homeID)
-
-        let entries = allActionSets(in: home)
-        let entry: (actionSet: HMActionSet, hidden: Bool)
-        switch Self.matchIdentifier(
-            id, in: entries, id: { $0.actionSet.uniqueIdentifier.uuidString }, name: { $0.actionSet.name })
-        {
-        case .found(let match):
-            entry = match
-        case .ambiguous(let matches):
-            throw ControlError.ambiguousScene(id, SceneRename.candidates(matches.map {
-                ($0.actionSet.name, $0.actionSet.uniqueIdentifier.uuidString, $0.hidden)
-            }))
-        case .notFound:
-            throw ControlError.sceneNotFound(id)
+        // Visible and hidden sets alike: lookup, ambiguity and the duplicate-name
+        // check all see what `scenes` lists.
+        return try await SceneRename.rename(
+            id, to: newName, among: allActionSets(in: home),
+            name: { $0.actionSet.name },
+            id: { $0.actionSet.uniqueIdentifier.uuidString },
+            hidden: { $0.hidden },
+            homeName: home.name,
+            dryRun: dryRun
+        ) { entry in
+            let actionSet = entry.actionSet
+            let oldName = actionSet.name
+            do {
+                try await homeKitAsync { actionSet.updateName(newName, completionHandler: $0) }
+            } catch {
+                throw SceneRename.describeError(error, newName: newName)
+            }
+            AppLogger.homekit.info("[\(home.name)] Renamed scene '\(oldName)' → '\(newName)'")
         }
-
-        let actionSet = entry.actionSet
-        let sceneID = actionSet.uniqueIdentifier.uuidString
-        if entry.hidden {
-            throw ControlError.invalidArgument(SceneRename.hiddenSceneMessage(name: actionSet.name, id: sceneID))
-        }
-
-        let oldName = actionSet.name
-        let otherNames = home.actionSets
-            .filter { $0.uniqueIdentifier != actionSet.uniqueIdentifier }
-            .map(\.name)
-        if let problem = SceneRename.problem(newName: newName, currentName: oldName, otherSceneNames: otherNames) {
-            throw ControlError.invalidArgument("\(problem) (scene '\(oldName)' in \(home.name))")
-        }
-
-        var result: [String: Any] = [
-            "old_name": oldName,
-            "new_name": newName,
-            "id": sceneID,
-            "home": home.name,
-        ]
-        if dryRun {
-            result["dry_run"] = true
-            return result
-        }
-
-        do {
-            try await homeKitAsync { actionSet.updateName(newName, completionHandler: $0) }
-        } catch {
-            throw SceneRename.describeError(error, newName: newName)
-        }
-        AppLogger.homekit.info("[\(home.name)] Renamed scene '\(oldName)' → '\(actionSet.name)'")
-        // Report the name HomeKit stored, which is what `scenes` will show.
-        result["new_name"] = actionSet.name
-        result["dry_run"] = false
-        return result
     }
 
     func assignRooms(

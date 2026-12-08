@@ -1081,13 +1081,14 @@ final class SocketServer: @unchecked Sendable {
                 )
 
             case "rename_scene":
-                // Same argument names as rename / rename_room: 'id' (alias 'scene')
-                // takes a scene name or UUID, 'name' / 'new_name' the new name.
-                // 'home' is accepted as well as 'home_id', as the other scene commands use it.
+                // 'id' (alias 'scene') takes a scene name or UUID; 'new_name' the new
+                // name. 'new_name' wins over 'name' because the other scene commands
+                // use 'name' to identify the scene. 'home' is accepted as well as
+                // 'home_id', as the other scene commands use it.
                 guard let id = args["id"] as? String ?? args["scene"] as? String else {
                     return encodeResponse(success: false, error: "Missing 'id' or 'scene' argument")
                 }
-                guard let newName = args["name"] as? String ?? args["new_name"] as? String else {
+                guard let newName = args["new_name"] as? String ?? args["name"] as? String else {
                     return encodeResponse(success: false, error: "Missing 'name' or 'new_name' argument")
                 }
                 result = try await hk.renameScene(

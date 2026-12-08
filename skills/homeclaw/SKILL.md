@@ -212,7 +212,7 @@ Repoints an existing scene at different accessories/values **without changing it
 
 ### Rename a scene
 
-`homeclaw-cli rename-scene "<name-or-uuid>" "<new-name>" [--dry-run] [--json]` (MCP: `homekit_manage` with `action: "rename_scene"`, `id`, `new_name`). The scene keeps its UUID, so automations, Siri and Home app tiles that use it keep working. A name shared by several scenes is refused with their UUIDs; pass the UUID. Hidden, automation-owned action sets (`"hidden": true` in `scenes --json`) are refused: only Apple's Home app can change them, so rename the automation instead. Names must start with a letter or number and end with a letter, number or period (`Lights (2)` is refused), and must differ from the current name and from every other scene's name. JSON result: `old_name`, `new_name`, `id`, `home`, `dry_run`.
+`homeclaw-cli rename-scene "<name-or-uuid>" "<new-name>" [--dry-run] [--json]` (MCP: `homekit_manage` with `action: "rename_scene"`, `id`, `new_name`). The scene keeps its UUID, so automations, Siri and Home app tiles that use it keep working. A name shared by several scenes is refused with their UUIDs; pass the UUID. Hidden, automation-owned action sets (`"hidden": true` in `scenes --json`) are refused: only Apple's Home app can change them, so rename the automation instead. The new name must differ from the current one and from every other action set's name, automation-owned ones included; which characters a name may use is left to HomeKit, whose refusal is reported with the HomeKit error name. JSON result: `old_name`, `new_name`, `id`, `home`, `dry_run`.
 
 ### Detach a hidden scene from a button (CLI)
 

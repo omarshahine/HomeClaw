@@ -271,24 +271,19 @@ enum DemoFixtures {
         return ["updated": true, "name": scenes[idx].name, "id": scenes[idx].id, "home": homeName, "action_count": actions.count]
     }
 
-    /// Mirrors `HomeKitManager.renameScene`: same name rules, same result shape.
-    /// Returns nil when no scene matches.
+    /// Mirrors `HomeKitManager.renameScene` through the same `SceneRename.rename`
+    /// decision. Demo scenes are all visible. Throws `sceneNotFound` when no
+    /// scene matches.
     @MainActor
-    static func renameScene(id: String, newName: String, dryRun: Bool) throws -> [String: Any]? {
-        guard let idx = scenes.firstIndex(where: { $0.matches(id) }) else { return nil }
-        let oldName = scenes[idx].name
-        let others = scenes.indices.filter { $0 != idx }.map { scenes[$0].name }
-        if let problem = SceneRename.problem(newName: newName, currentName: oldName, otherSceneNames: others) {
-            throw HomeKitManager.ControlError.invalidArgument("\(problem) (scene '\(oldName)' in \(homeName))")
+    static func renameScene(id: String, newName: String, dryRun: Bool) async throws -> [String: Any] {
+        try await SceneRename.rename(
+            id, to: newName, among: scenes,
+            name: { $0.name }, id: { $0.id }, hidden: { _ in false },
+            homeName: homeName, dryRun: dryRun
+        ) { scene in
+            guard let idx = scenes.firstIndex(where: { $0.id == scene.id }) else { return }
+            scenes[idx].name = newName
         }
-        var result: [String: Any] = ["old_name": oldName, "new_name": newName, "id": scenes[idx].id, "home": homeName]
-        if dryRun {
-            result["dry_run"] = true
-            return result
-        }
-        scenes[idx].name = newName
-        result["dry_run"] = false
-        return result
     }
 
     @MainActor
