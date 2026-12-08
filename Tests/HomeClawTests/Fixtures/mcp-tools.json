@@ -133,7 +133,7 @@
   },
   {
     "name": "homekit_manage",
-    "description": "Manage HomeKit structure: rename accessories or individual services (e.g. the \"Switch 2\" gang of a dual relay), set a switch or outlet's Display As (light/fan), list and manage Home app accessory groups (one tile for several accessories or gangs), assign rooms (with UUID support for duplicate names), create/rename/remove rooms, remove accessories, create/remove zones, and manage zone membership. All actions support dry_run for safe previews.",
+    "description": "Manage HomeKit structure: rename accessories or individual services (e.g. the \"Switch 2\" gang of a dual relay), rename scenes in place (rename_scene keeps the scene UUID, so automations using it keep working), set a switch or outlet's Display As (light/fan), list and manage Home app accessory groups (one tile for several accessories or gangs), assign rooms (with UUID support for duplicate names), create/rename/remove rooms, remove accessories, create/remove zones, and manage zone membership. All actions support dry_run for safe previews.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -147,6 +147,7 @@
             "create_room",
             "rename_room",
             "remove_room",
+            "rename_scene",
             "create_zone",
             "remove_zone",
             "add_room_to_zone",
@@ -166,7 +167,7 @@
         },
         "id": {
           "type": "string",
-          "description": "Accessory, room, or zone name/UUID (action-dependent). For rename and set_display_as, may also be a service UUID (the per-service `id` in homekit_accessories get output) to target that one service."
+          "description": "Accessory, room, zone, or scene name/UUID (action-dependent). For rename and set_display_as, may also be a service UUID (the per-service `id` in homekit_accessories get output) to target that one service. For rename_scene, a scene name or UUID from homekit_scenes; a name shared by several scenes is refused, and hidden automation-owned action sets cannot be renamed."
         },
         "new_name": {
           "type": "string",
