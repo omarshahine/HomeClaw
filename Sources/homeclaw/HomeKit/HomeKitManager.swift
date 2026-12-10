@@ -3612,13 +3612,9 @@ final class HomeKitManager: NSObject, Observable {
         var mismatches: [String] = []
         if trigger.name != (trimmedName ?? oldName) { mismatches.append("name") }
         if Self.weekdaySet(trigger.recurrences) != Self.weekdaySet(newRecurrences) { mismatches.append("weekdays") }
-        if predicateChanged {
-            let observed = AccessoryModel.topLevelConjuncts(trigger.predicate)
-            let expectedWindows = newConjuncts.compactMap(AccessoryModel.overnightWindow)
-            let observedWindows = observed.compactMap(AccessoryModel.overnightWindow)
-            if observed.count != newConjuncts.count || expectedWindows != observedWindows {
-                mismatches.append("predicate")
-            }
+        if predicateChanged,
+           !AccessoryModel.conjunctsMatch(newConjuncts, AccessoryModel.topLevelConjuncts(trigger.predicate)) {
+            mismatches.append("predicate")
         }
         if timeSpec != nil, trigger.events.count != newEvents.count { mismatches.append("events") }
         if let newEndEvents {

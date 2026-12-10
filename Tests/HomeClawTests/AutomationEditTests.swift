@@ -118,6 +118,31 @@ final class AutomationEditTests: XCTestCase {
         XCTAssertEqual(AccessoryModel.conjunctKind(unrelated), "unknown")
     }
 
+    func testPredicateReadbackDetectsSameCountDriftAndAcceptsReorder() throws {
+        let after = try XCTUnwrap(TimeCondition.parse("21:00", relation: .after)?.predicate())
+        let before = try XCTUnwrap(TimeCondition.parse("08:00", relation: .before)?.predicate())
+        let overnight = NSCompoundPredicate(orPredicateWithSubpredicates: [after, before])
+        let reorderedOvernight = NSCompoundPredicate(orPredicateWithSubpredicates: [before, after])
+        let daytime = try XCTUnwrap(TimeCondition.parse("07:00", relation: .after)?.predicate())
+        let changedDaytime = try XCTUnwrap(TimeCondition.parse("09:00", relation: .after)?.predicate())
+        let monday = weekdayPredicate(2), tuesday = weekdayPredicate(3)
+        let opaque = NSCompoundPredicate(orPredicateWithSubpredicates: [monday, NSPredicate(value: false)])
+        let changedOpaque = NSCompoundPredicate(orPredicateWithSubpredicates: [monday, NSPredicate(value: true)])
+        let expected = [overnight, daytime, monday, opaque]
+        XCTAssertTrue(AccessoryModel.conjunctsMatch(expected, [opaque, monday, daytime, reorderedOvernight]))
+        XCTAssertFalse(AccessoryModel.conjunctsMatch(expected, [overnight, changedDaytime, monday, opaque]))
+        XCTAssertFalse(AccessoryModel.conjunctsMatch(expected, [overnight, daytime, tuesday, opaque]))
+        XCTAssertFalse(AccessoryModel.conjunctsMatch(expected, [overnight, daytime, monday, changedOpaque]))
+        XCTAssertFalse(AccessoryModel.conjunctsMatch(expected, [overnight, daytime, monday, monday]))
+        func humidity(_ value: Int) -> NSPredicate {
+            NSComparisonPredicate(leftExpression: NSExpression(forKeyPath: "humidity"),
+                rightExpression: NSExpression(forConstantValue: value),
+                modifier: .direct, type: .equalTo, options: [])
+        }
+        XCTAssertFalse(AccessoryModel.conjunctsMatch([overnight, humidity(45)],
+                                                       [reorderedOvernight, humidity(46)]))
+    }
+
     func testWeekdaySetSortsDeduplicatesAndDropsInvalid() {
         func components(_ weekday: Int?) -> DateComponents {
             var dc = DateComponents()

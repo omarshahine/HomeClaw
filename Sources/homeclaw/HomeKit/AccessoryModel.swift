@@ -962,13 +962,13 @@ enum AccessoryModel {
         return weekday
     }
 
-    struct OvernightBound: Equatable {
+    struct OvernightBound: Hashable {
         let minute: Int
         let inclusive: Bool
         var clock: String { String(format: "%02d:%02d", minute / 60, minute % 60) }
     }
 
-    struct OvernightWindow: Equatable {
+    struct OvernightWindow: Hashable {
         let after: OvernightBound
         let before: OvernightBound
 
@@ -979,45 +979,79 @@ enum AccessoryModel {
         }
     }
 
+    private static func clockBound(_ predicate: NSPredicate) -> (after: Bool, value: OvernightBound, dynamic: NSExpression, context: [String?])? {
+        guard let cmp = predicate as? NSComparisonPredicate, cmp.comparisonPredicateModifier == .direct,
+              cmp.options.isEmpty else { return nil }
+        let left = cmp.leftExpression.safeConstantValue as? DateComponents
+        let right = cmp.rightExpression.safeConstantValue as? DateComponents
+        guard (left == nil) != (right == nil), let dc = left ?? right, let hour = dc.hour,
+              (0...23).contains(hour), (0...59).contains(dc.minute ?? 0),
+              dc.weekday == nil, (dc.second ?? 0) == 0, (dc.nanosecond ?? 0) == 0, dc.day == nil,
+              dc.weekdayOrdinal == nil, dc.weekOfMonth == nil, dc.weekOfYear == nil,
+              dc.yearForWeekOfYear == nil, dc.quarter == nil, dc.month == nil, dc.year == nil, dc.era == nil
+        else { return nil }
+        let dynamic = right != nil ? cmp.leftExpression : cmp.rightExpression
+        let after: Bool, inclusive: Bool
+        switch cmp.predicateOperatorType {
+        case .lessThan: after = left != nil; inclusive = false
+        case .lessThanOrEqualTo: after = left != nil; inclusive = true
+        case .greaterThan: after = right != nil; inclusive = false
+        case .greaterThanOrEqualTo: after = right != nil; inclusive = true
+        default: return nil
+        }
+        // Compare a clock-function operand to the actual Apple factory
+        // output rather than accepting arbitrary comparisons shaped like time.
+        let anchor = TimeCondition(relation: after ? .after : .before,
+                                   spec: .calendar(hour: hour, minute: dc.minute ?? 0))
+        let built = anchor.predicate() as? NSComparisonPredicate
+        let canonical = built.map { comparison in
+            comparison.leftExpression.safeConstantValue is DateComponents
+                ? comparison.rightExpression : comparison.leftExpression
+        }
+        let knownClockKey = dynamic.expressionType == .keyPath && ["currentDate", "currentTime"].contains(dynamic.keyPath)
+        guard knownClockKey || canonical.map({ dynamic.isEqual($0) || dynamic.description == $0.description }) == true else { return nil }
+        return (after, OvernightBound(minute: hour * 60 + (dc.minute ?? 0), inclusive: inclusive), dynamic, [dc.timeZone?.identifier, dc.calendar.map { String(describing: $0) }])
+    }
+
+    private enum ConjunctSignature: Hashable {
+        case clock(after: Bool, bound: OvernightBound, operand: String, context: [String?])
+        case overnight(OvernightWindow, operand: String, context: [String?])
+        case weekdays([String])
+        case exact(String)
+    }
+
+    /// AND order and overnight OR order may be rewritten by HomeKit. Compare
+    /// multisets so a same-size substitution or changed duplicate is not verified.
+    /// Fall back to the full format where normalization would lose information:
+    /// for example solar offsets, value types, characteristic identity or opaque OR.
+    static func conjunctsMatch(_ expected: [NSPredicate], _ actual: [NSPredicate]) -> Bool {
+        func signature(_ predicate: NSPredicate) -> ConjunctSignature {
+            if let bound = clockBound(predicate) {
+                return .clock(after: bound.after, bound: bound.value, operand: bound.dynamic.description, context: bound.context)
+            }
+            if let compound = predicate as? NSCompoundPredicate, compound.compoundPredicateType == .or,
+               let leaves = compound.subpredicates as? [NSPredicate], !leaves.isEmpty {
+                if let window = overnightWindow(predicate), let bound = clockBound(leaves[0]) {
+                    return .overnight(window, operand: bound.dynamic.description, context: bound.context)
+                }
+                if leaves.allSatisfy({ weekdayComparison($0) != nil }) {
+                    return .weekdays(leaves.map(\.predicateFormat).sorted())
+                }
+            }
+            return .exact(predicate.predicateFormat)
+        }
+        func counts(_ predicates: [NSPredicate]) -> [ConjunctSignature: Int] {
+            predicates.reduce(into: [:]) { counts, predicate in counts[signature(predicate), default: 0] += 1 }
+        }
+        return counts(expected) == counts(actual)
+    }
+
     /// Recognize only the two clock comparisons, with one common dynamic time expression.
     /// Other OR clauses remain opaque to avoid replacing unrelated predicate branches.
     static func overnightWindow(_ predicate: NSPredicate) -> OvernightWindow? {
         guard let compound = predicate as? NSCompoundPredicate, compound.compoundPredicateType == .or,
               let leaves = compound.subpredicates as? [NSPredicate], leaves.count == 2 else { return nil }
-        func bound(_ predicate: NSPredicate) -> (after: Bool, value: OvernightBound, dynamic: NSExpression)? {
-            guard let cmp = predicate as? NSComparisonPredicate, cmp.comparisonPredicateModifier == .direct,
-                  cmp.options.isEmpty else { return nil }
-            let left = cmp.leftExpression.safeConstantValue as? DateComponents
-            let right = cmp.rightExpression.safeConstantValue as? DateComponents
-            guard (left == nil) != (right == nil), let dc = left ?? right, let hour = dc.hour,
-                  (0...23).contains(hour), (0...59).contains(dc.minute ?? 0),
-                  dc.weekday == nil, (dc.second ?? 0) == 0, (dc.nanosecond ?? 0) == 0, dc.day == nil,
-                  dc.weekdayOrdinal == nil, dc.weekOfMonth == nil, dc.weekOfYear == nil,
-                  dc.yearForWeekOfYear == nil, dc.quarter == nil, dc.month == nil, dc.year == nil, dc.era == nil
-            else { return nil }
-            let dynamic = right != nil ? cmp.leftExpression : cmp.rightExpression
-            let after: Bool, inclusive: Bool
-            switch cmp.predicateOperatorType {
-            case .lessThan: after = left != nil; inclusive = false
-            case .lessThanOrEqualTo: after = left != nil; inclusive = true
-            case .greaterThan: after = right != nil; inclusive = false
-            case .greaterThanOrEqualTo: after = right != nil; inclusive = true
-            default: return nil
-            }
-            // Compare a clock-function operand to the actual Apple factory
-            // output rather than accepting arbitrary comparisons shaped like time.
-            let anchor = TimeCondition(relation: after ? .after : .before,
-                                       spec: .calendar(hour: hour, minute: dc.minute ?? 0))
-            let built = anchor.predicate() as? NSComparisonPredicate
-            let canonical = built.map { comparison in
-                comparison.leftExpression.safeConstantValue is DateComponents
-                    ? comparison.rightExpression : comparison.leftExpression
-            }
-            let knownClockKey = dynamic.expressionType == .keyPath && ["currentDate", "currentTime"].contains(dynamic.keyPath)
-            guard knownClockKey || canonical.map({ dynamic.isEqual($0) || dynamic.description == $0.description }) == true else { return nil }
-            return (after, OvernightBound(minute: hour * 60 + (dc.minute ?? 0), inclusive: inclusive), dynamic)
-        }
-        guard let first = bound(leaves[0]), let second = bound(leaves[1]), first.after != second.after,
+        guard let first = clockBound(leaves[0]), let second = clockBound(leaves[1]), first.after != second.after, first.context == second.context,
               (first.dynamic.isEqual(second.dynamic) || first.dynamic.description == second.dynamic.description) else { return nil }
         let after = first.after ? first.value : second.value
         let before = first.after ? second.value : first.value
