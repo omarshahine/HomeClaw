@@ -63,3 +63,22 @@ struct RetargetAutomationEventTests {
         #expect(command.socketArgs()["service_index"] as? Int == 2)
     }
 }
+
+@Suite("EditAutomationThreshold CLI")
+struct EditAutomationThresholdTests {
+    @Test func previewsUpperBoundAndKeepsOtherSideOmitted() throws {
+        let event = UUID().uuidString
+        let args = ["Humidity", "--event-id", event, "--max", "45"]
+        let command = try EditAutomationThreshold.parse(args)
+        try command.validate()
+        #expect(command.socketArgs()["event_id"] as? String == event)
+        #expect(command.socketArgs()["apply"] as? Bool == false)
+        #expect(command.socketArgs()["threshold_max"] as? String == "45")
+        #expect(command.socketArgs()["threshold_min"] == nil)
+        #expect(throws: (any Error).self) { try EditAutomationThreshold.parse(args + ["--apply"]).validate() }
+        let apply = try EditAutomationThreshold.parse(args + ["--apply", "--fingerprint", "preview"])
+        try apply.validate()
+        #expect(apply.socketArgs()["fingerprint"] as? String == "preview")
+        #expect(apply.socketArgs()["apply"] as? Bool == true)
+    }
+}

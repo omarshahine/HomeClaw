@@ -930,7 +930,7 @@ enum DemoFixtures {
         if weekdays != nil || edited.weekdaysAutoFilled { planned["weekdays"] = edited.weekdays }
         if edited.weekdaysAutoFilled { planned["weekdays_auto_filled"] = true }
         if changes.contains("predicate") {
-            planned["conditions"] = edited.conditions
+            planned["conditions"] = edited.conditionRows
             planned["time_after"] = edited.timeAfter
             planned["time_before"] = edited.timeBefore
         }
@@ -1170,6 +1170,23 @@ enum DemoFixtures {
             ]
         }
 
+        var overnightSummary: [String: Any]? {
+            let bounds = timeAfter.compactMap { TimeCondition.parse($0, relation: .after) }
+                + timeBefore.compactMap { TimeCondition.parse($0, relation: .before) }
+            return TimeCondition.overnightSummary(bounds)
+        }
+
+        var conditionRows: [[String: Any]] {
+            var rows: [[String: Any]] = conditions.map { $0 as [String: Any] }
+            if let overnightSummary { rows.append(overnightSummary) }
+            else {
+                for (relation, times) in [("after", timeAfter), ("before", timeBefore)] {
+                    rows += times.map { ["type": "time", "relation": relation, "time": $0, "summary": "\(relation) \($0)"] }
+                }
+            }
+            return rows
+        }
+
         /// get shape — events[] + action_sets[].
         @MainActor
         func detailDict() -> [String: Any] {
@@ -1186,7 +1203,7 @@ enum DemoFixtures {
                 if let serviceIndex { e["service_index"] = serviceIndex }
                 events.append(e)
             }
-            return [
+            var detail: [String: Any] = [
                 "id": id,
                 "name": name,
                 "enabled": enabled,
@@ -1195,6 +1212,8 @@ enum DemoFixtures {
                 "events": events,
                 "action_sets": actionSetSummaries(),
             ]
+            if !conditionRows.isEmpty { detail["conditions"] = conditionRows }
+            return detail
         }
 
         /// create-return shape — mirrors HomeKitManager.createAutomation / createTimeAutomation.
@@ -1210,6 +1229,7 @@ enum DemoFixtures {
             ]
             if let accessoryName { result["accessory"] = accessoryName }
             if let time { result["time"] = time }
+            result["time_window"] = overnightSummary
             switch triggerType {
             case "button":
                 result["press_type"] = pressType ?? "single"

@@ -391,3 +391,71 @@ private func verifyFloatTargets() throws {
     }
 }
 #endif
+
+#if !EVENT_APPEND_STANDALONE
+extension CharacteristicEventAppendTests {
+    func testHumidityThresholdPreviewAndReadbackKeepOtherEventsAndGuards() async throws {
+        let id = UUID(), editedEventID = UUID()
+        let original = NSObject(), other = NSObject(), replacement = NSObject()
+        let beforeEvent = CharacteristicEventAppend.Event(id: id.uuidString, signature: "threshold",
+            characteristicID: "humidity", value: "min=-;max=number:40")
+        let otherEvent = CharacteristicEventAppend.Event(id: UUID().uuidString, signature: "threshold",
+            characteristicID: "humidity", value: "min=number:50;max=-")
+        let replacementEvent = CharacteristicEventAppend.Event(id: editedEventID.uuidString, signature: "threshold",
+            characteristicID: "humidity", value: "min=-;max=number:45")
+        let guards = ["predicate": "after 21:00 OR before 08:00", "enabled": "false", "scene": "humidifier", "recurrences": "2,4"]
+        let before = CharacteristicEventAppend.Snapshot(homeID: "home", triggerID: "automation",
+            events: [beforeEvent, otherEvent], guards: guards, unsupported: [])
+        let after = CharacteristicEventAppend.Snapshot(homeID: "home", triggerID: "automation",
+            events: [otherEvent, replacementEvent], guards: guards, unsupported: [])
+        var current = before
+        var writes = 0
+        let preview = try await CharacteristicEventAppend.run(
+            before: before, addition: replacementEvent, originalObjects: [original, other], newObject: replacement,
+            apply: false, expectedFingerprint: nil, replacing: id, threshold: true,
+            reread: { current }, write: { _ in writes += 1 })
+        XCTAssertEqual(writes, 0)
+        XCTAssertThrowsError(try CharacteristicEventAppend.replacementIndex(in: before.events, id: id))
+        do {
+            _ = try await CharacteristicEventAppend.run(
+                before: before, addition: replacementEvent, originalObjects: [original, other], newObject: replacement,
+                apply: true, expectedFingerprint: "stale", replacing: id, threshold: true,
+                reread: { current }, write: { _ in writes += 1 })
+            XCTFail("A stale threshold proposal applied")
+        } catch CharacteristicEventAppend.Invalid.stale {}
+        XCTAssertEqual(writes, 0)
+        let applied = try await CharacteristicEventAppend.run(
+            before: before, addition: replacementEvent, originalObjects: [original, other], newObject: replacement,
+            apply: true, expectedFingerprint: preview.fingerprint, replacing: id, threshold: true,
+            reread: { current }, write: { events in
+                writes += 1
+                XCTAssertTrue(events[0] === replacement)
+                XCTAssertTrue(events[1] === other)
+                current = after
+            })
+        XCTAssertEqual(writes, 1)
+        XCTAssertEqual(applied.status, "verified")
+        XCTAssertEqual(applied.after, after)
+    }
+
+    func testThresholdBoundValidationPreservesDirection() throws {
+        func edit(_ low: NSNumber?, _ high: NSNumber?, min: String? = nil, max: String? = nil) throws -> (min: NSNumber?, max: NSNumber?) {
+            try CharacteristicEventAppend.thresholdBounds(currentMin: low, currentMax: high, min: min, max: max,
+                format: "float", minimum: 0, maximum: 100, valid: nil)
+        }
+        let lowOnly = try edit(45, nil, min: "50")
+        XCTAssertEqual(lowOnly.min, 50)
+        XCTAssertNil(lowOnly.max)
+        let highOnly = try edit(nil, 40, max: "45")
+        XCTAssertNil(highOnly.min)
+        XCTAssertEqual(highOnly.max, 45)
+        let both = try edit(30, 60, max: "55")
+        XCTAssertEqual(both.min, 30)
+        XCTAssertEqual(both.max, 55)
+        XCTAssertThrowsError(try edit(nil, 40, min: "39"))
+        XCTAssertThrowsError(try edit(30, 60, min: "61"))
+        XCTAssertThrowsError(try edit(nil, 40, max: "NaN"))
+        XCTAssertThrowsError(try edit(nil, 40, max: "101"))
+    }
+}
+#endif

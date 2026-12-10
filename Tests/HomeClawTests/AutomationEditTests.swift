@@ -69,6 +69,55 @@ final class AutomationEditTests: XCTestCase {
         XCTAssertEqual(AccessoryModel.topLevelConjuncts(after).count, 1)
     }
 
+    func testOvernightClockFactoryPredicatesDecodeAndKeepOpaqueOrOnEdit() throws {
+        let later = try XCTUnwrap(TimeCondition.parse("21:00", relation: .after))
+        let early = try XCTUnwrap(TimeCondition.parse("08:00", relation: .before))
+        let predicates = TimeCondition.predicates([later, early])
+        XCTAssertEqual(predicates.count, 1)
+        let overnight = try XCTUnwrap(predicates.first as? NSCompoundPredicate)
+        XCTAssertEqual(overnight.compoundPredicateType, .or)
+        let window = try XCTUnwrap(AccessoryModel.overnightWindow(overnight))
+        XCTAssertTrue(window.contains(minute: 22 * 60))
+        XCTAssertTrue(window.contains(minute: 6 * 60))
+        XCTAssertFalse(window.contains(minute: 12 * 60))
+        XCTAssertEqual(window.contains(minute: 21 * 60), window.after.inclusive)
+        XCTAssertEqual(window.contains(minute: 8 * 60), window.before.inclusive)
+
+        // A weekday gate remains an AND on the local time of the event: both
+        // halves of the OR window use the day of the fire, not the prior day.
+        let weekday = weekdayPredicate(2)
+        let opaque = NSCompoundPredicate(orPredicateWithSubpredicates: [weekday, overnight])
+        let old = NSCompoundPredicate(andPredicateWithSubpredicates: [weekday, overnight, opaque])
+        let decoded = AccessoryModel.extractConditions(old, in: nil)
+        XCTAssertEqual(decoded.compactMap { $0["type"] as? String }, ["weekdays", "time_window", "unknown"])
+        XCTAssertEqual(decoded[1]["time_after"] as? String, "21:00")
+        XCTAssertEqual(decoded[1]["time_before"] as? String, "08:00")
+        XCTAssertEqual(decoded[1]["operator"] as? String, "or")
+        let retained = AccessoryModel.retainedConjuncts(AccessoryModel.topLevelConjuncts(old),
+            replacingCharacteristic: false, replacingTime: true, replacingWeekdays: false)
+        XCTAssertEqual(retained.count, 2)
+        XCTAssertTrue(retained[0] === weekday)
+        XCTAssertTrue(retained[1] === opaque)
+
+        let daytime = try XCTUnwrap(TimeCondition.parse("07:00", relation: .after))
+        XCTAssertEqual(TimeCondition.predicates([daytime, early]).count, 2)
+        XCTAssertEqual(TimeCondition.predicates([daytime, early]).map(AccessoryModel.conjunctKind), ["time", "time"])
+    }
+
+    func testUnrelatedFunctionOrIsNotDecodedAsClockWindow() {
+        func comparison(_ hour: Int, _ op: NSComparisonPredicate.Operator) -> NSPredicate {
+            var dc = DateComponents()
+            dc.hour = hour; dc.minute = 0
+            return NSComparisonPredicate(
+                leftExpression: NSExpression(forFunction: "sum:", arguments: [NSExpression(forConstantValue: [1, 2])]),
+                rightExpression: NSExpression(forConstantValue: dc), modifier: .direct, type: op, options: [])
+        }
+        let unrelated = NSCompoundPredicate(orPredicateWithSubpredicates: [
+            comparison(21, .greaterThanOrEqualTo), comparison(8, .lessThan),
+        ])
+        XCTAssertEqual(AccessoryModel.conjunctKind(unrelated), "unknown")
+    }
+
     func testWeekdaySetSortsDeduplicatesAndDropsInvalid() {
         func components(_ weekday: Int?) -> DateComponents {
             var dc = DateComponents()
