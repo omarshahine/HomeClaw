@@ -3507,10 +3507,12 @@ final class HomeKitManager: NSObject, Observable {
         let isTimeBased = newEvents.contains { $0 is HMCalendarEvent || $0 is HMSignificantTimeEvent }
             || newConjuncts.contains { ["time", "time_window"].contains(AccessoryModel.conjunctKind($0)) }
         let hasWeekdayConjunct = newConjuncts.contains { AccessoryModel.conjunctKind($0) == "weekdays" }
-        // A condition-only edit of an existing overnight window should not
-        // introduce weekday scheduling into a rule already accepted by HomeKit.
+        // Preserve the lack of a weekday gate when replacing an existing
+        // overnight window with another overnight window only. A change into
+        // a daytime window still receives the normal weekday auto-fill.
         let preservingOvernightSchedule = replacesTime && weekdays == nil && timeSpec == nil
             && oldConjuncts.contains { AccessoryModel.overnightWindow($0) != nil }
+            && newConjuncts.contains { AccessoryModel.overnightWindow($0) != nil }
         if touchesTiming, isTimeBased, (newRecurrences ?? []).isEmpty, !hasWeekdayConjunct, !preservingOvernightSchedule {
             newRecurrences = weekdayRecurrences([1, 2, 3, 4, 5, 6, 7])
             weekdaysAutoFilled = true

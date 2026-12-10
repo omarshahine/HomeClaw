@@ -220,6 +220,34 @@ final class AutomationEditTests: XCTestCase {
         XCTAssertEqual(Set(result["changes"] as? [String] ?? []), ["predicate", "weekdays", "duration"])
     }
 
+    func testDemoExistingOvernightScheduleIsPreservedOnlyForOvernightReplacement() throws {
+        let created = try XCTUnwrap(DemoFixtures.createAutomation(
+            name: "Overnight humidity", accessoryID: DemoFixtures.accessories[0].id, triggerType: "characteristic",
+            pressType: nil, serviceIndex: nil, characteristic: "current_humidity", triggerValue: "45",
+            sceneName: DemoFixtures.scenes[0].name, actions: nil, conditions: [],
+            timeAfter: ["21:00"], timeBefore: ["08:00"],
+            weekdays: [], weekdaysAutoFilled: false, durationSeconds: nil, dryRun: false))
+        let id = try XCTUnwrap(created["id"] as? String)
+        func edit(after: String, before: String) throws -> [String: Any] {
+            try XCTUnwrap(DemoFixtures.editAutomation(
+                id: id, newName: nil, time: nil, weekdays: nil, conditions: nil,
+                timeEchoes: (after: [after], before: [before]),
+                durationSeconds: nil, clearDuration: false, dryRun: false))
+        }
+        let overnight = try edit(after: "22:00", before: "07:00")
+        XCTAssertEqual(overnight["changes"] as? [String], ["predicate"])
+        XCTAssertEqual(DemoFixtures.automations.first { $0.id == id }?.weekdays, [])
+        let overnightPlan = try XCTUnwrap(overnight["planned"] as? [String: Any])
+        XCTAssertNil(overnightPlan["weekdays_auto_filled"])
+
+        let daytime = try edit(after: "07:00", before: "19:00")
+        XCTAssertEqual(daytime["changes"] as? [String], ["predicate", "weekdays"])
+        XCTAssertEqual(DemoFixtures.automations.first { $0.id == id }?.weekdays, [1, 2, 3, 4, 5, 6, 7])
+        let daytimePlan = try XCTUnwrap(daytime["planned"] as? [String: Any])
+        XCTAssertEqual(daytimePlan["weekdays_auto_filled"] as? Bool, true)
+        XCTAssertEqual(daytimePlan["weekdays"] as? [Int], [1, 2, 3, 4, 5, 6, 7])
+    }
+
     func testDemoUnchangedAndUnknown() throws {
         let id = try makeButtonAutomation()
         let same = try XCTUnwrap(DemoFixtures.editAutomation(

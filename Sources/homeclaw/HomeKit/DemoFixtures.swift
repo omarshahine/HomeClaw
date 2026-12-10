@@ -910,7 +910,9 @@ enum DemoFixtures {
         }
         let touchesTiming = time != nil || weekdays != nil || timeEchoes != nil
         let isTimeBased = edited.triggerType == "time" || !edited.timeAfter.isEmpty || !edited.timeBefore.isEmpty
-        if touchesTiming, isTimeBased, edited.weekdays.isEmpty {
+        let preservingOvernightSchedule = timeEchoes != nil && weekdays == nil && time == nil
+            && before.overnightSummary != nil && edited.overnightSummary != nil
+        if touchesTiming, isTimeBased, edited.weekdays.isEmpty, !preservingOvernightSchedule {
             edited.weekdays = [1, 2, 3, 4, 5, 6, 7]
             edited.weekdaysAutoFilled = true
         }
