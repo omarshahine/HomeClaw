@@ -246,3 +246,35 @@ test('create_presence forwards malformed predicates so the socket can refuse the
   assert.deepEqual(args.conditions, { accessory: 'A' });
   assert.ok(!Object.prototype.hasOwnProperty.call(args, 'time_before'), 'empty arrays still mean "none"');
 });
+
+test('edit_threshold preserves one-sided bounds and needs explicit consent and fingerprint', async () => {
+  const { calls, send } = fakeSend();
+  const event = '2adcaccc-2341-4a38-acfe-3179489b0ba3';
+  const proposal = { action: 'edit_threshold', id: 'Humidity', event_id: event, threshold_max: '45', home_id: 'Demo' };
+  await handleAutomations(proposal, send);
+  await handleAutomations({ ...proposal, apply: true, fingerprint: 'preview' }, send);
+  assert.deepEqual(calls, [
+    ['edit_automation_threshold', { id: 'Humidity', event_id: event, home_id: 'Demo', threshold_max: '45', apply: false }],
+    ['edit_automation_threshold', { id: 'Humidity', event_id: event, home_id: 'Demo', threshold_max: '45', fingerprint: 'preview', apply: true }],
+  ]);
+  for (const invalid of [
+    { threshold_max: 45 }, { threshold_max: undefined }, { event_id: 'first' }, { apply: true },
+    { apply: 'true' }, { apply: true, fingerprint: 'preview', dry_run: true },
+  ]) await assert.rejects(handleAutomations({ ...proposal, ...invalid }, send));
+  assert.equal(calls.length, 2);
+});
+
+test('overnight window preserves the two clock bounds for create and edit previews', async () => {
+  const { calls, send } = fakeSend();
+  const time = { time_after: ['21:00'], time_before: ['08:00'], dry_run: true };
+  await handleAutomations({ action: 'create', name: 'Overnight humidity',
+    accessory_id: 'Humidity sensor', characteristic: 'current_humidity', trigger_value: '45', scene_id: 'Humidifier', ...time }, send);
+  await handleAutomations({ action: 'edit', id: 'Overnight humidity', ...time }, send);
+  assert.equal(calls.length, 2);
+  for (const [, args] of calls) {
+    assert.deepEqual(args.time_after, ['21:00']);
+    assert.deepEqual(args.time_before, ['08:00']);
+  }
+  assert.equal(calls[0][1].dry_run, 'true');
+  assert.equal(calls[1][1].dry_run, 'true');
+});

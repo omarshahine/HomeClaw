@@ -17316,13 +17316,13 @@ var tools = [
   },
   {
     name: "homekit_automations",
-    description: 'Use action=append_event to preview adding one explicit boolean/numeric characteristic event to an existing event automation as an OR alternative under its unchanged predicate. Pass id, accessory_id, characteristic, trigger_value and optional service selectors. Only apply=true with a fresh fingerprint writes. Use action=retarget_event with event_id from get to preview replacing exactly one existing explicit boolean/numeric characteristic event with a new target/value; it preserves unrelated trigger events. Retarget apply requires a fresh fingerprint from the same proposal. Callback/readback failures report failed/unverified without retry or rollback; HomeKit offers no atomic compare-and-swap or independent iCloud readback. Unsupported event/action payloads are refused. Manage HomeKit automations. List existing automations, inspect their events and linked scenes, create automations triggered by any characteristic change (button presses, motion sensors, contact sensors, occupancy, etc.) or by a time of day (clock or sunrise/sunset), delete automations, or enable/disable them. For characteristic-change triggers use action=create with press_type (buttons) or characteristic+trigger_value (sensors). For time-of-day triggers use action=create_time with the `time` field (HH:MM, sunrise, sunset, or <sun-event>\xB1N). For people arriving or leaving home use action=create_presence with presence_event (arrives, leaves, first_arrives, last_leaves) and optional presence_users (home = anyone in the home, the default; current = only you); e.g. presence_event=arrives with a condition that Vacation Mode power is true means "when anyone arrives home, only if Vacation Mode is on". Presence triggers need location turned on for the home in the Home app. All create actions accept the same predicate vocabulary: weekdays, conditions, time_after, time_before, duration_seconds. Use duration_seconds to auto-revert actions after N seconds (e.g. motion-triggered lights or sunset porch lights that turn off after a delay). Use action=migrate_actions with old_accessory and new_accessories to plan replacing an accessory in the action sets automations run (optionally scoped by id): each action set is classified visible_scene (editable in place, but shared with other automations and the scene tile) or hidden (automation-owned; third-party apps cannot write these, so status is unsupported with manual_steps), with status supported/unsupported/blocked, rollback snapshots, removals, additions and issues. It is plan-only unless apply=true, which writes supported visible scenes and verifies them with a re-read. Use action=add_condition to append a characteristic condition (ANDed) to an existing automation in place \u2014 the trigger UUID is preserved, so button bindings and Siri references survive. Use action=edit to change an existing automation in place, also preserving the UUID: pass only the fields to change \u2014 new_name, time (replaces all trigger events with a time-of-day event), weekdays ([] = every day), conditions (replaces all characteristic conditions; [] removes them), time_after/time_before (replace the whole time window; both [] removes it), duration_seconds or clear_duration. Kinds of conditions you do not pass are kept, including ones HomeClaw cannot decode. Timer automations accept only new_name. edit returns before, planned and changes, and after a real run the re-read automation with verified/mismatches. List/get also surface HMTimerTrigger automations (Apple Home native time automations) and HMCalendarEvent / HMSignificantTimeEvent / HMDurationEvent details on event triggers; result rows include trigger_type ("button" | "characteristic" | "calendar" | "significant_time" | "presence" | "timer" | "orphaned" | "unknown"; "orphaned" means the trigger has no event left, usually because the device it watched was removed, so it never fires) and, where applicable, fire_time, fire_date, and duration_seconds. Delete/enable/disable accept any trigger subtype. Note: the predicate-composition features (conditions, time_after/time_before, add_condition) are built on standard HMEventTrigger predicate composition \u2014 supported by Apple\'s HomeKit framework APIs but not yet surfaced in the Home app\'s Automations tab. They mirror the rule-editor capabilities exposed by third-party HomeKit apps like Controller for HomeKit. Rules created or modified this way execute correctly via HomeKit; use list/get to inspect them since they may not be editable from the Home app.',
+    description: 'Use action=append_event to preview adding one explicit boolean/numeric characteristic event to an existing event automation as an OR alternative under its unchanged predicate. Pass id, accessory_id, characteristic, trigger_value and optional service selectors. Only apply=true with a fresh fingerprint writes. Use action=retarget_event with event_id from get to preview replacing exactly one existing explicit boolean/numeric characteristic event with a new target/value; it preserves unrelated trigger events. Retarget apply requires a fresh fingerprint from the same proposal. Use action=edit_threshold with a current threshold event_id and threshold_min and/or threshold_max in native units; omission preserves the existing bound and absent sides stay absent. Apply requires the exact preview fingerprint. Callback/readback failures report failed/unverified without retry or rollback; HomeKit offers no atomic compare-and-swap or independent iCloud readback. Unsupported event/action payloads are refused. Manage HomeKit automations. List existing automations, inspect their events and linked scenes, create automations triggered by any characteristic change (button presses, motion sensors, contact sensors, occupancy, etc.) or by a time of day (clock or sunrise/sunset), delete automations, or enable/disable them. For characteristic-change triggers use action=create with press_type (buttons) or characteristic+trigger_value (sensors). For time-of-day triggers use action=create_time with the `time` field (HH:MM, sunrise, sunset, or <sun-event>\xB1N). For people arriving or leaving home use action=create_presence with presence_event (arrives, leaves, first_arrives, last_leaves) and optional presence_users (home = anyone in the home, the default; current = only you); e.g. presence_event=arrives with a condition that Vacation Mode power is true means "when anyone arrives home, only if Vacation Mode is on". Presence triggers need location turned on for the home in the Home app. All create actions accept the same predicate vocabulary: weekdays, conditions, time_after, time_before, duration_seconds. Use duration_seconds to auto-revert actions after N seconds (e.g. motion-triggered lights or sunset porch lights that turn off after a delay). Use action=migrate_actions with old_accessory and new_accessories to plan replacing an accessory in the action sets automations run (optionally scoped by id): each action set is classified visible_scene (editable in place, but shared with other automations and the scene tile) or hidden (automation-owned; third-party apps cannot write these, so status is unsupported with manual_steps), with status supported/unsupported/blocked, rollback snapshots, removals, additions and issues. It is plan-only unless apply=true, which writes supported visible scenes and verifies them with a re-read. Use action=add_condition to append a characteristic condition (ANDed) to an existing automation in place \u2014 the trigger UUID is preserved, so button bindings and Siri references survive. Use action=edit to change an existing automation in place, also preserving the UUID: pass only the fields to change \u2014 new_name, time (replaces all trigger events with a time-of-day event), weekdays ([] = every day), conditions (replaces all characteristic conditions; [] removes them), time_after/time_before (replace the whole time window; both [] removes it), duration_seconds or clear_duration. Kinds of conditions you do not pass are kept, including ones HomeClaw cannot decode. Timer automations accept only new_name. edit returns before, planned and changes, and after a real run the re-read automation with verified/mismatches. List/get also surface HMTimerTrigger automations (Apple Home native time automations) and HMCalendarEvent / HMSignificantTimeEvent / HMDurationEvent details on event triggers; result rows include trigger_type ("button" | "characteristic" | "calendar" | "significant_time" | "presence" | "timer" | "orphaned" | "unknown"; "orphaned" means the trigger has no event left, usually because the device it watched was removed, so it never fires) and, where applicable, fire_time, fire_date, and duration_seconds. Delete/enable/disable accept any trigger subtype. Note: the predicate-composition features (conditions, time_after/time_before, add_condition) are built on standard HMEventTrigger predicate composition \u2014 supported by Apple\'s HomeKit framework APIs but not yet surfaced in the Home app\'s Automations tab. They mirror the rule-editor capabilities exposed by third-party HomeKit apps like Controller for HomeKit. Rules created or modified this way execute correctly via HomeKit; use list/get to inspect them since they may not be editable from the Home app.',
     inputSchema: {
       type: "object",
       properties: {
         action: {
           type: "string",
-          enum: ["list", "get", "create", "create_time", "create_presence", "delete", "enable", "disable", "add_condition", "edit", "migrate_actions", "append_event", "retarget_event"],
+          enum: ["list", "get", "create", "create_time", "create_presence", "delete", "enable", "disable", "add_condition", "edit", "migrate_actions", "append_event", "retarget_event", "edit_threshold"],
           description: "Action to perform. Default: list"
         },
         home_id: {
@@ -17339,11 +17339,19 @@ var tools = [
         },
         fingerprint: {
           type: "string",
-          description: "Fingerprint from a fresh preview of the same append_event or retarget_event proposal. Required with apply=true; expires on app restart. Detects changes to events, predicate identity, action sets, scheduling and selection. Does not provide atomic compare-and-swap."
+          description: "Fingerprint from a fresh preview of the same append_event, retarget_event or edit_threshold proposal. Required with apply=true; expires on app restart. Detects changes to events, predicate identity, action sets, scheduling and selection. Does not provide atomic compare-and-swap."
         },
         event_id: {
           type: "string",
-          description: "Current UUID from an events row returned by get. Required for retarget_event only; never guess by position or reuse after an edit."
+          description: "Current UUID from an events row returned by get. Required for retarget_event or edit_threshold; never guess by position or reuse after an edit."
+        },
+        threshold_min: {
+          type: "string",
+          description: "New finite lower bound in characteristic native units (edit_threshold); only for a range with an existing lower bound."
+        },
+        threshold_max: {
+          type: "string",
+          description: "New finite upper bound in characteristic native units (edit_threshold); only for a range with an existing upper bound."
         },
         service_name: rowServiceSelectors.service_name,
         service_id: rowServiceSelectors.service_id,
@@ -17433,12 +17441,12 @@ var tools = [
         time_after: {
           type: "array",
           items: { type: "string" },
-          description: 'Time predicates ANDed into the trigger so it only fires after the given time. Same vocabulary as the `time` field: "HH:MM" for a wall-clock time (zero-padded, e.g. "07:00") or "<sunrise|sunset>[\xB1N]" where N is minutes (e.g., "sunset-30", "sunrise+15", "sunset"). Offsets larger than 1440 minutes are rejected. Combine with time_before for a window (e.g., time_after=["07:00"] + time_before=["20:30"] for "only during the day", or time_after=["sunset-30"] + time_before=["sunrise+15"] for "between dusk and dawn"). On create_time these are gating predicates on top of the `time` trigger event, not the trigger itself. When set without explicit weekdays, HomeClaw auto-fills all 7 days; see the weekdays field. On edit, passing time_after and/or time_before replaces the whole time window (both relations); pass [] for both to remove it. (create / create_time / create_presence / edit actions)'
+          description: 'Time predicates normally ANDed into the trigger. A single clock after/before pair whose after time is later than before represents a cross-midnight OR window. Same vocabulary as the `time` field: "HH:MM" for a wall-clock time (zero-padded, e.g. "07:00") or "<sunrise|sunset>[\xB1N]" where N is minutes (e.g., "sunset-30", "sunrise+15", "sunset"). Offsets larger than 1440 minutes are rejected. Combine with time_before for a window (e.g., time_after=["07:00"] + time_before=["20:30"] for "only during the day",). On create_time these are gating predicates on top of the `time` trigger event, not the trigger itself. When set without explicit weekdays, HomeClaw auto-fills all 7 days; see the weekdays field. On edit, passing time_after and/or time_before replaces the whole time window (both relations); pass [] for both to remove it. (create / create_time / create_presence / edit actions)'
         },
         time_before: {
           type: "array",
           items: { type: "string" },
-          description: "Time predicates ANDed into the trigger so it only fires before the given time. Same format and offset rules as time_after. (create / create_time / create_presence / edit actions)"
+          description: "Time predicates normally ANDed into the trigger, except a single cross-midnight clock pair (see time_after). Same format and offset rules as time_after. (create / create_time / create_presence / edit actions)"
         },
         duration_seconds: {
           type: "integer",
@@ -17481,7 +17489,7 @@ var tools = [
         },
         apply: {
           type: "boolean",
-          description: "Explicit apply for append_event / retarget_event (also requires the fresh proposal-bound fingerprint) or migrate_actions. Default false (preview only). migrate_actions never writes hidden automation-owned action sets."
+          description: "Explicit apply for append_event / retarget_event / edit_threshold (also requires the fresh proposal-bound fingerprint) or migrate_actions. Default false (preview only). migrate_actions never writes hidden automation-owned action sets."
         }
       },
       required: ["action"]
@@ -17931,6 +17939,27 @@ async function handleAutomations(args, send = sendCommand) {
       if (args.home_id) socketArgs.home_id = args.home_id;
       if (args.dry_run === true || args.dry_run === "true") socketArgs.dry_run = "true";
       return send("add_automation_condition", socketArgs);
+    }
+    case "edit_threshold": {
+      const socketArgs = {};
+      for (const key of ["id", "event_id", "home_id", "threshold_min", "threshold_max", "fingerprint"]) {
+        if (!Object.prototype.hasOwnProperty.call(args, key) && key !== "id" && key !== "event_id") continue;
+        if (typeof args[key] !== "string" || args[key].trim() === "") throw new Error(`${key} must be a non-empty string`);
+        socketArgs[key] = args[key].trim();
+      }
+      if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(socketArgs.event_id)) {
+        throw new Error("event_id must be a current threshold event UUID from automations get");
+      }
+      if (!socketArgs.threshold_min && !socketArgs.threshold_max) throw new Error("Supply threshold_min and/or threshold_max");
+      for (const key of ["apply", "dry_run"]) {
+        if (!Object.prototype.hasOwnProperty.call(args, key)) continue;
+        if (typeof args[key] !== "boolean") throw new Error(`${key} must be a JSON boolean`);
+        socketArgs[key] = args[key];
+      }
+      socketArgs.apply = socketArgs.apply === true;
+      if (socketArgs.apply && socketArgs.dry_run) throw new Error("apply and dry_run cannot both be true");
+      if (socketArgs.apply && !socketArgs.fingerprint) throw new Error("apply requires a fresh preview fingerprint");
+      return send("edit_automation_threshold", socketArgs);
     }
     case "append_event":
     case "retarget_event": {

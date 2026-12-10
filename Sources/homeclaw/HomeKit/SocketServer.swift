@@ -1591,6 +1591,9 @@ final class SocketServer: @unchecked Sendable {
                     serviceName: request.serviceName, serviceID: request.serviceID, serviceIndex: request.serviceIndex,
                     homeID: request.homeID, apply: request.apply, fingerprint: request.fingerprint, replacing: request.replacedEventID)
 
+            case "edit_automation_threshold":
+                result = try await hk.editAutomationThreshold(CharacteristicEventAppend.ThresholdRequest(args))
+
             case "edit_automation":
                 // Modify-in-place verb (preserves the trigger UUID). Every field is
                 // optional; presence decides what changes, so absent and empty differ:

@@ -19,6 +19,7 @@ struct Automations: ParsableCommand {
             EditAutomation.self,
             AppendAutomationEvent.self,
             RetargetAutomationEvent.self,
+            EditAutomationThreshold.self,
             MigrateAutomationActions.self,
         ],
         defaultSubcommand: ListAutomations.self
@@ -163,6 +164,20 @@ struct GetAutomation: ParsableCommand {
                 print("  (none: \(summary))")
             }
             for event in events { print(Self.formatEventLine(event)) }
+        }
+
+        if let conditions = result["conditions"] as? [[String: Any]], !conditions.isEmpty {
+            print("\nConditions:")
+            for condition in conditions {
+                if let summary = condition["summary"] as? String { print("  \(summary)") }
+                else {
+                    let property = condition["property"] as? String ?? "condition"
+                    let comparison = condition["operator"] as? String ?? "=="
+                    let value = condition["value"].map { "\($0)" } ?? "?"
+                    let label = condition["accessory"] as? String ?? condition["characteristic_id"] as? String
+                    print("  \(label.map { "\($0): " } ?? "")\(property) \(comparison) \(value)")
+                }
+            }
         }
 
         if let actionSets = result["action_sets"] as? [[String: Any]] {
@@ -612,11 +627,17 @@ struct CreateAutomation: ParsableCommand {
                 print("    \(acc): \(prop) \(op == "==" ? "=" : op) \(val)")
             }
         }
-        if let timeAfter = result["time_after"] as? [String], !timeAfter.isEmpty {
-            print("  Only after: \(timeAfter.joined(separator: ", "))")
-        }
-        if let timeBefore = result["time_before"] as? [String], !timeBefore.isEmpty {
-            print("  Only before: \(timeBefore.joined(separator: ", "))")
+        if let verified = result["time_window_verified"] as? Bool, !verified {
+            print("  Overnight window readback could not be verified.")
+        } else if let window = result["time_window"] as? [String: Any], let summary = window["summary"] as? String {
+            print("  Time window: \(summary)")
+        } else {
+            if let timeAfter = result["time_after"] as? [String], !timeAfter.isEmpty {
+                print("  Only after: \(timeAfter.joined(separator: ", "))")
+            }
+            if let timeBefore = result["time_before"] as? [String], !timeBefore.isEmpty {
+                print("  Only before: \(timeBefore.joined(separator: ", "))")
+            }
         }
         let autoFilled = result["weekdays_auto_filled"] as? Bool ?? false
         if let weekdays = result["weekdays"] as? [Int], !weekdays.isEmpty {
@@ -1472,6 +1493,7 @@ struct EditAutomation: ParsableCommand {
               --days mon,fri          replace the weekday gate     --every-day        remove it
               --condition ...         replace all conditions       --clear-conditions remove them
               --time-after/--time-before  replace the time window  --clear-time-window remove it
+                A single later clock after plus earlier clock before spans midnight.
               --duration N            set the auto-revert          --clear-duration   remove it
 
             --time replaces all trigger events with one time-of-day event (same

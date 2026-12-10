@@ -692,6 +692,8 @@ enum AccessoryModel {
 
                 var eventDict: [String: Any] = [
                     "type": "threshold",
+                    "id": thresholdEvent.uniqueIdentifier.uuidString,
+                    "characteristic_id": characteristic.uniqueIdentifier.uuidString,
                     "characteristic": CharacteristicMapper.name(for: charType),
                     "trigger_type": "threshold",
                     "summary": thresholdRangeSummary(range, charType: charType),
@@ -777,33 +779,26 @@ enum AccessoryModel {
         flattenTopAnd(predicate, into: &subpredicates)
 
         return subpredicates.compactMap { sub -> [String: Any]? in
-            // Weekday OR-compound (--days output): OR of comparisons against DateComponents.weekday.
-            if let orCompound = sub as? NSCompoundPredicate, orCompound.compoundPredicateType == .or {
-                var weekdays: [Int] = []
-                for inner in (orCompound.subpredicates as? [NSPredicate] ?? []) {
-                    if let cmp = inner as? NSComparisonPredicate,
-                       let dc = (cmp.rightExpression.safeConstantValue ?? cmp.leftExpression.safeConstantValue) as? DateComponents,
-                       let wd = dc.weekday
-                    {
-                        weekdays.append(wd)
-                    }
-                }
-                if !weekdays.isEmpty {
-                    let names = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
-                    let sorted = weekdays.sorted()
+            if let compound = sub as? NSCompoundPredicate, compound.compoundPredicateType == .or {
+                let leaves = compound.subpredicates as? [NSPredicate] ?? []
+                if let window = overnightWindow(sub) {
                     return [
-                        "type": "weekdays",
-                        "weekdays": sorted,
-                        "summary": sorted.map { names[$0 - 1] }.joined(separator: ","),
+                        "type": "time_window", "time_after": window.after.clock, "time_before": window.before.clock,
+                        "after_inclusive": window.after.inclusive, "before_inclusive": window.before.inclusive,
+                        "crosses_midnight": true, "operator": "or",
+                        "summary": "overnight \(window.after.clock)–\(window.before.clock)",
                     ]
                 }
+                // Do not interpret a mixed OR as weekdays, or split its alternatives.
+                let weekdays = leaves.compactMap(weekdayComparison)
+                guard !weekdays.isEmpty, weekdays.count == leaves.count else { return unknownCondition(sub) }
+                let names = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+                let sorted = weekdays.sorted()
+                return ["type": "weekdays", "weekdays": sorted,
+                        "summary": sorted.map { names[$0 - 1] }.joined(separator: ",")]
             }
 
-            // Single-weekday predicate (rare — produced when --days has exactly one entry).
-            if let cmp = sub as? NSComparisonPredicate,
-               let dc = (cmp.rightExpression.safeConstantValue ?? cmp.leftExpression.safeConstantValue) as? DateComponents,
-               let wd = dc.weekday
-            {
+            if let wd = weekdayComparison(sub) {
                 let names = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
                 return ["type": "weekdays", "weekdays": [wd], "summary": names[wd - 1]]
             }
@@ -959,6 +954,111 @@ enum AccessoryModel {
         return ("\(value)", op)
     }
 
+    private static func weekdayComparison(_ predicate: NSPredicate) -> Int? {
+        guard let cmp = predicate as? NSComparisonPredicate, cmp.comparisonPredicateModifier == .direct,
+              cmp.options.isEmpty, cmp.predicateOperatorType == .equalTo,
+              let dc = (cmp.rightExpression.safeConstantValue ?? cmp.leftExpression.safeConstantValue) as? DateComponents,
+              let weekday = dc.weekday, (1...7).contains(weekday) else { return nil }
+        return weekday
+    }
+
+    struct OvernightBound: Hashable {
+        let minute: Int
+        let inclusive: Bool
+        var clock: String { String(format: "%02d:%02d", minute / 60, minute % 60) }
+    }
+
+    struct OvernightWindow: Hashable {
+        let after: OvernightBound
+        let before: OvernightBound
+
+        func contains(minute: Int) -> Bool {
+            minute > after.minute || minute < before.minute
+                || (after.inclusive && minute == after.minute)
+                || (before.inclusive && minute == before.minute)
+        }
+    }
+
+    private static func clockBound(_ predicate: NSPredicate) -> (after: Bool, value: OvernightBound, dynamic: NSExpression, context: [String?])? {
+        guard let cmp = predicate as? NSComparisonPredicate, cmp.comparisonPredicateModifier == .direct,
+              cmp.options.isEmpty else { return nil }
+        let left = cmp.leftExpression.safeConstantValue as? DateComponents
+        let right = cmp.rightExpression.safeConstantValue as? DateComponents
+        guard (left == nil) != (right == nil), let dc = left ?? right, let hour = dc.hour,
+              (0...23).contains(hour), (0...59).contains(dc.minute ?? 0),
+              dc.weekday == nil, (dc.second ?? 0) == 0, (dc.nanosecond ?? 0) == 0, dc.day == nil,
+              dc.weekdayOrdinal == nil, dc.weekOfMonth == nil, dc.weekOfYear == nil,
+              dc.yearForWeekOfYear == nil, dc.quarter == nil, dc.month == nil, dc.year == nil, dc.era == nil
+        else { return nil }
+        let dynamic = right != nil ? cmp.leftExpression : cmp.rightExpression
+        let after: Bool, inclusive: Bool
+        switch cmp.predicateOperatorType {
+        case .lessThan: after = left != nil; inclusive = false
+        case .lessThanOrEqualTo: after = left != nil; inclusive = true
+        case .greaterThan: after = right != nil; inclusive = false
+        case .greaterThanOrEqualTo: after = right != nil; inclusive = true
+        default: return nil
+        }
+        // Compare a clock-function operand to the actual Apple factory
+        // output rather than accepting arbitrary comparisons shaped like time.
+        let anchor = TimeCondition(relation: after ? .after : .before,
+                                   spec: .calendar(hour: hour, minute: dc.minute ?? 0))
+        let built = anchor.predicate() as? NSComparisonPredicate
+        let canonical = built.map { comparison in
+            comparison.leftExpression.safeConstantValue is DateComponents
+                ? comparison.rightExpression : comparison.leftExpression
+        }
+        let knownClockKey = dynamic.expressionType == .keyPath && ["currentDate", "currentTime"].contains(dynamic.keyPath)
+        guard knownClockKey || canonical.map({ dynamic.isEqual($0) || dynamic.description == $0.description }) == true else { return nil }
+        return (after, OvernightBound(minute: hour * 60 + (dc.minute ?? 0), inclusive: inclusive), dynamic, [dc.timeZone?.identifier, dc.calendar.map { String(describing: $0) }])
+    }
+
+    private enum ConjunctSignature: Hashable {
+        case clock(after: Bool, bound: OvernightBound, operand: String, context: [String?])
+        case overnight(OvernightWindow, operand: String, context: [String?])
+        case weekdays([String])
+        case exact(String)
+    }
+
+    /// AND order and overnight OR order may be rewritten by HomeKit. Compare
+    /// multisets so a same-size substitution or changed duplicate is not verified.
+    /// Fall back to the full format where normalization would lose information:
+    /// for example solar offsets, value types, characteristic identity or opaque OR.
+    static func conjunctsMatch(_ expected: [NSPredicate], _ actual: [NSPredicate]) -> Bool {
+        func signature(_ predicate: NSPredicate) -> ConjunctSignature {
+            if let bound = clockBound(predicate) {
+                return .clock(after: bound.after, bound: bound.value, operand: bound.dynamic.description, context: bound.context)
+            }
+            if let compound = predicate as? NSCompoundPredicate, compound.compoundPredicateType == .or,
+               let leaves = compound.subpredicates as? [NSPredicate], !leaves.isEmpty {
+                if let window = overnightWindow(predicate), let bound = clockBound(leaves[0]) {
+                    return .overnight(window, operand: bound.dynamic.description, context: bound.context)
+                }
+                if leaves.allSatisfy({ weekdayComparison($0) != nil }) {
+                    return .weekdays(leaves.map(\.predicateFormat).sorted())
+                }
+            }
+            return .exact(predicate.predicateFormat)
+        }
+        func counts(_ predicates: [NSPredicate]) -> [ConjunctSignature: Int] {
+            predicates.reduce(into: [:]) { counts, predicate in counts[signature(predicate), default: 0] += 1 }
+        }
+        return counts(expected) == counts(actual)
+    }
+
+    /// Recognize only the two clock comparisons, with one common dynamic time expression.
+    /// Other OR clauses remain opaque to avoid replacing unrelated predicate branches.
+    static func overnightWindow(_ predicate: NSPredicate) -> OvernightWindow? {
+        guard let compound = predicate as? NSCompoundPredicate, compound.compoundPredicateType == .or,
+              let leaves = compound.subpredicates as? [NSPredicate], leaves.count == 2 else { return nil }
+        guard let first = clockBound(leaves[0]), let second = clockBound(leaves[1]), first.after != second.after, first.context == second.context,
+              (first.dynamic.isEqual(second.dynamic) || first.dynamic.description == second.dynamic.description) else { return nil }
+        let after = first.after ? first.value : second.value
+        let before = first.after ? second.value : first.value
+        guard after.minute > before.minute else { return nil }
+        return OvernightWindow(after: after, before: before)
+    }
+
     /// Top-level conjuncts of a trigger predicate, flattened exactly as the decoder
     /// sees them (characteristic leaves stay intact). `HomeKitManager.editAutomation`
     /// uses this to keep the conjunct kinds an edit doesn't replace.
@@ -969,8 +1069,21 @@ enum AccessoryModel {
         return out
     }
 
+    static func retainedConjuncts(
+        _ conjuncts: [NSPredicate], replacingCharacteristic: Bool, replacingTime: Bool, replacingWeekdays: Bool
+    ) -> [NSPredicate] {
+        conjuncts.filter { conjunct in
+            switch conjunctKind(conjunct) {
+            case "characteristic": return !replacingCharacteristic
+            case "time", "time_window": return !replacingTime
+            case "weekdays": return !replacingWeekdays
+            default: return true
+            }
+        }
+    }
+
     /// Kind of one top-level conjunct as `extractConditions` classifies it:
-    /// `characteristic`, `time`, `weekdays` or `unknown`.
+    /// `characteristic`, `time`, `time_window`, `weekdays` or `unknown`.
     static func conjunctKind(_ conjunct: NSPredicate) -> String {
         (extractConditions(conjunct, in: nil).first?["type"] as? String) ?? "unknown"
     }

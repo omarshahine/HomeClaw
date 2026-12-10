@@ -561,6 +561,16 @@ same values — symbols or mnemonics, since the published schema lists both. Det
 
 Conditions of a kind you don't replace are kept as they are, including ones HomeClaw can't decode, so changing the time window never drops a condition the Home app wrote. A time-based result without a weekday gate gets all 7 days filled in, as on `create-time`.
 
+A single pair of clock bounds with a later after-time wraps across midnight.
+For example, `--time-after 21:00 --time-before 08:00` is **after 21:00 or
+before 08:00**, not an impossible conjunction. Use the same pair for create
+and edit, and preview with `--dry-run`. Readback reports an overnight
+`time_window` with both bounds and the stored endpoint inclusivity. Create additionally reports `time_window_verified`
+from HomeKit readback; if false, inspect first rather than retrying. A daytime
+clock pair is still AND; solar and more-than-two bounds retain their prior
+behavior. Weekday gates continue to use the local day of the event, including
+after midnight. Unrecognized mixed OR clauses are preserved as written.
+
 Everything is validated before the first write. `--dry-run` shows `before`, `planned` and `changes`. A real run writes the predicate, weekdays, events, end events and name in that order; if a step fails, the steps already written are restored and the error says which. Afterwards the automation is re-read and compared with the plan: `"verified": false` lists the `mismatches`. Over MCP this is `homekit_automations` with `action: "edit"` (`new_name`, `time`, `weekdays`, `conditions`, `time_after`, `time_before`, `duration_seconds`, `clear_duration`; an empty array clears).
 
 ### Appending a Characteristic Trigger Event
@@ -659,6 +669,27 @@ replacement and current snapshot; an append fingerprint cannot authorize
 retarget. The same readback, race and no-retry limitations as append apply. Because
 HomeKit may reassign event UUIDs after either edit, run `automations get` again
 before selecting any event for another edit.
+
+### Edit an existing sensor threshold
+
+Get the threshold event UUID from `automations get "Humidity Low" --json`,
+then preview the exact proposal. For a max-only humidity trigger, change the
+upper bound without adding a lower bound:
+
+```bash
+homeclaw-cli automations edit-threshold "Humidity Low" --event-id EVENT_UUID --max 45
+homeclaw-cli automations edit-threshold "Humidity Low" --event-id EVENT_UUID --max 45 \
+  --apply --fingerprint PREVIEW_FINGERPRINT
+```
+
+Use `--min` for an existing lower bound. Supply values in the characteristic’s
+native units; unspecified bounds stay unchanged, and an absent side cannot
+be added. The automation ID, predicate, scheduling, and linked actions are not
+rewritten. HomeKit may assign a new event ID, reported in verified readback.
+Do not retry an unverified result before inspecting the automation. Over
+stdio MCP, use `homekit_automations` with `action: "edit_threshold"`, `id`,
+`event_id`, and `threshold_min` and/or `threshold_max` as strings, then repeat
+the same proposal with `apply: true` and the preview `fingerprint`.
 
 ### Replacing an Accessory in Automations
 

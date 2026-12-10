@@ -98,6 +98,76 @@ enum CharacteristicEventAppend {
         }
     }
 
+    struct ThresholdRequest {
+        let id: String
+        let eventID: UUID
+        let min: String?, max: String?, homeID: String?, fingerprint: String?
+        let apply: Bool
+
+        init(_ args: [String: Any]) throws {
+            func text(_ key: String) throws -> String? {
+                guard let raw = args[key] else { return nil }
+                guard let value = raw as? String,
+                      !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw Invalid.thresholdArguments("\(key) must be a non-empty string")
+                }
+                return value.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard let id = try text("id") else { throw Invalid.thresholdArguments("id is required") }
+            guard let rawID = try text("event_id"), let uuid = UUID(uuidString: rawID) else {
+                throw Invalid.invalidEventID
+            }
+            self.id = id
+            eventID = uuid
+            min = try text("threshold_min")
+            max = try text("threshold_max")
+            homeID = try text("home_id")
+            fingerprint = try text("fingerprint")
+            guard min != nil || max != nil else {
+                throw Invalid.thresholdArguments("Supply threshold_min and/or threshold_max")
+            }
+            func flag(_ key: String) throws -> Bool {
+                guard let raw = args[key] else { return false }
+                guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                    throw Invalid.thresholdArguments("\(key) must be a JSON boolean")
+                }
+                return number.boolValue
+            }
+            let applying = try flag("apply")
+            let dryRun = try flag("dry_run")
+            apply = applying
+            if applying && dryRun {
+                throw Invalid.thresholdArguments("apply and dry_run cannot both be true")
+            }
+            if applying && fingerprint == nil { throw Invalid.fingerprintRequired }
+        }
+    }
+
+    /// An omitted option preserves its previous bound. Refuse adding a missing
+    /// side so a below/above rule cannot silently become a two-sided rule.
+    static func thresholdBounds(
+        currentMin: NSNumber?, currentMax: NSNumber?, min: String?, max: String?,
+        format: String?, minimum: Double?, maximum: Double?, valid: [Double]?
+    ) throws -> (min: NSNumber?, max: NSNumber?) {
+        guard min != nil || max != nil, format != "bool",
+              currentMin != nil || currentMax != nil,
+              min == nil || currentMin != nil, max == nil || currentMax != nil else {
+            throw Invalid.thresholdArguments("Edit existing numerical bounds only; an absent side must stay absent")
+        }
+        func edited(_ raw: String?, _ previous: NSNumber?) throws -> NSNumber? {
+            guard let raw else { return previous }
+            guard let parsed = value(raw, format: format, minimum: minimum, maximum: maximum, valid: valid) else {
+                throw Invalid.thresholdArguments("Threshold bounds must be finite numeric values matching characteristic metadata")
+            }
+            return parsed
+        }
+        let lower = try edited(min, currentMin), upper = try edited(max, currentMax)
+        if let lower, let upper, lower.compare(upper) == .orderedDescending {
+            throw Invalid.thresholdArguments("threshold_min must be less than or equal to threshold_max")
+        }
+        return (lower, upper)
+    }
+
     struct Event: Codable, Equatable {
         let id: String
         let signature: String
@@ -152,6 +222,7 @@ enum CharacteristicEventAppend {
     enum Invalid: Error, LocalizedError {
         case duplicate, unsupported([String]), fingerprintRequired, stale
         case invalidEventID, unexpectedEventID, eventNotUnique, unsupportedSource, unchangedRetarget
+        case thresholdArguments(String), unsupportedThresholdSource
         var errorDescription: String? {
             switch self {
             case .duplicate: "That characteristic/value event already exists; nothing was written."
@@ -161,6 +232,8 @@ enum CharacteristicEventAppend {
             case .unexpectedEventID: "event_id is accepted only for retarget-event. Nothing was written."
             case .eventNotUnique: "event_id did not identify exactly one current trigger event. Run automations get again. Nothing was written."
             case .unsupportedSource: "Retargeting requires one explicit boolean/numeric characteristic trigger, not an any-change, non-characteristic, or duplicate trigger. Nothing was written."
+            case .thresholdArguments(let reason): "\(reason). Nothing was written."
+            case .unsupportedThresholdSource: "Select one uniquely identified numeric threshold event from automations get. Nothing was written."
             case .unchangedRetarget: "The replacement already matches the selected event. Nothing was written."
             case .stale: "The automation or device selection changed since preview. Preview again; nothing was written."
             }
@@ -189,6 +262,7 @@ enum CharacteristicEventAppend {
     static func run<Token>(
         before: Snapshot, addition: Event, originalObjects: [Token], newObject: Token,
         apply: Bool, expectedFingerprint: String?, replacing eventID: UUID? = nil,
+        threshold: Bool = false,
         unchangedReadbackRechecks: Int = 0,
         pauseReadback: @MainActor () async throws -> Void = { try await Task.sleep(for: .milliseconds(250)) },
         reread: @MainActor () throws -> Snapshot,
@@ -197,7 +271,7 @@ enum CharacteristicEventAppend {
         guard originalObjects.count == before.events.count else { throw Invalid.unsupported(["inconsistent event snapshot"]) }
         var planned = before.events
         var plannedObjects = originalObjects
-        let sourceIndex = try eventID.map { try replacementIndex(in: before.events, id: $0) }
+        let sourceIndex = try eventID.map { try replacementIndex(in: before.events, id: $0, threshold: threshold) }
         if let sourceIndex, EventMeaning(before.events[sourceIndex]) == EventMeaning(addition) {
             throw Invalid.unchangedRetarget
         }
@@ -254,14 +328,19 @@ enum CharacteristicEventAppend {
                        fingerprint: fingerprint, problems: reasons)
     }
 
-    static func replacementIndex(in events: [Event], id: UUID) throws -> Int {
+    static func replacementIndex(in events: [Event], id: UUID, threshold: Bool = false) throws -> Int {
         let matches = events.indices.filter { UUID(uuidString: events[$0].id) == id }
         guard matches.count == 1, let index = matches.first else { throw Invalid.eventNotUnique }
         let event = events[index]
-        guard event.signature == "characteristic", event.characteristicID != nil,
-              let value = event.value, value.hasPrefix("number:") || value.hasPrefix("float32:"),
+        let explicit: Bool
+        if threshold {
+            explicit = event.signature == "threshold" && event.value != nil
+        } else if let value = event.value {
+            explicit = event.signature == "characteristic" && (value.hasPrefix("number:") || value.hasPrefix("float32:"))
+        } else { explicit = false }
+        guard explicit, event.characteristicID != nil,
               events.filter({ EventMeaning($0) == EventMeaning(event) }).count == 1 else {
-            throw Invalid.unsupportedSource
+            throw threshold ? Invalid.unsupportedThresholdSource : Invalid.unsupportedSource
         }
         return index
     }

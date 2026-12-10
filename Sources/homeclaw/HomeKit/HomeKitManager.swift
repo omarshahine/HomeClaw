@@ -66,6 +66,32 @@ struct TimeCondition {
         }
     }
 
+    /// Only one explicit clock pair can wrap across midnight. Multiple or
+    /// solar bounds retain their existing independent AND semantics.
+    private static func overnightPair(_ conditions: [TimeCondition]) -> (TimeCondition, TimeCondition)? {
+        guard conditions.count == 2,
+              let after = conditions.first(where: { $0.relation == .after }),
+              let before = conditions.first(where: { $0.relation == .before }),
+              case .calendar(let afterHour, let afterMinute) = after.spec,
+              case .calendar(let beforeHour, let beforeMinute) = before.spec,
+              afterHour * 60 + afterMinute > beforeHour * 60 + beforeMinute else { return nil }
+        return (after, before)
+    }
+
+    static func predicates(_ conditions: [TimeCondition]) -> [NSPredicate] {
+        guard let (after, before) = overnightPair(conditions),
+              let lower = after.predicate(), let upper = before.predicate()
+        else { return conditions.compactMap { $0.predicate() } }
+        return [NSCompoundPredicate(orPredicateWithSubpredicates: [lower, upper])]
+    }
+
+    static func overnightSummary(_ conditions: [TimeCondition]) -> [String: Any]? {
+        guard let (after, before) = overnightPair(conditions) else { return nil }
+        return ["type": "time_window", "time_after": after.canonicalString, "time_before": before.canonicalString,
+                "operator": "or", "crosses_midnight": true,
+                "summary": "overnight \(after.canonicalString)–\(before.canonicalString)"]
+    }
+
     /// Parse a time-condition spec. Returns nil for malformed input; the caller
     /// maps that to its own validation-error shape.
     /// Accepts everything `TimeSpec.parse` accepts: `06:30`, `sunrise`, `sunset`,
@@ -2031,6 +2057,7 @@ final class HomeKitManager: NSObject, Observable {
             if !conditionsEcho.isEmpty { r["conditions"] = conditionsEcho }
             if !timeAfterEcho.isEmpty { r["time_after"] = timeAfterEcho }
             if !timeBeforeEcho.isEmpty { r["time_before"] = timeBeforeEcho }
+            r["time_window"] = TimeCondition.overnightSummary(timeConditions)
             if !rowWarnings.isEmpty { r["warnings"] = rowWarnings }
             return r
         }
@@ -2282,7 +2309,7 @@ final class HomeKitManager: NSObject, Observable {
         if let durationSeconds {
             result["duration_seconds"] = durationSeconds
         }
-        return attachPredicateFields(result)
+        return Self.verifiedCreatedWindow(attachPredicateFields(result), planned: triggerPredicate, trigger: trigger, home: home)
     }
 
     /// Create a time-of-day automation: `HMCalendarEvent` (HH:MM) or
@@ -2493,6 +2520,7 @@ final class HomeKitManager: NSObject, Observable {
             if !conditionsEcho.isEmpty { r["conditions"] = conditionsEcho }
             if !timeAfterEcho.isEmpty { r["time_after"] = timeAfterEcho }
             if !timeBeforeEcho.isEmpty { r["time_before"] = timeBeforeEcho }
+            r["time_window"] = TimeCondition.overnightSummary(timeConditions)
             if !rowWarnings.isEmpty { r["warnings"] = rowWarnings }
             return r
         }
@@ -2672,7 +2700,31 @@ final class HomeKitManager: NSObject, Observable {
         if let durationSeconds {
             result["duration_seconds"] = durationSeconds
         }
-        return attachPredicateFields(result)
+        return Self.verifiedCreatedWindow(attachPredicateFields(result), planned: triggerPredicate, trigger: trigger, home: home)
+    }
+
+    /// Only the new overnight window requires an explicit readback here;
+    /// other create response fields keep their existing shape.
+    private static func verifiedCreatedWindow(
+        _ response: [String: Any], planned: NSPredicate?, trigger: HMEventTrigger, home: HMHome
+    ) -> [String: Any] {
+        guard let window = response["time_window"] else { return response }
+        var result = response
+        let expected = AccessoryModel.topLevelConjuncts(planned).compactMap(AccessoryModel.overnightWindow)
+        let current = home.triggers.first(where: { $0.uniqueIdentifier == trigger.uniqueIdentifier }) as? HMEventTrigger
+        let observed = AccessoryModel.topLevelConjuncts(current?.predicate).compactMap(AccessoryModel.overnightWindow)
+        result["planned_time_window"] = window
+        let observedPredicate = current?.predicate
+        result["time_window"] = observedPredicate.flatMap { predicate in
+            AccessoryModel.extractConditions(predicate, in: home).first { $0["type"] as? String == "time_window" }
+        }
+        let verified = !expected.isEmpty && expected == observed
+        result["time_window_verified"] = verified
+        if !verified {
+            let prior = result["warnings"] as? [String] ?? []
+            result["warnings"] = prior + ["The automation was created but its overnight window could not be verified; inspect it before retrying."]
+        }
+        return result
     }
 
     /// Add an HMDurationEvent to the trigger's `endEvents` so HomeKit reverts
@@ -2836,9 +2888,7 @@ final class HomeKitManager: NSObject, Observable {
                 )
             )
         }
-        for tc in timeConditions {
-            if let p = tc.predicate() { subpredicates.append(p) }
-        }
+        subpredicates += TimeCondition.predicates(timeConditions)
         if subpredicates.isEmpty { return nil }
         if subpredicates.count == 1 { return subpredicates[0] }
         return NSCompoundPredicate(andPredicateWithSubpredicates: subpredicates)
@@ -3435,14 +3485,8 @@ final class HomeKitManager: NSObject, Observable {
         let replacesTime = timeConditions != nil
         let dropsWeekdayConjuncts = weekdays != nil
         let oldConjuncts = AccessoryModel.topLevelConjuncts(oldPredicate)
-        var newConjuncts = oldConjuncts.filter { conjunct in
-            switch AccessoryModel.conjunctKind(conjunct) {
-            case "characteristic": return !replacesCharacteristic
-            case "time": return !replacesTime
-            case "weekdays": return !dropsWeekdayConjuncts
-            default: return true
-            }
-        }
+        var newConjuncts = AccessoryModel.retainedConjuncts(oldConjuncts,
+            replacingCharacteristic: replacesCharacteristic, replacingTime: replacesTime, replacingWeekdays: dropsWeekdayConjuncts)
         if let added = buildCombinedPredicate(
             existing: nil, resolvedConditions: resolvedConditions, timeConditions: timeConditions ?? [])
         {
@@ -3461,9 +3505,15 @@ final class HomeKitManager: NSObject, Observable {
         var weekdaysAutoFilled = false
         let touchesTiming = timeSpec != nil || weekdays != nil || timeConditions != nil
         let isTimeBased = newEvents.contains { $0 is HMCalendarEvent || $0 is HMSignificantTimeEvent }
-            || newConjuncts.contains { AccessoryModel.conjunctKind($0) == "time" }
+            || newConjuncts.contains { ["time", "time_window"].contains(AccessoryModel.conjunctKind($0)) }
         let hasWeekdayConjunct = newConjuncts.contains { AccessoryModel.conjunctKind($0) == "weekdays" }
-        if touchesTiming, isTimeBased, (newRecurrences ?? []).isEmpty, !hasWeekdayConjunct {
+        // Preserve the lack of a weekday gate when replacing an existing
+        // overnight window with another overnight window only. A change into
+        // a daytime window still receives the normal weekday auto-fill.
+        let preservingOvernightSchedule = replacesTime && weekdays == nil && timeSpec == nil
+            && oldConjuncts.contains { AccessoryModel.overnightWindow($0) != nil }
+            && newConjuncts.contains { AccessoryModel.overnightWindow($0) != nil }
+        if touchesTiming, isTimeBased, (newRecurrences ?? []).isEmpty, !hasWeekdayConjunct, !preservingOvernightSchedule {
             newRecurrences = weekdayRecurrences([1, 2, 3, 4, 5, 6, 7])
             weekdaysAutoFilled = true
         }
@@ -3565,7 +3615,9 @@ final class HomeKitManager: NSObject, Observable {
         if trigger.name != (trimmedName ?? oldName) { mismatches.append("name") }
         if Self.weekdaySet(trigger.recurrences) != Self.weekdaySet(newRecurrences) { mismatches.append("weekdays") }
         if predicateChanged,
-           AccessoryModel.topLevelConjuncts(trigger.predicate).count != newConjuncts.count { mismatches.append("predicate") }
+           !AccessoryModel.conjunctsMatch(newConjuncts, AccessoryModel.topLevelConjuncts(trigger.predicate)) {
+            mismatches.append("predicate")
+        }
         if timeSpec != nil, trigger.events.count != newEvents.count { mismatches.append("events") }
         if let newEndEvents {
             let duration = { (events: [HMEvent]) in events.compactMap { ($0 as? HMDurationEvent)?.duration } }
@@ -3759,6 +3811,91 @@ final class HomeKitManager: NSObject, Observable {
         return result
     }
 
+    /// Change numeric bounds on the selected event, keeping its characteristic
+    /// and using the same preview/readback/guard transaction as a retarget.
+    func editAutomationThreshold(_ request: CharacteristicEventAppend.ThresholdRequest) async throws -> [String: Any] {
+        await waitForReady()
+        let operation = "edit-threshold"
+        guard !Self.isDemoMode else {
+            throw ControlError.invalidArgument("\(operation) is not available through demo state; use the synthetic transaction tests")
+        }
+        let candidates: [HMHome]
+        if let homeID = request.homeID {
+            candidates = homes.filter { $0.uniqueIdentifier.uuidString.caseInsensitiveCompare(homeID) == .orderedSame
+                || $0.name.localizedCaseInsensitiveCompare(homeID) == .orderedSame }
+        } else { candidates = filteredHomes(homeID: nil) }
+        guard candidates.count == 1, let home = candidates.first else {
+            throw ControlError.invalidArgument("\(operation) requires one unambiguous home; pass its UUID")
+        }
+        let trigger = try resolveEventTrigger(id: request.id, in: home, operation: operation)
+        let original = trigger.events
+        let before = Self.eventAppendSnapshot(trigger, home: home, events: original)
+        let index = try CharacteristicEventAppend.replacementIndex(in: before.events, id: request.eventID, threshold: true)
+        guard let source = original[index] as? HMCharacteristicThresholdRangeEvent,
+              let accessory = source.characteristic.service?.accessory,
+              home.accessories.contains(where: { $0.uniqueIdentifier == accessory.uniqueIdentifier }),
+              isAccessoryAllowed(accessory), HomeClawConfig.shared.filterMode != "allowlist"
+                || HomeClawConfig.shared.allowedIDs?.contains(accessory.uniqueIdentifier.uuidString) == true else {
+            throw ControlError.invalidArgument("The existing event accessory is excluded or not available in this home")
+        }
+        let characteristic = source.characteristic
+        guard characteristic.properties.contains(HMCharacteristicPropertySupportsEventNotification),
+              let metadata = characteristic.metadata else {
+            throw ControlError.invalidArgument("The threshold characteristic has no event notifications or metadata")
+        }
+        let range = source.thresholdRange
+        let bounds = try CharacteristicEventAppend.thresholdBounds(
+            currentMin: range.minValue, currentMax: range.maxValue, min: request.min, max: request.max,
+            format: metadata.format, minimum: metadata.minimumValue?.doubleValue,
+            maximum: metadata.maximumValue?.doubleValue, valid: metadata.validValues?.map(\.doubleValue))
+        let replacementRange: HMNumberRange
+        switch (bounds.min, bounds.max) {
+        case let (min?, max?): replacementRange = HMNumberRange(minValue: min, maxValue: max)
+        case let (min?, nil): replacementRange = HMNumberRange(minValue: min)
+        case let (nil, max?): replacementRange = HMNumberRange(maxValue: max)
+        case (nil, nil): throw CharacteristicEventAppend.Invalid.unsupportedThresholdSource
+        }
+        let event = HMCharacteristicThresholdRangeEvent(characteristic: characteristic, thresholdRange: replacementRange)
+        let fingerprinted = Self.eventAppendEvent(event)
+        guard !fingerprinted.unsupported else { throw CharacteristicEventAppend.Invalid.unsupportedThresholdSource }
+        let planned = fingerprinted.event
+        let outcome = try await CharacteristicEventAppend.run(
+            before: before, addition: planned, originalObjects: original, newObject: event as HMEvent,
+            apply: request.apply, expectedFingerprint: request.fingerprint, replacing: request.eventID,
+            threshold: true, unchangedReadbackRechecks: 3,
+            reread: {
+                guard let currentHome = self.homeManager?.homes.first(where: { $0.uniqueIdentifier == home.uniqueIdentifier }),
+                      let current = currentHome.triggers.first(where: { $0.uniqueIdentifier == trigger.uniqueIdentifier }) as? HMEventTrigger else {
+                    throw ControlError.triggerNotFound(trigger.uniqueIdentifier.uuidString)
+                }
+                return Self.eventAppendSnapshot(current, home: currentHome)
+            },
+            write: { events in
+                try await CharacteristicEventAppend.awaitCallback(
+                    begin: { trigger.updateEvents(events, completionHandler: $0) },
+                    scheduleTimeout: { fire in DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 15, execute: fire) })
+            })
+        func boundDetails(_ min: NSNumber?, _ max: NSNumber?) -> [String: Any] {
+            var fields: [String: Any] = ["characteristic_id": characteristic.uniqueIdentifier.uuidString]
+            fields["min"] = min
+            fields["max"] = max
+            return fields
+        }
+        var result = outcome.dictionary
+        result["id"] = before.triggerID
+        result["home_id"] = before.homeID
+        result["replaced_event"] = boundDetails(range.minValue, range.maxValue)
+            .merging(["id": request.eventID.uuidString]) { old, _ in old }
+        result["planned_event"] = boundDetails(bounds.min, bounds.max)
+        if outcome.status == "verified", let observed = outcome.after?.events.first(where: {
+            $0.signature == planned.signature && $0.characteristicID == planned.characteristicID && $0.value == planned.value
+        }) {
+            result["observed_event"] = boundDetails(bounds.min, bounds.max)
+                .merging(["id": observed.id]) { old, _ in old }
+        }
+        return result
+    }
+
     private static func eventAppendValue(_ value: Any?, format: String? = nil) -> String? {
         guard let value else { return "any_change" }
         if let number = value as? NSNumber {
@@ -3778,6 +3915,18 @@ final class HomeKitManager: NSObject, Observable {
         if let characteristic = event as? HMCharacteristicEvent<NSCopying>,
            let value = eventAppendValue(characteristic.triggerValue, format: characteristic.characteristic.metadata?.format) {
             return (.init(id: id, signature: "characteristic", characteristicID: characteristic.characteristic.uniqueIdentifier.uuidString, value: value), false)
+        }
+        if let threshold = event as? HMCharacteristicThresholdRangeEvent {
+            let range = threshold.thresholdRange
+            let format = threshold.characteristic.metadata?.format
+            let min = range.minValue.flatMap { CharacteristicEventAppend.canonicalNumber($0, format: format) }
+            let max = range.maxValue.flatMap { CharacteristicEventAppend.canonicalNumber($0, format: format) }
+            // Encode positions explicitly so max-only and min-only differ.
+            let valid = (min != nil || max != nil) && (range.minValue == nil || min != nil)
+                && (range.maxValue == nil || max != nil) && format != "bool"
+            let value = valid ? "min=\(min ?? "-");max=\(max ?? "-")" : nil
+            return (.init(id: id, signature: "threshold", characteristicID: threshold.characteristic.uniqueIdentifier.uuidString,
+                          value: value), !valid)
         }
         let signature: String
         let unsupported: Bool
