@@ -416,6 +416,57 @@ final class SocketServer: @unchecked Sendable {
         let message: String
     }
 
+    /// Thrown by `parseThresholdBoundArg` when a `threshold_min` / `threshold_max` arg is
+    /// present but not a finite number. Caller maps `.message` to
+    /// `encodeResponse(success: false, error:)`.
+    ///
+    /// Internal so a test can pin the message a socket client actually receives, not just
+    /// that something was thrown.
+    struct ThresholdBoundArgError: Error {
+        let message: String
+    }
+
+    /// Whether a `trigger_value` argument is present but is not text.
+    ///
+    /// A JSON null means "absent" throughout this socket, so only another type is an error: a
+    /// number used to vanish in the `as? String` cast and surface later as "trigger_value is
+    /// required" about a value the caller did send.
+    static func isInvalidTriggerValueArg(_ raw: Any?) -> Bool {
+        guard let raw else { return false }
+        return !(raw is String) && !(raw is NSNull)
+    }
+
+    /// Strict parser for a create-time `threshold_min` / `threshold_max` socket arg.
+    ///
+    /// Accepts a JSON string or a finite JSON number, because the CLI and MCP layers send
+    /// strings while direct socket clients usually send numbers. JSON booleans bridge as
+    /// `NSNumber`, so they are rejected explicitly rather than becoming 1/0.
+    /// The numeric text itself is validated against the characteristic's metadata in
+    /// `HomeKitManager`, which is the only layer that has it.
+    ///
+    /// Internal rather than fileprivate so the boolean and wrong-type branches can be
+    /// exercised directly: this is the boundary where a JSON `true` would otherwise become
+    /// a bound of 1.
+    static func parseThresholdBoundArg(_ raw: Any?, fieldName: String) throws -> String? {
+        guard let raw, !(raw is NSNull) else { return nil }
+        if let text = raw as? String {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw ThresholdBoundArgError(message: "'\(fieldName)' must be a number, not an empty string.")
+            }
+            return trimmed
+        }
+        if let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+            guard number.doubleValue.isFinite else {
+                throw ThresholdBoundArgError(message: "'\(fieldName)' must be a finite number.")
+            }
+            return number.stringValue
+        }
+        throw ThresholdBoundArgError(
+            message: "'\(fieldName)' must be a finite number or a numeric string (native characteristic units)."
+        )
+    }
+
     /// Strict parser for the `time_after` / `time_before` socket args. Mirrors the
     /// `e6ffa1b` pattern: distinguish absent (returns `[]`) from present-but-malformed
     /// (throws) so a misshapen value returns a precise error instead of silently
@@ -1358,7 +1409,33 @@ final class SocketServer: @unchecked Sendable {
                     return encodeResponse(success: false, error: "Either 'scene_id' or 'actions' array is required")
                 }
                 let characteristic = args["characteristic"] as? String
+                // Only judged where it is read: a button or time create never looks at
+                // `trigger_value`, so refusing a stray one there would reject a payload the app
+                // accepts. A JSON number used to vanish in the cast and surface later as
+                // "trigger_value is required" about a value the caller did send.
+                if characteristic != nil && Self.isInvalidTriggerValueArg(args["trigger_value"]) {
+                    return encodeResponse(
+                        success: false,
+                        error: "'trigger_value' must be a string (an exact-match value such as "
+                            + "'true' or '0'); use 'threshold_min'/'threshold_max' for a numeric bound."
+                    )
+                }
                 let triggerValue = args["trigger_value"] as? String
+                // Threshold bounds turn the trigger into an ordered
+                // HMCharacteristicThresholdRangeEvent. Parsed here so a malformed bound
+                // fails with a precise error instead of reaching HomeKit; the numeric and
+                // metadata checks happen in the manager, which has the characteristic.
+                let thresholdMin: String?
+                let thresholdMax: String?
+                do {
+                    thresholdMin = try Self.parseThresholdBoundArg(args["threshold_min"], fieldName: "threshold_min")
+                    thresholdMax = try Self.parseThresholdBoundArg(args["threshold_max"], fieldName: "threshold_max")
+                } catch let err as ThresholdBoundArgError {
+                    return encodeResponse(success: false, error: err.message)
+                }
+                // The bound-without-characteristic rule is enforced once, in
+                // HomeKitManager.validateTriggerRequest, so every entry point refuses the same
+                // call with the same message instead of each keeping its own wording.
                 let pressType = (args["press_type"] as? Int)
                     ?? (args["press_type"] as? String).flatMap(Int.init)
                     ?? 0
@@ -1432,6 +1509,8 @@ final class SocketServer: @unchecked Sendable {
                     pressType: pressType,
                     characteristic: characteristic,
                     triggerValue: triggerValue,
+                    thresholdMin: thresholdMin,
+                    thresholdMax: thresholdMax,
                     sceneID: sceneID,
                     actions: actions,
                     serviceIndex: serviceIndex,

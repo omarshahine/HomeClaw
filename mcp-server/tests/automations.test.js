@@ -141,6 +141,102 @@ test('create forwards conditions rows with an operator intact', async () => {
   ]);
 });
 
+// Create-time thresholds: a numeric sensor automation is only useful as an ordered
+// trigger, so the create action accepts bounds in place of an exact trigger_value.
+test('create forwards threshold bounds and omits trigger_value', async () => {
+  const { calls, send } = fakeSend();
+  await handleAutomations({
+    action: 'create',
+    name: 'Dark Room',
+    accessory_id: 'FP300',
+    characteristic: 'current_light_level',
+    threshold_max: 20,
+    actions: [{ accessory: 'Lamp', property: 'power', value: 'true' }],
+  }, send);
+  assert.equal(calls[0][0], 'create_automation');
+  assert.equal(calls[0][1].characteristic, 'current_light_level');
+  assert.equal(calls[0][1].threshold_max, '20');
+  assert.ok(!Object.prototype.hasOwnProperty.call(calls[0][1], 'trigger_value'));
+});
+
+test('create forwards a two-sided range', async () => {
+  const { calls, send } = fakeSend();
+  await handleAutomations({
+    action: 'create',
+    name: 'Hallway Dim',
+    accessory_id: 'FP300',
+    characteristic: 'current_light_level',
+    threshold_min: '20',
+    threshold_max: '100',
+    actions: [{ accessory: 'Lamp', property: 'power', value: 'true' }],
+  }, send);
+  assert.equal(calls[0][1].threshold_min, '20');
+  assert.equal(calls[0][1].threshold_max, '100');
+});
+
+test('create refuses a value and bounds together', async () => {
+  const { send } = fakeSend();
+  await assert.rejects(() => handleAutomations({
+    action: 'create',
+    name: 'Dark Room',
+    accessory_id: 'FP300',
+    characteristic: 'current_light_level',
+    trigger_value: '20',
+    threshold_max: '20',
+    actions: [{ accessory: 'Lamp', property: 'power', value: 'true' }],
+  }, send), /cannot be combined/);
+});
+
+test('create refuses bounds without a characteristic', async () => {
+  const { send } = fakeSend();
+  await assert.rejects(() => handleAutomations({
+    action: 'create',
+    name: 'Kitchen Button',
+    accessory_id: 'WXKG11LM',
+    threshold_max: '20',
+    actions: [{ accessory: 'Lamp', property: 'power', value: 'true' }],
+  }, send), /require characteristic/);
+});
+
+test('create still requires a value when no bound is given', async () => {
+  const { send } = fakeSend();
+  await assert.rejects(() => handleAutomations({
+    action: 'create',
+    name: 'Dark Room',
+    accessory_id: 'FP300',
+    characteristic: 'current_light_level',
+    actions: [{ accessory: 'Lamp', property: 'power', value: 'true' }],
+  }, send), /trigger_value is required/);
+});
+
+test('create refuses a bound that is not a string or number', async () => {
+  // A JSON boolean or object must not reach the socket as a bound: `true` would otherwise
+  // become a bound of 1 once it crossed into the app as text.
+  const { send } = fakeSend();
+  for (const bad of [true, ['20'], { min: 20 }]) {
+    await assert.rejects(() => handleAutomations({
+      action: 'create',
+      name: 'Dark Room',
+      accessory_id: 'FP300',
+      characteristic: 'current_light_level',
+      threshold_max: bad,
+      actions: [{ accessory: 'Lamp', property: 'power', value: 'true' }],
+    }, send), /threshold_max must be a number or numeric string/);
+  }
+});
+
+test('create refuses an empty bound', async () => {
+  const { send } = fakeSend();
+  await assert.rejects(() => handleAutomations({
+    action: 'create',
+    name: 'Dark Room',
+    accessory_id: 'FP300',
+    characteristic: 'current_light_level',
+    threshold_min: '   ',
+    actions: [{ accessory: 'Lamp', property: 'power', value: 'true' }],
+  }, send), /threshold_min must not be empty/);
+});
+
 test('edit forwards conditions rows with an operator intact', async () => {
   const { calls, send } = fakeSend();
   await handleAutomations({
@@ -257,11 +353,28 @@ test('edit_threshold preserves one-sided bounds and needs explicit consent and f
     ['edit_automation_threshold', { id: 'Humidity', event_id: event, home_id: 'Demo', threshold_max: '45', apply: false }],
     ['edit_automation_threshold', { id: 'Humidity', event_id: event, home_id: 'Demo', threshold_max: '45', fingerprint: 'preview', apply: true }],
   ]);
+  // `threshold_max: 45` used to be refused here while create accepted it; both take a number
+  // or a numeric string now, matching the schema, so only genuinely malformed bounds fail.
+  // An explicitly null bound is malformed, not "leave this side alone": it must not silently
+  // produce a preview that keeps the existing bound.
   for (const invalid of [
-    { threshold_max: 45 }, { threshold_max: undefined }, { event_id: 'first' }, { apply: true },
+    // A JSON integer past 2^53 is already rounded by the time we see it, so it must arrive as
+    // a string or the range is created at the wrong endpoint.
+    { threshold_max: 9007199254740993 },
+    { threshold_max: null }, { threshold_max: undefined }, { threshold_max: true },
+    { threshold_max: '   ' },
+    { event_id: 'first' }, { apply: true },
     { apply: 'true' }, { apply: true, fingerprint: 'preview', dry_run: true },
   ]) await assert.rejects(handleAutomations({ ...proposal, ...invalid }, send));
   assert.equal(calls.length, 2);
+});
+
+test('edit_threshold forwards a numeric bound as its numeric string', async () => {
+  const { calls, send } = fakeSend();
+  const event = '2adcaccc-2341-4a38-acfe-3179489b0ba3';
+  await handleAutomations({ action: 'edit_threshold', id: 'Humidity', event_id: event, threshold_min: 30, threshold_max: 45 }, send);
+  assert.deepEqual(calls[0][1].threshold_min, '30');
+  assert.deepEqual(calls[0][1].threshold_max, '45');
 });
 
 test('overnight window preserves the two clock bounds for create and edit previews', async () => {

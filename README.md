@@ -670,6 +670,66 @@ retarget. The same readback, race and no-retry limitations as append apply. Beca
 HomeKit may reassign event UUIDs after either edit, run `automations get` again
 before selecting any event for another edit.
 
+### Create a numeric threshold trigger
+
+`--characteristic` with `--trigger-value` writes an exact-match event: it fires when the
+characteristic reports that precise value. That works for on/off and state sensors, and it
+is effectively unusable on a continuous one — a lux sensor reports 137, not 20, so an
+equality event on `current_light_level` never fires. For a numeric sensor, pass bounds
+instead. HomeClaw creates an `HMCharacteristicThresholdRangeEvent`, the same event type the
+Home app uses for "when light level drops below 20".
+
+```bash
+# Fire when the room drops to 20 lux or darker (one-sided: no upper bound)
+homeclaw-cli automations create --name "Dark Room" --accessory "FP300" \
+  --characteristic current_light_level --trigger-max 20 \
+  --action "Lamp:power:true"
+
+# A bounded range: only between 20 and 100 lux
+homeclaw-cli automations create --name "Dim Hallway" --accessory "FP300" \
+  --characteristic current_light_level --trigger-min 20 --trigger-max 100 \
+  --scene "Hallway Dim"
+
+# Equivalent sugar: a <= or >= prefix on --trigger-value sets the matching bound
+homeclaw-cli automations create --name "Dark Room" --accessory "FP300" \
+  --characteristic current_light_level --trigger-value "<=20" \
+  --action "Lamp:power:true"
+```
+
+| Flag | Meaning |
+|------|---------|
+| `--trigger-min N` | fires at or above `N` |
+| `--trigger-max N` | fires at or below `N` |
+| both | fires inside the closed range |
+| `--trigger-value "<=N"` / `">=N"` | same as `--trigger-max N` / `--trigger-min N` |
+
+Bounds are in the characteristic's native units and are validated against its metadata
+before anything is written: a value outside the reported range, a fractional value on an
+integer characteristic, or any bound on a non-numeric characteristic (`bool`, `string`,
+`data`, `tlv8`) is refused with an explanation. An omitted side stays omitted — HomeClaw
+does not widen a one-sided rule into a two-sided one.
+
+**Thresholds are inclusive.** HomeKit stores a range, so `<=20` and `>=20` mean exactly
+what they say. A strict `<` or `>` is refused rather than silently widened to `≤`/`≥`; for
+a strict numeric gate use a condition, which is backed by a comparison predicate:
+
+```bash
+homeclaw-cli automations create --name "Very Dark" --accessory "Porch Motion" \
+  --characteristic motion_detected --trigger-value true \
+  --condition "FP300:current_light_level:<20" \
+  --action "Lamp:power:true"
+```
+
+`--trigger-value` and `--trigger-min`/`--trigger-max` are mutually exclusive. Preview with
+`--dry-run` first. Over stdio MCP, the same options are `characteristic` plus `threshold_min`
+and/or `threshold_max` on `homekit_automations` with `action: "create"`; pass both bounds for
+a range. The result reports `trigger_type: "threshold"` with `threshold_min`/`threshold_max`
+in the characteristic's native units, normalized (`20.0` comes back `20`) rather than in the
+display form `automations get` uses (`68°F`), so `edit-threshold` and any other consumer can
+take the value back verbatim — and `automations get` reads the stored range back as a
+threshold event. A bound may be written as any number the app can parse (`20`, `20.5`,
+`1e1`); over MCP it may also be a JSON number.
+
 ### Edit an existing sensor threshold
 
 Get the threshold event UUID from `automations get "Humidity Low" --json`,
@@ -688,7 +748,8 @@ be added. The automation ID, predicate, scheduling, and linked actions are not
 rewritten. HomeKit may assign a new event ID, reported in verified readback.
 Do not retry an unverified result before inspecting the automation. Over
 stdio MCP, use `homekit_automations` with `action: "edit_threshold"`, `id`,
-`event_id`, and `threshold_min` and/or `threshold_max` as strings, then repeat
+`event_id`, and `threshold_min` and/or `threshold_max` as a numeric string or a JSON
+number, then repeat
 the same proposal with `apply: true` and the preview `fingerprint`.
 
 ### Replacing an Accessory in Automations

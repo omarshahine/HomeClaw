@@ -601,16 +601,14 @@ enum AccessoryModel {
 
     /// Human-readable summary of a threshold range (HMCharacteristicThresholdRangeEvent).
     /// HomeKit encodes one-sided thresholds ("≤ 15 lux") with a single bound and bounded
-    /// ranges with both. Values are formatted through CharacteristicMapper for the type.
+    /// ranges with both. Values are formatted through CharacteristicMapper for the type;
+    /// the wording comes from `AutomationThreshold.describeRange`, which the create path
+    /// also uses, so a trigger and its read-back cannot be described differently.
     private static func thresholdRangeSummary(_ range: HMNumberRange, charType: String) -> String {
-        let minStr = range.minValue.map { CharacteristicMapper.formatValue($0, for: charType) }
-        let maxStr = range.maxValue.map { CharacteristicMapper.formatValue($0, for: charType) }
-        switch (minStr, maxStr) {
-        case let (min?, max?): return "between \(min) and \(max)"
-        case let (min?, nil): return "≥ \(min)"
-        case let (nil, max?): return "≤ \(max)"
-        default: return "in range"
-        }
+        AutomationThreshold.describeRange(
+            min: range.minValue.map { CharacteristicMapper.formatValue($0, for: charType) },
+            max: range.maxValue.map { CharacteristicMapper.formatValue($0, for: charType) }
+        )
     }
 
     /// "when the first person arrives", "when I leave", etc.

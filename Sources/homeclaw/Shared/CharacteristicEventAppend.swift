@@ -113,14 +113,36 @@ enum CharacteristicEventAppend {
                 }
                 return value.trimmingCharacters(in: .whitespacesAndNewlines)
             }
+            /// A threshold bound, which `edit_threshold` also accepts as a JSON number: the
+            /// published schema allows both, and the create path accepts both, so refusing a
+            /// number only here would make the same field valid for create and invalid for
+            /// edit. `id` and `event_id` stay string-only, because a number is never a name.
+            func bound(_ key: String) throws -> String? {
+                guard let raw = args[key] else { return nil }
+                let text: String
+                if let value = raw as? String {
+                    text = value
+                } else if let number = raw as? NSNumber,
+                          String(cString: number.objCType) != "c",
+                          String(cString: number.objCType) != "C",
+                          number.doubleValue.isFinite {
+                    text = number.stringValue
+                } else {
+                    throw Invalid.thresholdArguments("\(key) must be a non-empty string or a number")
+                }
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw Invalid.thresholdArguments("\(key) must be a non-empty string or a number")
+                }
+                return text.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             guard let id = try text("id") else { throw Invalid.thresholdArguments("id is required") }
             guard let rawID = try text("event_id"), let uuid = UUID(uuidString: rawID) else {
                 throw Invalid.invalidEventID
             }
             self.id = id
             eventID = uuid
-            min = try text("threshold_min")
-            max = try text("threshold_max")
+            min = try bound("threshold_min")
+            max = try bound("threshold_max")
             homeID = try text("home_id")
             fingerprint = try text("fingerprint")
             guard min != nil || max != nil else {
@@ -156,6 +178,10 @@ enum CharacteristicEventAppend {
         }
         func edited(_ raw: String?, _ previous: NSNumber?) throws -> NSNumber? {
             guard let raw else { return previous }
+            // Same spelling rule as the create path: `0x10` is a hex float, not a bound.
+            guard AutomationThreshold.isDecimalNumber(raw.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                throw Invalid.thresholdArguments("Threshold bounds must be finite numeric values matching characteristic metadata")
+            }
             guard let parsed = value(raw, format: format, minimum: minimum, maximum: maximum, valid: valid) else {
                 throw Invalid.thresholdArguments("Threshold bounds must be finite numeric values matching characteristic metadata")
             }
@@ -365,6 +391,43 @@ enum CharacteristicEventAppend {
     static func value(_ raw: String, format: String?, minimum: Double?, maximum: Double?, valid: [Double]?) -> NSNumber? {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
+        // uint64 does not round-trip through Double: integers above 2^53 are silently
+        // rounded, and UInt64.max itself rounds up to 2^64, which no conversion can carry.
+        // This parser also backs append_event, retarget_event and edit_threshold, which
+        // previously refused uint64 outright (`default: return nil`), so those accept it too.
+        // `Double(text)` gates the syntax first — `Decimal(string:)` is scanner-based and
+        // accepts trailing text ("20 lux" would parse as 20) — and Decimal then supplies the
+        // exact value, so uint64 accepts the same integral spellings as the other integer
+        // formats without inheriting their precision limit.
+        if format == "uint64" {
+            // Reject the hex-float spelling (`Double("0x10")` is 16, but scanner-based
+            // `Decimal` reads it as 0), and require strict numeric syntax so trailing text
+            // such as "20 lux" is not silently truncated to 20.
+            guard !text.lowercased().contains("x"), let syntax = Double(text), syntax.isFinite else { return nil }
+            // `Double` also returns zero for nonzero input below its range; only genuine zeros
+            // may pass, matching the rule the other integer formats apply below.
+            if syntax == 0 {
+                let unsigned = text.drop(while: { $0 == "+" || $0 == "-" })
+                let significand = unsigned.prefix(while: { !"eE".contains($0) })
+                guard significand.allSatisfy({ $0 == "0" || $0 == "." }) else { return nil }
+            }
+            guard let decimal = Decimal(string: text, locale: nil) else { return nil }
+            var exact = Decimal()
+            var source = decimal
+            NSDecimalRound(&exact, &source, 0, .plain)
+            guard exact == decimal, exact >= 0 else { return nil }
+            let limits = NSDecimalNumber(value: UInt64.max)
+            let converted = NSDecimalNumber(decimal: exact)
+            guard converted != .notANumber,
+                  converted.compare(limits) != .orderedDescending else { return nil }
+            let value = converted.uint64Value
+            // Compared as decimals against the metadata's own decimals: `Double(value)` rounds
+            // above 2^53, so a range check could reject a bound the characteristic does report.
+            guard minimum.map({ exact >= Decimal($0) }) ?? true,
+                  maximum.map({ exact <= Decimal($0) }) ?? true,
+                  valid.map({ members in members.contains { exact == Decimal($0) } }) ?? true else { return nil }
+            return NSNumber(value: value)
+        }
         let number: Double
         if format == "bool" {
             switch text.lowercased() {
