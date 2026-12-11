@@ -1,0 +1,31 @@
+name: Agent Commands
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - Makefile
+      - scripts/make.sh
+      - scripts/tests/test_make_runner.py
+      - .github/workflows/agent-commands.yml
+  push:
+    branches: [main]
+    paths:
+      - Makefile
+      - scripts/make.sh
+      - scripts/tests/test_make_runner.py
+      - .github/workflows/agent-commands.yml
+
+permissions:
+  contents: read
+
+jobs:
+  command-contract:
+    name: Make command contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check shell syntax
+        run: bash -n scripts/make.sh
+      - name: Verify selection, status propagation and lock recovery
+        run: python3 -m unittest scripts.tests.test_make_runner -v
