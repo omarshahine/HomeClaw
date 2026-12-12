@@ -311,7 +311,7 @@ enum ToolHandlers {
       },
       {
         "name": "homekit_automations",
-        "description": "Use action=append_event to preview adding one explicit boolean/numeric characteristic event to an existing event automation as an OR alternative under its unchanged predicate. Pass id, accessory_id, characteristic, trigger_value and optional service selectors. Only apply=true with a fresh fingerprint writes. Use action=retarget_event with event_id from get to preview replacing exactly one existing explicit boolean/numeric characteristic event with a new target/value; it preserves unrelated trigger events. Retarget apply requires a fresh fingerprint from the same proposal. Use action=edit_threshold with a current threshold event_id and threshold_min and/or threshold_max in native units; omission preserves the existing bound and absent sides stay absent. Apply requires the exact preview fingerprint. Callback/readback failures report failed/unverified without retry or rollback; HomeKit offers no atomic compare-and-swap or independent iCloud readback. Unsupported event/action payloads are refused. Manage HomeKit automations. List existing automations, inspect their events and linked scenes, create automations triggered by any characteristic change (button presses, motion sensors, contact sensors, occupancy, etc.) or by a time of day (clock or sunrise/sunset), delete automations, or enable/disable them. For characteristic-change triggers use action=create with press_type (buttons) or characteristic+trigger_value (sensors). For time-of-day triggers use action=create_time with the `time` field (HH:MM, sunrise, sunset, or <sun-event>±N). For people arriving or leaving home use action=create_presence with presence_event (arrives, leaves, first_arrives, last_leaves) and optional presence_users (home = anyone in the home, the default; current = only you); e.g. presence_event=arrives with a condition that Vacation Mode power is true means \"when anyone arrives home, only if Vacation Mode is on\". Presence triggers need location turned on for the home in the Home app. All create actions accept the same predicate vocabulary: weekdays, conditions, time_after, time_before, duration_seconds. Use duration_seconds to auto-revert actions after N seconds (e.g. motion-triggered lights or sunset porch lights that turn off after a delay). Use action=migrate_actions with old_accessory and new_accessories to plan replacing an accessory in the action sets automations run (optionally scoped by id): each action set is classified visible_scene (editable in place, but shared with other automations and the scene tile) or hidden (automation-owned; third-party apps cannot write these, so status is unsupported with manual_steps), with status supported/unsupported/blocked, rollback snapshots, removals, additions and issues. It is plan-only unless apply=true, which writes supported visible scenes and verifies them with a re-read. Use action=add_condition to append a characteristic condition (ANDed) to an existing automation in place — the trigger UUID is preserved, so button bindings and Siri references survive. Use action=edit to change an existing automation in place, also preserving the UUID: pass only the fields to change — new_name, time (replaces all trigger events with a time-of-day event), weekdays ([] = every day), conditions (replaces all characteristic conditions; [] removes them), time_after/time_before (replace the whole time window; both [] removes it), duration_seconds or clear_duration. Kinds of conditions you do not pass are kept, including ones HomeClaw cannot decode. Timer automations accept only new_name. edit returns before, planned and changes, and after a real run the re-read automation with verified/mismatches. List/get also surface HMTimerTrigger automations (Apple Home native time automations) and HMCalendarEvent / HMSignificantTimeEvent / HMDurationEvent details on event triggers; result rows include trigger_type (\"button\" | \"characteristic\" | \"calendar\" | \"significant_time\" | \"presence\" | \"timer\" | \"orphaned\" | \"unknown\"; \"orphaned\" means the trigger has no event left, usually because the device it watched was removed, so it never fires) and, where applicable, fire_time, fire_date, and duration_seconds. Delete/enable/disable accept any trigger subtype. Note: the predicate-composition features (conditions, time_after/time_before, add_condition) are built on standard HMEventTrigger predicate composition — supported by Apple's HomeKit framework APIs but not yet surfaced in the Home app's Automations tab. They mirror the rule-editor capabilities exposed by third-party HomeKit apps like Controller for HomeKit. Rules created or modified this way execute correctly via HomeKit; use list/get to inspect them since they may not be editable from the Home app.",
+        "description": "Use action=append_event to preview adding one explicit boolean/numeric characteristic event to an existing event automation as an OR alternative under its unchanged predicate. Pass id, accessory_id, characteristic, trigger_value and optional service selectors. Only apply=true with a fresh fingerprint writes. Use action=retarget_event with event_id from get to preview replacing exactly one existing explicit boolean/numeric characteristic event with a new target/value; it preserves unrelated trigger events. Retarget apply requires a fresh fingerprint from the same proposal. Use action=edit_threshold with a current threshold event_id and threshold_min and/or threshold_max in native units; omission preserves the existing bound and absent sides stay absent. Apply requires the exact preview fingerprint. Callback/readback failures report failed/unverified without retry or rollback; HomeKit offers no atomic compare-and-swap or independent iCloud readback. Unsupported event/action payloads are refused. Manage HomeKit automations. List existing automations, inspect their events and linked scenes, create automations triggered by any characteristic change (button presses, motion sensors, contact sensors, occupancy, etc.) or by a time of day (clock or sunrise/sunset), delete automations, or enable/disable them. For characteristic-change triggers use action=create with press_type (buttons) or characteristic+trigger_value (sensors). For a numeric sensor, pass characteristic with threshold_min and/or threshold_max instead of trigger_value to create an ordered threshold trigger (fires at or below, at or above, or within a range); an exact-value trigger on a continuous characteristic such as current_light_level effectively never fires. For time-of-day triggers use action=create_time with the `time` field (HH:MM, sunrise, sunset, or <sun-event>±N). For people arriving or leaving home use action=create_presence with presence_event (arrives, leaves, first_arrives, last_leaves) and optional presence_users (home = anyone in the home, the default; current = only you); e.g. presence_event=arrives with a condition that Vacation Mode power is true means \"when anyone arrives home, only if Vacation Mode is on\". Presence triggers need location turned on for the home in the Home app. All create actions accept the same predicate vocabulary: weekdays, conditions, time_after, time_before, duration_seconds. Use duration_seconds to auto-revert actions after N seconds (e.g. motion-triggered lights or sunset porch lights that turn off after a delay). Use action=migrate_actions with old_accessory and new_accessories to plan replacing an accessory in the action sets automations run (optionally scoped by id): each action set is classified visible_scene (editable in place, but shared with other automations and the scene tile) or hidden (automation-owned; third-party apps cannot write these, so status is unsupported with manual_steps), with status supported/unsupported/blocked, rollback snapshots, removals, additions and issues. It is plan-only unless apply=true, which writes supported visible scenes and verifies them with a re-read. Use action=add_condition to append a characteristic condition (ANDed) to an existing automation in place — the trigger UUID is preserved, so button bindings and Siri references survive. Use action=edit to change an existing automation in place, also preserving the UUID: pass only the fields to change — new_name, time (replaces all trigger events with a time-of-day event), weekdays ([] = every day), conditions (replaces all characteristic conditions; [] removes them), time_after/time_before (replace the whole time window; both [] removes it), duration_seconds or clear_duration. Kinds of conditions you do not pass are kept, including ones HomeClaw cannot decode. Timer automations accept only new_name. edit returns before, planned and changes, and after a real run the re-read automation with verified/mismatches. List/get also surface HMTimerTrigger automations (Apple Home native time automations) and HMCalendarEvent / HMSignificantTimeEvent / HMDurationEvent details on event triggers; result rows include trigger_type (\"button\" | \"characteristic\" | \"threshold\" | \"calendar\" | \"significant_time\" | \"presence\" | \"timer\" | \"orphaned\" | \"unknown\"; \"orphaned\" means the trigger has no event left, usually because the device it watched was removed, so it never fires) and, where applicable, fire_time, fire_date, and duration_seconds. Delete/enable/disable accept any trigger subtype. Note: the predicate-composition features (conditions, time_after/time_before, add_condition) are built on standard HMEventTrigger predicate composition — supported by Apple's HomeKit framework APIs but not yet surfaced in the Home app's Automations tab. They mirror the rule-editor capabilities exposed by third-party HomeKit apps like Controller for HomeKit. Rules created or modified this way execute correctly via HomeKit; use list/get to inspect them since they may not be editable from the Home app.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -356,12 +356,18 @@ enum ToolHandlers {
               "description": "Current UUID from an events row returned by get. Required for retarget_event or edit_threshold; never guess by position or reuse after an edit."
             },
             "threshold_min": {
-              "type": "string",
-              "description": "New finite lower bound in characteristic native units (edit_threshold); only for a range with an existing lower bound."
+              "type": [
+                "string",
+                "number"
+              ],
+              "description": "Finite lower bound in characteristic native units. With action=create it makes the trigger an ordered threshold event (fires at or above this value) instead of an exact-value match, and requires `characteristic`. With action=edit_threshold it sets the new lower bound of an existing range and requires an existing lower bound."
             },
             "threshold_max": {
-              "type": "string",
-              "description": "New finite upper bound in characteristic native units (edit_threshold); only for a range with an existing upper bound."
+              "type": [
+                "string",
+                "number"
+              ],
+              "description": "Finite upper bound in characteristic native units. With action=create it makes the trigger an ordered threshold event (fires at or below this value) instead of an exact-value match, and requires `characteristic`. With action=edit_threshold it sets the new upper bound of an existing range and requires an existing upper bound. Supply both bounds for a range; with action=create an omitted side is unbounded, while with action=edit_threshold an omitted side keeps its existing bound."
             },
             "service_name": {
               "type": "string",
@@ -846,7 +852,10 @@ enum ToolHandlers {
         }
     }
 
-    private static func validateArguments(_ args: [String: Any], tool: String) -> Bool {
+    /// Shape check for a tool call's arguments. Internal so the bound rules can be tested
+    /// directly: `boundText` returning nil is the same answer for "absent" and "invalid", and
+    /// only this function distinguishes them.
+    static func validateArguments(_ args: [String: Any], tool: String) -> Bool {
         let integerKeys = ["press_type", "service_index", "limit", "duration_seconds"]
         for key in integerKeys where args[key] != nil {
             guard let number = args[key] as? NSNumber, String(cString: number.objCType) != "c", String(cString: number.objCType) != "C", number.doubleValue.rounded() == number.doubleValue else { return false }
@@ -857,6 +866,16 @@ enum ToolHandlers {
         if let duration = args["duration_seconds"] as? NSNumber, !(1...86400).contains(duration.intValue) { return false }
         for key in ["dry_run", "verify", "no_refresh", "enabled", "allow_mixed", "clear_duration"] where args[key] != nil { guard args[key] is Bool else { return false } }
         for key in ["home_id", "accessory_id", "room", "query", "category", "characteristic", "value", "service_type", "service_name", "service_id", "scene_id", "id", "name", "new_name", "display_as", "group", "time", "since", "type", "action"] where args[key] != nil { guard args[key] is String else { return false } }
+        // Threshold bounds accept a numeric string or a JSON number, which is what the socket
+        // and the stdio handler accept. Validation and forwarding read them through the same
+        // helper, so a value that passes here cannot be dropped on the way to createAutomation.
+        // A JSON null is how a client spells "this bound is absent", matching the socket. The
+        // create action then reports no bound, while `edit_threshold` refuses an explicit null
+        // for that field (there it could mean "clear this side", which is not supported);
+        // `ThresholdRequest` enforces that distinction.
+        for key in ["threshold_min", "threshold_max"] where args[key] != nil && !(args[key] is NSNull) {
+            guard boundText(args, key) != nil else { return false }
+        }
         for key in ["actions", "conditions", "assignments"] where args[key] != nil { guard args[key] is [[String: Any]] || args[key] is [[String: String]] else { return false } }
         for key in ["weekdays", "time_after", "time_before", "members"] where args[key] != nil { guard let values = args[key] as? [Any] else { return false }; if key == "weekdays" { guard values.allSatisfy({ ($0 as? NSNumber).map { String(cString: $0.objCType) != "c" && $0.doubleValue.rounded() == $0.doubleValue && (1...7).contains($0.intValue) } == true }) else { return false } } else { guard values.allSatisfy({ $0 is String }) else { return false } } }
         _ = tool
@@ -876,6 +895,34 @@ enum ToolHandlers {
     }
 
     private static func string(_ args: [String: Any], _ key: String) -> String? { args[key] as? String }
+
+    /// Text form of a threshold bound argument.
+    ///
+    /// The published schema, the socket and the stdio handler all accept a JSON number here.
+    /// `string(_:_:)` returns nil for a number, which would drop a `{threshold_max: 20}` bound
+    /// and fail later with "trigger_value is required", so read it through this helper instead.
+    /// (This transport does not currently allow mutating `homekit_automations` actions — see
+    /// `HTTPToolPolicy.readOnly` — so the helper keeps the handler correct for whenever that
+    /// policy is widened, rather than fixing a path reachable today.) A JSON boolean also
+    /// bridges as `NSNumber`, so the `objCType` check keeps `true` from becoming a bound of 1.
+    static func boundText(_ args: [String: Any], _ key: String) -> String? {
+        let text: String
+        if let value = args[key] as? String {
+            text = value
+        } else if let number = args[key] as? NSNumber,
+                  String(cString: number.objCType) != "c",
+                  String(cString: number.objCType) != "C",
+                  number.doubleValue.isFinite {
+            text = number.stringValue
+        } else {
+            return nil
+        }
+        // Trim here as the socket and stdio handlers do, so a blank bound is refused as
+        // malformed rather than reaching the manager and being reported as "not a number".
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     private static func int(_ args: [String: Any], _ key: String) -> Int? {
         if let value = args[key] as? Int { return value }
         guard let number = args[key] as? NSNumber, String(cString: number.objCType) != "c", String(cString: number.objCType) != "C", number.doubleValue.isFinite, number.doubleValue.rounded() == number.doubleValue, number.doubleValue >= Double(Int.min), number.doubleValue <= Double(Int.max) else { return nil }
@@ -985,7 +1032,9 @@ enum ToolHandlers {
                 return try await hk.createTimeAutomation(name: name, time: time, weekdays: weekdays, conditions: conditions, timeConditions: timeConditions, durationSeconds: int(args, "duration_seconds"), sceneID: string(args, "scene_id"), actions: actions, homeID: home, dryRun: dry)
             }
             guard let accessory = string(args, "accessory_id") else { throw HomeKitManager.ControlError.invalidArgument("accessory_id is required") }
-            return try await hk.createAutomation(name: name, accessoryID: accessory, pressType: int(args, "press_type") ?? 0, characteristic: string(args, "characteristic"), triggerValue: string(args, "trigger_value"), sceneID: string(args, "scene_id"), actions: actions, serviceIndex: int(args, "service_index"), weekdays: weekdays, conditions: conditions, timeConditions: timeConditions, durationSeconds: int(args, "duration_seconds"), homeID: home, dryRun: dry)
+            // Threshold bounds turn the trigger into an ordered range event; the manager
+            // rejects a bound plus a trigger_value, and a bound without a characteristic.
+            return try await hk.createAutomation(name: name, accessoryID: accessory, pressType: int(args, "press_type") ?? 0, characteristic: string(args, "characteristic"), triggerValue: string(args, "trigger_value"), thresholdMin: boundText(args, "threshold_min"), thresholdMax: boundText(args, "threshold_max"), sceneID: string(args, "scene_id"), actions: actions, serviceIndex: int(args, "service_index"), weekdays: weekdays, conditions: conditions, timeConditions: timeConditions, durationSeconds: int(args, "duration_seconds"), homeID: home, dryRun: dry)
         default: throw HomeKitManager.ControlError.invalidArgument("unknown automations action")
         }
     }

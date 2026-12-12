@@ -463,10 +463,11 @@ enum DemoFixtures {
         return automations[idx].detailDict()
     }
 
-    /// Create a button- or characteristic-triggered automation. Resolves the
+    /// Create a button-, characteristic- or threshold-triggered automation. Resolves the
     /// trigger accessory by id/name; returns nil if it doesn't exist (so the
     /// manager throws `accessoryNotFound`). `pressType` is the human label
-    /// ("single"/"double"/"long"); `triggerType` is "button" or "characteristic".
+    /// ("single"/"double"/"long"); `triggerType` is "button", "characteristic" or
+    /// "threshold".
     @MainActor
     static func createAutomation(
         name: String,
@@ -476,6 +477,8 @@ enum DemoFixtures {
         serviceIndex: Int?,
         characteristic: String?,
         triggerValue: String?,
+        thresholdMin: String? = nil,
+        thresholdMax: String? = nil,
         sceneName: String?,
         actions: [[String: String]]?,
         conditions: [[String: String]],
@@ -500,6 +503,8 @@ enum DemoFixtures {
             serviceIndex: serviceIndex,
             characteristic: characteristic,
             triggerValue: triggerValue,
+            thresholdMin: thresholdMin,
+            thresholdMax: thresholdMax,
             time: nil,
             inlineActions: inline,
             actions: actions ?? [],
@@ -898,6 +903,10 @@ enum DemoFixtures {
             edited.serviceIndex = nil
             edited.characteristic = nil
             edited.triggerValue = nil
+            // A threshold trigger's bounds describe a characteristic event; leaving them set
+            // would keep reporting a range on an automation that now fires on a clock.
+            edited.thresholdMin = nil
+            edited.thresholdMax = nil
         }
         if let conditions { edited.conditions = conditions }
         if let timeEchoes {
@@ -1096,12 +1105,17 @@ enum DemoFixtures {
         let id: String
         var name: String
         var enabled: Bool
-        var triggerType: String   // "button" | "characteristic" | "time" | "presence"
+        // "button" | "characteristic" | "threshold" | "time" | "presence"
+        var triggerType: String
         var accessoryName: String?
         var pressType: String?
         var serviceIndex: Int?
         var characteristic: String?
         var triggerValue: String?
+        /// Threshold trigger bounds (`triggerType == "threshold"` only). An absent side is
+        /// an unbounded side, matching the one-sided `HMNumberRange` HomeKit stores.
+        var thresholdMin: String? = nil
+        var thresholdMax: String? = nil
         var time: String?
         var inlineActions: Bool
         var actions: [[String: String]]
@@ -1137,6 +1151,11 @@ enum DemoFixtures {
             case "time": return "at \(time ?? "?")"
             case "presence": return presenceSummary ?? "on presence change"
             case "characteristic": return "\(accessoryName ?? "?") \(characteristic ?? "?") = \(triggerValue ?? "?")"
+            case "threshold":
+                let range = AutomationThreshold.describe(
+                    min: thresholdMin, max: thresholdMax, characteristic: characteristic ?? "?"
+                )
+                return "\(accessoryName ?? "?") \(range)"
             default: return "\(accessoryName ?? "?") \(pressType ?? "single") press"
             }
         }
@@ -1200,6 +1219,26 @@ enum DemoFixtures {
                 events.append(["type": "presence", "trigger_type": "presence", "summary": presenceSummary ?? "on presence change"])
             case "characteristic":
                 events.append(["accessory": accessoryName ?? "?", "press_type": "\(characteristic ?? "?") = \(triggerValue ?? "?")"])
+            case "threshold":
+                // Field names and wording follow the live read in
+                // `AccessoryModel.automationDetail`: the summary is the range alone ("≤ 20"),
+                // because the characteristic has its own field, and the bounds sit next to it.
+                // The values are native units, where live renders them with
+                // `CharacteristicMapper.formatValue` ("68°F"): a demo accessory carries no
+                // characteristic type, so there is no unit to format against, and inventing one
+                // would be worse than reporting the number. Like every other demo event kind,
+                // this one carries no UUID, so an `edit_threshold` `event_id` has to come from
+                // a live home rather than a preview.
+                var thresholdEvent: [String: Any] = [
+                    "type": "threshold",
+                    "trigger_type": "threshold",
+                    "accessory": accessoryName ?? "?",
+                    "characteristic": characteristic ?? "?",
+                    "summary": AutomationThreshold.describeRange(min: thresholdMin, max: thresholdMax),
+                ]
+                if let thresholdMin { thresholdEvent["min"] = thresholdMin }
+                if let thresholdMax { thresholdEvent["max"] = thresholdMax }
+                events.append(thresholdEvent)
             default:
                 var e: [String: Any] = ["accessory": accessoryName ?? "?", "press_type": pressType ?? "single"]
                 if let serviceIndex { e["service_index"] = serviceIndex }
@@ -1239,6 +1278,12 @@ enum DemoFixtures {
             case "characteristic":
                 result["characteristic"] = characteristic
                 result["trigger_value"] = triggerValue
+            case "threshold":
+                // Same fields the live create echoes, and no extra ones: a caller must not
+                // get a field in demo output that production never returns.
+                result["characteristic"] = characteristic
+                if let thresholdMin { result["threshold_min"] = thresholdMin }
+                if let thresholdMax { result["threshold_max"] = thresholdMax }
             case "presence":
                 result["presence_event"] = presenceEvent
                 result["presence_users"] = presenceUsers

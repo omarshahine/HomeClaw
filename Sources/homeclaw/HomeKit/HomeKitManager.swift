@@ -286,6 +286,15 @@ fileprivate struct ResolvedCondition {
     let comparison: ConditionComparison
 }
 
+/// The event a characteristic/button automation fires on. `equality` is the historic
+/// `HMCharacteristicEvent` (exact value match — button presses, and the boolean/state
+/// sensors HomeClaw has always supported). `threshold` is the ordered
+/// `HMCharacteristicThresholdRangeEvent` a numeric sensor needs in order to fire at all.
+fileprivate enum TriggerEventSpec {
+    case equality(NSCopying)
+    case threshold(HMNumberRange)
+}
+
 /// Central HomeKit interface. Must run on @MainActor because HMHomeManager
 /// requires main-thread delegate callbacks.
 @MainActor
@@ -1971,6 +1980,8 @@ final class HomeKitManager: NSObject, Observable {
         pressType: Int = 0,
         characteristic: String? = nil,
         triggerValue: String? = nil,
+        thresholdMin: String? = nil,
+        thresholdMax: String? = nil,
         sceneID: String? = nil,
         actions: [[String: String]]? = nil,
         serviceIndex: Int? = nil,
@@ -1984,19 +1995,40 @@ final class HomeKitManager: NSObject, Observable {
         await waitForReady()
         // Shape check before the demo branch so demo and live reject the same bad operators.
         try Self.validateConditionRowShapes(conditions)
+        let wantsThreshold = try Self.validateTriggerRequest(
+            characteristic: characteristic,
+            triggerValue: triggerValue,
+            thresholdMin: thresholdMin,
+            thresholdMax: thresholdMax
+        )
         if Self.isDemoMode {
             let weekdaysAutoFilled = !timeConditions.isEmpty && weekdays.isEmpty
             let effectiveWeekdays = weekdaysAutoFilled ? [1, 2, 3, 4, 5, 6, 7] : weekdays
             let echoes = Self.timeEchoes(timeConditions)
             let isButton = characteristic == nil
+            // Demo accessories carry no characteristic metadata, so only the numeric and
+            // ordering rules run here; the live path adds the metadata domain checks below.
+            // The parsed bounds are what gets echoed: the live path reports the value it
+            // wrote, so demo must not report the raw text and disagree on `1e1` or ` 20 `.
+            var demoMin = thresholdMin
+            var demoMax = thresholdMax
+            if wantsThreshold {
+                let normalized = try Self.demoThresholdBounds(
+                    min: thresholdMin, max: thresholdMax, label: characteristic ?? "threshold"
+                )
+                demoMin = normalized.min
+                demoMax = normalized.max
+            }
             guard let result = DemoFixtures.createAutomation(
                 name: name,
                 accessoryID: accessoryID,
-                triggerType: isButton ? "button" : "characteristic",
+                triggerType: Self.demoTriggerTypeName(isButton: isButton, wantsThreshold: wantsThreshold),
                 pressType: isButton ? Self.demoPressLabel(pressType) : nil,
                 serviceIndex: serviceIndex,
                 characteristic: characteristic,
                 triggerValue: triggerValue,
+                thresholdMin: demoMin,
+                thresholdMax: demoMax,
                 sceneName: sceneID,
                 actions: actions,
                 conditions: Self.normalizedConditionRows(conditions),
@@ -2062,32 +2094,98 @@ final class HomeKitManager: NSObject, Observable {
             return r
         }
 
-        // Resolve the trigger characteristic and value based on trigger mode
+        // Resolve the trigger event before any HomeKit mutation: a rejected bound or an
+        // undecodable equality value must fail here, and the dry-run and success
+        // responses must describe the same event either way.
         let triggerChar: HMCharacteristic
-        let triggerNSValue: NSCopying
+        let triggerSpec: TriggerEventSpec
         let isButtonTrigger: Bool
+        let triggerTypeName: String
         let triggerLabel: String
 
         if let characteristic {
-            // Generic characteristic trigger (motion, contact, occupancy, etc.)
+            // Generic characteristic trigger (motion, contact, occupancy, lux, …)
             triggerChar = try findTriggerCharacteristic(on: accessory, characteristicName: characteristic)
-            guard let triggerValue else {
-                throw ControlError.writeFailed("'trigger_value' is required when 'characteristic' is specified")
+            if wantsThreshold {
+                // An equality event on a continuous sensor only fires when the sensor reports
+                // that exact number, which it effectively never does. Ordered triggers are
+                // HMCharacteristicThresholdRangeEvent, inclusive on each bound it carries.
+                let bounds = try Self.thresholdBounds(
+                    min: thresholdMin,
+                    max: thresholdMax,
+                    format: triggerChar.metadata?.format,
+                    minimum: triggerChar.metadata?.minimumValue?.doubleValue,
+                    maximum: triggerChar.metadata?.maximumValue?.doubleValue,
+                    valid: triggerChar.metadata?.validValues?.map(\.doubleValue),
+                    supportsEventNotification: triggerChar.properties.contains(HMCharacteristicPropertySupportsEventNotification),
+                    label: "\(accessory.name).\(characteristic)"
+                )
+                let range: HMNumberRange
+                switch (bounds.min, bounds.max) {
+                case let (min?, max?): range = HMNumberRange(minValue: min, maxValue: max)
+                case let (min?, nil): range = HMNumberRange(minValue: min)
+                case let (nil, max?): range = HMNumberRange(maxValue: max)
+                // Unreachable: AutomationThreshold refuses a call with no bound at all.
+                case (nil, nil): throw AutomationThreshold.Failure.missingBound
+                }
+                triggerSpec = .threshold(range)
+                triggerLabel = AutomationThreshold.describe(
+                    min: bounds.min.map { CharacteristicMapper.formatValue($0, for: triggerChar.characteristicType) },
+                    max: bounds.max.map { CharacteristicMapper.formatValue($0, for: triggerChar.characteristicType) },
+                    characteristic: characteristic
+                )
+            } else {
+                guard let triggerValue else {
+                    throw ControlError.writeFailed("'trigger_value' is required when 'characteristic' is specified")
+                }
+                guard let parsed = CharacteristicMapper.parseValue(triggerValue, for: triggerChar),
+                      let nsCopying = (parsed as AnyObject) as? NSCopying else {
+                    throw ControlError.writeFailed("Cannot parse trigger value '\(triggerValue)' for characteristic '\(characteristic)'")
+                }
+                triggerSpec = .equality(nsCopying)
+                let formattedValue = CharacteristicMapper.formatValue(parsed, for: triggerChar.characteristicType)
+                triggerLabel = "\(characteristic) = \(formattedValue)"
             }
-            guard let parsed = CharacteristicMapper.parseValue(triggerValue, for: triggerChar),
-                  let nsCopying = (parsed as AnyObject) as? NSCopying else {
-                throw ControlError.writeFailed("Cannot parse trigger value '\(triggerValue)' for characteristic '\(characteristic)'")
-            }
-            triggerNSValue = nsCopying
             isButtonTrigger = false
-            let formattedValue = CharacteristicMapper.formatValue(parsed, for: triggerChar.characteristicType)
-            triggerLabel = "\(characteristic) = \(formattedValue)"
+            triggerTypeName = wantsThreshold ? "threshold" : "characteristic"
         } else {
             // Button press trigger (existing path)
             triggerChar = try findInputEventCharacteristic(on: accessory, serviceIndex: serviceIndex)
-            triggerNSValue = NSNumber(value: pressType) as NSCopying
+            triggerSpec = .equality(NSNumber(value: pressType) as NSCopying)
             isButtonTrigger = true
+            triggerTypeName = "button"
             triggerLabel = AccessoryModel.pressTypeName(pressType)
+        }
+
+        // One trigger echo for both dry-run paths and the success path, so a caller sees the
+        // same fields whichever way the request ended.
+        let triggerEcho: [String: Any]
+        switch triggerSpec {
+        case let .threshold(range):
+            var echo: [String: Any] = ["characteristic": characteristic ?? ""]
+            // Native units, normalized to the stored number: `1e1` reports "10", and a float
+            // characteristic reports its single-precision value. This is exactly what
+            // `edit-threshold` accepts back. `CharacteristicMapper.formatValue` is a *display*
+            // renderer — it converts temperatures and appends a unit suffix — so using it here
+            // would hand an MCP caller "68°F" where every documented bound is a number.
+            if let min = range.minValue {
+                echo["threshold_min"] = min.stringValue
+            }
+            if let max = range.maxValue {
+                echo["threshold_max"] = max.stringValue
+            }
+            triggerEcho = echo
+        case .equality:
+            if isButtonTrigger {
+                var echo: [String: Any] = ["press_type": triggerLabel]
+                if let serviceIndex { echo["service_index"] = serviceIndex }
+                triggerEcho = echo
+            } else {
+                triggerEcho = [
+                    "characteristic": characteristic ?? "",
+                    "trigger_value": triggerValue ?? "",
+                ]
+            }
         }
 
         // Resolve the action set: either find an existing scene or create an inline one.
@@ -2106,7 +2204,7 @@ final class HomeKitManager: NSObject, Observable {
                     "name": name,
                     "home": home.name,
                     "accessory": accessory.name,
-                    "trigger_type": isButtonTrigger ? "button" : "characteristic",
+                    "trigger_type": triggerTypeName,
                     "action_count": resolvedActions.count,
                     "actions": resolvedActions.map { action in
                         AccessoryModel.addingServiceSelector(to: [
@@ -2116,13 +2214,7 @@ final class HomeKitManager: NSObject, Observable {
                         ], for: action.characteristic)
                     },
                 ]
-                if isButtonTrigger {
-                    result["press_type"] = triggerLabel
-                    if let serviceIndex { result["service_index"] = serviceIndex }
-                } else {
-                    result["characteristic"] = characteristic
-                    result["trigger_value"] = triggerValue
-                }
+                result.merge(triggerEcho) { _, new in new }
                 if let durationSeconds { result["duration_seconds"] = durationSeconds }
                 return attachPredicateFields(result)
             }
@@ -2183,16 +2275,10 @@ final class HomeKitManager: NSObject, Observable {
                     "name": name,
                     "home": home.name,
                     "accessory": accessory.name,
-                    "trigger_type": isButtonTrigger ? "button" : "characteristic",
+                    "trigger_type": triggerTypeName,
                     "scene": existingSet.name,
                 ]
-                if isButtonTrigger {
-                    result["press_type"] = triggerLabel
-                    if let serviceIndex { result["service_index"] = serviceIndex }
-                } else {
-                    result["characteristic"] = characteristic
-                    result["trigger_value"] = triggerValue
-                }
+                result.merge(triggerEcho) { _, new in new }
                 if let durationSeconds { result["duration_seconds"] = durationSeconds }
                 return attachPredicateFields(result)
             }
@@ -2207,10 +2293,13 @@ final class HomeKitManager: NSObject, Observable {
         // weekdays through `recurrences`; encoding them as an OR predicate and then
         // mutating the persisted trigger via `updatePredicate` is rejected by some
         // HomeKit runtimes when combined with significant-time predicates.
-        let event = HMCharacteristicEvent(
-            characteristic: triggerChar,
-            triggerValue: triggerNSValue
-        )
+        let event: HMEvent
+        switch triggerSpec {
+        case let .equality(value):
+            event = HMCharacteristicEvent(characteristic: triggerChar, triggerValue: value)
+        case let .threshold(range):
+            event = HMCharacteristicThresholdRangeEvent(characteristic: triggerChar, thresholdRange: range)
+        }
         let triggerPredicate = buildCombinedPredicate(
             existing: nil,
             resolvedConditions: resolvedConditions,
@@ -2289,18 +2378,12 @@ final class HomeKitManager: NSObject, Observable {
             "name": name,
             "home": home.name,
             "accessory": accessory.name,
-            "trigger_type": isButtonTrigger ? "button" : "characteristic",
+            "trigger_type": triggerTypeName,
             "enabled": true,
             "dry_run": false,
             "action_count": actionSet.actions.count,
         ]
-        if isButtonTrigger {
-            result["press_type"] = triggerLabel
-            if let serviceIndex { result["service_index"] = serviceIndex }
-        } else {
-            result["characteristic"] = characteristic
-            result["trigger_value"] = triggerValue
-        }
+        result.merge(triggerEcho) { _, new in new }
         if isInlineActionSet {
             result["inline_actions"] = true
         } else {
@@ -4431,6 +4514,54 @@ final class HomeKitManager: NSObject, Observable {
         }
     }
 
+    /// Validate create-time bounds against what the trigger characteristic reports.
+    ///
+    /// `AutomationThreshold` owns the rules; this adapter supplies the HomeKit metadata it
+    /// needs and reports failures in the `ControlError` vocabulary the socket and CLI already
+    /// surface.
+    ///
+    /// Takes the reported values rather than the `HMCharacteristic` itself: a characteristic
+    /// cannot be constructed in a test, so every refusal below would otherwise be reachable only
+    /// on a live home. The caller passes `characteristic.metadata` and the notification
+    /// property.
+    ///
+    /// Without metadata there is no range, format or valid-value list to check a bound against,
+    /// and HomeKit happily writes an out-of-range threshold that then never fires, so each gap
+    /// is refused rather than guessed at.
+    static func thresholdBounds(
+        min: String?,
+        max: String?,
+        format: String?,
+        minimum: Double?,
+        maximum: Double?,
+        valid: [Double]?,
+        supportsEventNotification: Bool,
+        label: String
+    ) throws -> AutomationThreshold.Bounds {
+        // `HMCharacteristicThresholdRangeEvent`'s initializer raises an Objective-C exception
+        // for a characteristic that does not publish events, so refuse before constructing it.
+        guard supportsEventNotification else {
+            throw ControlError.invalidArgument(
+                "'\(label)' does not publish event notifications for a threshold trigger, so "
+                    + "one created on it could never fire."
+            )
+        }
+        guard let format else {
+            throw ControlError.invalidArgument(
+                "'\(label)' reports no characteristic metadata, so its numeric range cannot be "
+                    + "verified. Retry once the accessory is reachable."
+            )
+        }
+        do {
+            return try AutomationThreshold.bounds(
+                min: min, max: max, format: format,
+                minimum: minimum, maximum: maximum, valid: valid, label: label
+            )
+        } catch let failure as AutomationThreshold.Failure {
+            throw ControlError.invalidArgument(failure.errorDescription ?? "Invalid threshold bounds.")
+        }
+    }
+
     /// Finds a characteristic by its human-readable name on any service of the accessory.
     private func findTriggerCharacteristic(
         on accessory: HMAccessory,
@@ -4920,6 +5051,72 @@ final class HomeKitManager: NSObject, Observable {
                 normalized["value"] = value
             }
             return normalized
+        }
+    }
+
+    /// Reject a create request whose trigger arguments contradict each other.
+    ///
+    /// A threshold trigger replaces the equality event, so `trigger_value` and bounds cannot
+    /// both be supplied, and a bound without a characteristic describes nothing. Checked
+    /// before either the demo or the live branch, so both reject the same call with the same
+    /// message — the native MCP handler and the socket both rely on this being enforced here
+    /// rather than in each entry point.
+    ///
+    /// Returns whether the request is a threshold create.
+    @discardableResult
+    static func validateTriggerRequest(
+        characteristic: String?,
+        triggerValue: String?,
+        thresholdMin: String?,
+        thresholdMax: String?
+    ) throws -> Bool {
+        let wantsThreshold = thresholdMin != nil || thresholdMax != nil
+        guard wantsThreshold else { return false }
+        guard characteristic != nil else {
+            throw ControlError.invalidArgument(
+                "'threshold_min' and 'threshold_max' need 'characteristic': a threshold "
+                    + "describes the value range of the watched characteristic."
+            )
+        }
+        guard triggerValue == nil else {
+            throw ControlError.invalidArgument(
+                "'trigger_value' and 'threshold_min'/'threshold_max' are mutually exclusive: "
+                    + "a threshold trigger replaces the equality event."
+            )
+        }
+        return true
+    }
+
+    /// The trigger kind a demo create reports.
+    ///
+    /// A characteristic create is a threshold when bounds were supplied, and a button create
+    /// never is, whatever else is passed. Extracted so the selection can be tested: demo mode
+    /// is gated on an environment variable read at launch.
+    static func demoTriggerTypeName(isButton: Bool, wantsThreshold: Bool) -> String {
+        isButton ? "button" : (wantsThreshold ? "threshold" : "characteristic")
+    }
+
+    /// Normalize the bounds a demo create echoes.
+    ///
+    /// Demo accessories carry no metadata, so only the numeric and ordering rules run here;
+    /// the values echoed back are the parsed ones, because that is what the live path reports
+    /// after it writes. Extracted from the demo branch so this rewrite is testable: demo mode
+    /// comes from an environment variable read once at launch, so a test cannot enter the
+    /// branch itself.
+    static func demoThresholdBounds(
+        min: String?,
+        max: String?,
+        label: String
+    ) throws -> (min: String?, max: String?) {
+        do {
+            let bounds = try AutomationThreshold.bounds(
+                min: min, max: max, format: nil, minimum: nil, maximum: nil, valid: nil, label: label
+            )
+            return (bounds.min?.stringValue, bounds.max?.stringValue)
+        } catch let failure as AutomationThreshold.Failure {
+            // Report it the way the live path does, so a demo preview and a real create of the
+            // same bad bound fail with the same wording.
+            throw ControlError.invalidArgument(failure.errorDescription ?? "Invalid threshold bounds.")
         }
     }
 
