@@ -17,6 +17,11 @@ enum CharacteristicMapper {
         HMCharacteristicTypeTargetTemperature: "target_temperature",
         HMCharacteristicTypeCurrentHeatingCooling: "current_heating_cooling",
         HMCharacteristicTypeTargetHeatingCooling: "target_heating_cooling",
+        // Heater cooler service (Matter thermostats such as the Eve Thermo appear as one).
+        HMCharacteristicTypeCurrentHeaterCoolerState: "current_heater_cooler_state",
+        HMCharacteristicTypeTargetHeaterCoolerState: "target_heater_cooler_state",
+        HMCharacteristicTypeHeatingThreshold: "heating_threshold",
+        HMCharacteristicTypeCoolingThreshold: "cooling_threshold",
         HMCharacteristicTypeTemperatureUnits: "temperature_units",
         HMCharacteristicTypeCurrentRelativeHumidity: "current_humidity",
         HMCharacteristicTypeTargetRelativeHumidity: "target_humidity",
@@ -90,6 +95,9 @@ enum CharacteristicMapper {
         HMCharacteristicTypeSaturation,
         HMCharacteristicTypeTargetTemperature,
         HMCharacteristicTypeTargetHeatingCooling,
+        HMCharacteristicTypeTargetHeaterCoolerState,
+        HMCharacteristicTypeHeatingThreshold,
+        HMCharacteristicTypeCoolingThreshold,
         HMCharacteristicTypeTargetLockMechanismState,
         HMCharacteristicTypeTargetDoorState,
         HMCharacteristicTypeTargetPosition,
@@ -119,6 +127,9 @@ enum CharacteristicMapper {
         "target_door_state",
         "target_heating_cooling",
         "target_temperature",
+        "target_heater_cooler_state",
+        "heating_threshold",
+        "cooling_threshold",
         "target_humidity",
         "target_position",
         "target_fan_state",
@@ -151,6 +162,7 @@ enum CharacteristicMapper {
         "saturation": "Saturation",
         "current_temperature": "Temperature",
         "current_heating_cooling": "Heating/Cooling Mode",
+        "current_heater_cooler_state": "Heater/Cooler State",
         "current_humidity": "Humidity",
         "lock_current_state": "Lock Status",
         "current_door_state": "Door Open/Closed",
@@ -362,7 +374,9 @@ enum CharacteristicMapper {
 
         switch characteristicType {
         case HMCharacteristicTypeCurrentTemperature,
-             HMCharacteristicTypeTargetTemperature:
+             HMCharacteristicTypeTargetTemperature,
+             HMCharacteristicTypeHeatingThreshold,
+             HMCharacteristicTypeCoolingThreshold:
             if let num = value as? Double {
                 return HomeClawConfig.shared.formatTemperature(num)
             } else if let num = value as? NSNumber {
@@ -402,6 +416,27 @@ enum CharacteristicMapper {
                 case HMCharacteristicValueHeatingCooling.heat.rawValue: return "heat"
                 case HMCharacteristicValueHeatingCooling.cool.rawValue: return "cool"
                 case HMCharacteristicValueHeatingCooling.auto.rawValue: return "auto"
+                default: return "\(intVal)"
+                }
+            }
+
+        case HMCharacteristicTypeCurrentHeaterCoolerState:
+            if let intVal = value as? Int {
+                switch intVal {
+                case HMCharacteristicValueCurrentHeaterCoolerState.inactive.rawValue: return "inactive"
+                case HMCharacteristicValueCurrentHeaterCoolerState.idle.rawValue: return "idle"
+                case HMCharacteristicValueCurrentHeaterCoolerState.heating.rawValue: return "heating"
+                case HMCharacteristicValueCurrentHeaterCoolerState.cooling.rawValue: return "cooling"
+                default: return "\(intVal)"
+                }
+            }
+
+        case HMCharacteristicTypeTargetHeaterCoolerState:
+            if let intVal = value as? Int {
+                switch intVal {
+                case HMCharacteristicValueTargetHeaterCoolerState.automatic.rawValue: return "auto"
+                case HMCharacteristicValueTargetHeaterCoolerState.heat.rawValue: return "heat"
+                case HMCharacteristicValueTargetHeaterCoolerState.cool.rawValue: return "cool"
                 default: return "\(intVal)"
                 }
             }
@@ -472,6 +507,10 @@ enum CharacteristicMapper {
             || metadata?.format == HMCharacteristicMetadataFormatUInt32
             || metadata?.format == HMCharacteristicMetadataFormatUInt64
         {
+            // A heater cooler numbers its modes differently from a thermostat (auto is 0, not 3).
+            if characteristic.characteristicType == HMCharacteristicTypeTargetHeaterCoolerState {
+                return targetHeaterCoolerValue(stringValue)
+            }
             // Handle named values
             switch stringValue.lowercased() {
             case "locked", "secured":
@@ -494,5 +533,15 @@ enum CharacteristicMapper {
         }
 
         return stringValue
+    }
+
+    /// Target heater cooler state from a name ("auto", "heat", "cool") or its number.
+    static func targetHeaterCoolerValue(_ stringValue: String) -> Int? {
+        switch stringValue.lowercased() {
+        case "auto", "automatic": return HMCharacteristicValueTargetHeaterCoolerState.automatic.rawValue
+        case "heat": return HMCharacteristicValueTargetHeaterCoolerState.heat.rawValue
+        case "cool": return HMCharacteristicValueTargetHeaterCoolerState.cool.rawValue
+        default: return Int(stringValue)
+        }
     }
 }
