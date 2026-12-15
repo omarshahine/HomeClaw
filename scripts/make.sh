@@ -38,7 +38,11 @@ mkdir -p build/make
 # Keep the inode: unlinking a flock file lets contenders lock different files.
 # Python locks the open file description shared with this shell via fd 9.
 # The kernel releases ownership when the last inherited descriptor closes.
+# Create the lock owner-only without changing permissions for build artifacts.
+original_umask=$(umask)
+umask 077
 exec 9<> "$LOCK"
+umask "$original_umask"
 python3 - "$LOCK" "$$" 9<&9 <<'LOCKER'
 import fcntl, os, sys
 path, owner_pid = sys.argv[1:]

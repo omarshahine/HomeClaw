@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -133,6 +134,13 @@ if sys.argv[1] == 'xcresulttool':
                 self.assertIn('.xcode-version is missing, unreadable, or empty', result.stderr)
                 self.assertIn('set DEVELOPER_DIR', result.stderr)
                 self.assertEqual(calls, '')
+
+    def test_lock_is_private_with_a_permissive_umask(self):
+        result = subprocess.run(['bash', 'scripts/make.sh', 'build'], cwd=self.root,
+                                env=self.env, umask=0o022, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        mode = stat.S_IMODE((self.root / 'build/make.lock').stat().st_mode)
+        self.assertEqual(mode, 0o600)
 
     def test_dead_owner_is_stale(self):
         (self.root / 'build').mkdir()
