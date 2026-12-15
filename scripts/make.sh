@@ -28,7 +28,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 case "$ACTION" in build|test|ui-test) ;; *) echo "Unknown action: $ACTION" >&2; exit 2;; esac
 if [[ -n "$ONLY" ]]; then
-  [[ "$ACTION" == ui-test && "$ONLY" == HomeClawUITests/OnboardingRegressionTests/* && "$ONLY" != *[[:space:]]* ]] || {
+  [[ "$ACTION" == ui-test && "$ONLY" == HomeClawUITests/OnboardingRegressionTests/?* && "$ONLY" != *[[:space:]]* ]] || {
     echo 'ONLY must be HomeClawUITests/OnboardingRegressionTests/method with make ui-test.' >&2; exit 2;
   }
 fi
@@ -36,23 +36,25 @@ BEAUTIFY="${XCBEAUTIFY:-/opt/homebrew/bin/xcbeautify}"
 [[ -x "$BEAUTIFY" ]] || { echo "Missing xcbeautify: $BEAUTIFY" >&2; exit 1; }
 mkdir -p build/make
 # Keep the inode: unlinking a flock file lets contenders lock different files.
-# The kernel releases ownership even after SIGKILL; a dead recorded PID is stale.
-if [[ "${2:-}" != --lock-held ]]; then
-  exec python3 - "$LOCK" "$ACTION" <<'LOCKER'
+# Python locks the open file description shared with this shell via fd 9.
+# The kernel releases ownership when the last inherited descriptor closes.
+# Create the lock owner-only without changing permissions for build artifacts.
+original_umask=$(umask)
+umask 077
+exec 9<> "$LOCK"
+umask "$original_umask"
+python3 - "$LOCK" "$$" 9<&9 <<'LOCKER'
 import fcntl, os, sys
-path, action = sys.argv[1:]
-fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+path, owner_pid = sys.argv[1:]
+fd = 9
 try:
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except BlockingIOError:
     owner = os.read(fd, 64).decode(errors='replace').strip()
     sys.exit(f'Another make command owns {path} (PID {owner or "unavailable"}).')
 os.ftruncate(fd, 0)
-os.write(fd, str(os.getpid()).encode())
-os.set_inheritable(fd, True)
-os.execvp('bash', ['bash', 'scripts/make.sh', action, '--lock-held'])
+os.write(fd, owner_pid.encode())
 LOCKER
-fi
 RUN_DIR=$(mktemp -d "$PWD/build/make/$ACTION.XXXXXX")
 RAW_LOG="$RUN_DIR/xcodebuild.log"
 touch "$RAW_LOG"
@@ -71,7 +73,10 @@ if [[ -z "${DEVELOPER_DIR:-}" ]]; then
   if [[ -n "${XCODE_APP:-}" ]]; then
     export DEVELOPER_DIR="$XCODE_APP/Contents/Developer"
   else
-    pin=$(tr -d '[:space:]' < .xcode-version)
+    if ! pin=$(tr -d '[:space:]' 2>/dev/null < .xcode-version) || [[ -z "$pin" ]]; then
+      echo 'error: .xcode-version is missing, unreadable, or empty; restore the file or set DEVELOPER_DIR.' | tee -a "$RAW_LOG" >&2
+      exit 1
+    fi
     for app in /Applications/Xcode*.app; do
       [[ -d "$app" ]] || continue
       version=$(defaults read "$app/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || true)
@@ -80,6 +85,11 @@ if [[ -z "${DEVELOPER_DIR:-}" ]]; then
     [[ -n "${DEVELOPER_DIR:-}" ]] || { echo "error: Xcode $pin not installed; set DEVELOPER_DIR." | tee -a "$RAW_LOG" >&2; exit 1; }
   fi
 fi
+if [[ ! -d "$DEVELOPER_DIR" ]]; then
+  echo "error: DEVELOPER_DIR does not exist or is not a directory: $DEVELOPER_DIR" | tee -a "$RAW_LOG" >&2
+  exit 1
+fi
+export DEVELOPER_DIR
 formatted xcodebuild -version
 formatted xcodegen generate
 if [[ ! -d node_modules ]]; then formatted npm ci --no-audit --no-fund; fi

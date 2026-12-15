@@ -12,7 +12,9 @@ runs one isolated onboarding test. `make help` lists overrides. These approved
 commands use xcodebuild and xcbeautify directly, preserve failure status, and
 save raw logs and xcresults under ignored `build/make/`. They generate the
 project and install missing npm dependencies. Xcode selection follows
-`.xcode-version`, with `DEVELOPER_DIR` or `XCODE_APP` overrides.
+`.xcode-version`. If the pinned version is unavailable, run with an explicit
+override, for example `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make build`.
+`XCODE_APP` also accepts the path to an installed Xcode app.
 
 Build and unit tests use unsigned Debug, like Catalyst CI. UI tests use the
 existing signed DebugUI onboarding scheme and separate synthetic app identity;
