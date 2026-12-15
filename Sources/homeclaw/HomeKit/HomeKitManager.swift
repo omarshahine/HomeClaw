@@ -2985,7 +2985,8 @@ final class HomeKitManager: NSObject, Observable {
             }
             let canonicalProperty = CharacteristicMapper.name(for: characteristic.characteristicType)
             guard let parsedValue = Self.parseActionValue(
-                valueStr, property: canonicalProperty, format: characteristic.metadata?.format
+                valueStr, property: canonicalProperty, format: characteristic.metadata?.format,
+                validValues: characteristic.metadata?.validValues
             ) else {
                 throw ControlError.writeFailed("\(rowLabel): cannot parse value '\(valueStr)' for \(property) on \(accessory.name)")
             }
@@ -4550,7 +4551,10 @@ final class HomeKitManager: NSObject, Observable {
             }
             if let selectorWarning { warnings.append(selectorWarning) }
 
-            guard let parsedValue = Self.parseActionValue(valueStr, property: property, format: characteristic.metadata?.format) else {
+            guard let parsedValue = Self.parseActionValue(
+                valueStr, property: property, format: characteristic.metadata?.format,
+                validValues: characteristic.metadata?.validValues
+            ) else {
                 warnings.append("Cannot parse value '\(valueStr)' for \(property) on \(accessory.name)")
                 continue
             }
@@ -5088,20 +5092,32 @@ final class HomeKitManager: NSObject, Observable {
     /// Parse a human-readable action value back to an NSCopying-conforming type.
     /// Handles: ON/OFF, percentages (85%), temperatures (45.5deg), mireds (400mireds),
     /// lock states (Locked/Unlocked), and bare numbers.
-    static func parseActionValue(_ raw: String, property: String, format: String? = nil) -> (NSCopying & NSObjectProtocol)? {
+    static func parseActionValue(
+        _ raw: String, property: String, format: String? = nil, validValues: [NSNumber]? = nil
+    ) -> (NSCopying & NSObjectProtocol)? {
         // Security systems are observable only, including scene and automation actions.
         guard !CharacteristicMapper.isSecurityState(property.lowercased()) else { return nil }
         if format == HMCharacteristicMetadataFormatString { return raw as NSString }
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
 
         // Properties that are always numeric — never interpret "0"/"1" as boolean
-        let isNumericProperty = Self.knownNumericProperties.contains(property.lowercased())
+        let propertyName = CharacteristicMapper.name(for: property.uppercased()).lowercased()
+        let requiresNumericValue = Self.knownNumericProperties.contains(propertyName)
+        let isNumericProperty = requiresNumericValue
             || format.map { Self.numericCharacteristicFormats.contains($0) } == true
 
-        // Some HomeKit enums (such as UInt8 Active) use numeric on/off values.
-        switch trimmed.uppercased() {
-        case "ON", "TRUE": return isNumericProperty ? NSNumber(value: 1) : NSNumber(value: true)
-        case "OFF", "FALSE": return isNumericProperty ? NSNumber(value: 0) : NSNumber(value: false)
+        let word = trimmed.uppercased()
+        switch word {
+        case "ON", "TRUE", "OFF", "FALSE":
+            let isOn = word == "ON" || word == "TRUE"
+            if !isNumericProperty { return NSNumber(value: isOn) }
+
+            // Known numeric properties retain their own vocabulary, even for
+            // two-state enums such as locks. Active is a documented on/off enum.
+            let isBinaryEnum = validValues.map { Set($0.map(\.doubleValue)) == [0, 1] }
+                ?? (propertyName == "active")
+            guard !requiresNumericValue, isBinaryEnum else { return nil }
+            return NSNumber(value: isOn ? 1 : 0)
         case "1" where !isNumericProperty: return NSNumber(value: true)
         case "0" where !isNumericProperty: return NSNumber(value: false)
         default: break

@@ -34,6 +34,34 @@ final class SceneUpdateTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testBooleanWordsAreRejectedForNonBinaryNumericActions() {
+        let cases = [
+            ("brightness", "ON"),
+            ("target_position", "OFF"),
+            ("lock_target_state", "OFF"),
+        ]
+        for (property, value) in cases {
+            // Conditions use the same parser without metadata.
+            XCTAssertNil(HomeKitManager.parseActionValue(value, property: property), property)
+            XCTAssertNil(HomeKitManager.parseActionValue(
+                value, property: property, format: HMCharacteristicMetadataFormatUInt8), property)
+        }
+        XCTAssertEqual(HomeKitManager.parseActionValue(
+            "ON", property: "active", format: HMCharacteristicMetadataFormatUInt8) as? NSNumber, 1)
+    }
+
+    @MainActor
+    func testNumericBooleanWordsRequireBinaryEnumMetadataForUnknownProperties() {
+        let format = HMCharacteristicMetadataFormatUInt8
+        XCTAssertEqual(HomeKitManager.parseActionValue(
+            "TRUE", property: "vendor_enum", format: format, validValues: [0, 1]) as? NSNumber, 1)
+        XCTAssertNil(HomeKitManager.parseActionValue(
+            "FALSE", property: "vendor_enum", format: format, validValues: [0, 1, 2]))
+        XCTAssertNil(HomeKitManager.parseActionValue(
+            "OFF", property: HMCharacteristicTypeTargetLockMechanismState, format: format, validValues: [0, 1]))
+    }
+
     func testPartialServiceMatchRequiresAnExplicitSelector() {
         let candidates = [
             HomeKitManager.ServiceDescriptor(name: "Left", type: HMServiceTypeSwitch, id: "left", index: 1),
