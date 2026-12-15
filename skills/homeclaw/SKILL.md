@@ -30,7 +30,7 @@ The plugin registers 8 MCP tools.
 | `homekit_status` | Check bridge connectivity, home count, accessory count |
 | `homekit_accessories` | List, get details, search, or control accessories |
 | `homekit_rooms` | List rooms and their accessories |
-| `homekit_scenes` | List, get details of, trigger, import, or delete scenes |
+| `homekit_scenes` | List, inspect, trigger, or update scenes |
 | `homekit_device_map` | Get LLM-optimized device map with semantic types, aliases, and zone hierarchy |
 | `homekit_events` | Query recent HomeKit events (characteristic changes, scene triggers, control actions) |
 | `homekit_automations` | Manage automations: list, create (inline actions or scene), delete, enable/disable |
@@ -84,6 +84,7 @@ The main workhorse tool. Supports 4 actions via the `action` parameter:
 | `list` | — | List all scenes with name, type, and action count |
 | `get` | `scene_id` | Get full scene detail including all actions (accessory, room, characteristic, target value) |
 | `trigger` | `scene_id` | Execute a scene by name or UUID |
+| `update` | `scene_id`, `actions` | Add or change actions on an existing scene. Other actions are preserved. Use `dry_run: true` to preview. |
 
 ### homekit_events
 
@@ -191,22 +192,18 @@ Use when the automation should trigger an existing scene:
 1. Find the button and identify the scene
 2. Create automation: `homekit_automations` with `action: "create"`, `name: "Button → Movie Time"`, `accessory_id: "<button-uuid>"`, `scene_id: "Movie Time"`, `press_type: 0`
 
-### Edit a scene's actions in place (CLI)
+### Edit a scene's actions in place
 
-Repoints an existing scene at different accessories/values **without changing its UUID**, so automations that trigger it stay wired. Only `update-scene` / `import-scene` (CLI) can do this — there is no MCP tool for it. Common use: point a slow "set each shade" scene at a single vendor "scene switch" so one press moves everything at once.
+Use `homekit_scenes` with `action: "get"` to inspect a scene, then use `action: "update"` with its `scene_id` and the action rows you want to add or change. The scene UUID stays the same, so existing automations stay wired. Omitted actions are preserved and string values are kept verbatim. Use `accessory_id` and, for multi-service accessories, the `service_id` from the inspected row. Any unresolved or ambiguous target rejects the entire request.
 
-1. Inspect current actions: `homeclaw-cli get-scene "Main Blinds - Open" --json`
-2. Write the new definition. Actions are `{"accessory", "property", "value"}`; `characteristic` is accepted as an alias for `property`, so `get-scene` output round-trips. Reference accessories by **UUID** when names collide.
-   ```json
-   { "name": "Main Blinds - Open",
-     "actions": [ { "accessory": "Open Main Blinds", "property": "power", "value": "1" } ] }
-   ```
-3. Dry-run, then apply. Pipe via stdin (`-`) to avoid the sandbox file limit below:
-   ```
-   cat scene.json | homeclaw-cli update-scene - --dry-run    # check resolved_actions
-   cat scene.json | homeclaw-cli update-scene -
-   ```
-   `--dry-run` reports `resolved_actions`; if it's below your action count, an accessory/property didn't resolve — read the `warnings`.
+Preview the update with `dry_run: true`, then send it again with `dry_run: false` to apply. For the same merge behavior in the CLI, pass `--merge` with the same rows in a JSON object with the scene `id` or `name` and an `actions` array.
+
+```sh
+homeclaw-cli update-scene - --merge --dry-run < scene.json
+homeclaw-cli update-scene - --merge < scene.json
+```
+
+The CLI replaces the full action list when you omit `--merge`. An empty list clears the scene in replacement mode.
 
 > **Sandbox file access.** `homeclaw-cli` is sandboxed to the app group, so it can only open files under `~/Library/Group Containers/group.com.shahine.homeclaw/` (or system paths). Files in `/tmp`, `~/Desktop`, or agent temp dirs fail with *"couldn't be opened because you don't have permission to view it"* — this is **not** fixed by granting Full Disk Access. Pipe JSON via stdin (`-`), or place the file in the group container.
 

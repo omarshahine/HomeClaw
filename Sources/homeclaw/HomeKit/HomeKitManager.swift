@@ -2935,22 +2935,25 @@ final class HomeKitManager: NSObject, Observable {
     /// The `accessory` field accepts UUIDs (preferred) or names.
     private func resolveActions(
         _ actions: [[String: String]],
-        in home: HMHome
+        in home: HMHome,
+        sceneName: String? = nil,
+        existingValues: [UUID: NSCopying] = [:]
     ) throws -> (actions: [(accessory: HMAccessory, characteristic: HMCharacteristic, value: Any)], warnings: [String]) {
         var resolved: [(accessory: HMAccessory, characteristic: HMCharacteristic, value: Any)] = []
         var warnings: [String] = []
 
         for (offset, action) in actions.enumerated() {
+            let rowLabel = "Action \(offset + 1)"
             // 'property' is canonical; 'characteristic' is a documented alias
             // (read paths emit "characteristic", so accept it on write too — issue #76).
             guard let property = action["property"] ?? action["characteristic"],
                   let valueStr = action["value"]
             else {
-                throw ControlError.writeFailed("Action missing required fields (accessory, property, value): \(action)")
+                throw ControlError.writeFailed("\(rowLabel): property (or characteristic) and value are required")
             }
 
             let accessory: HMAccessory
-            switch resolveActionAccessory(from: action, in: home) {
+            switch resolveActionAccessory(from: action, in: home, requireExactID: sceneName != nil) {
             case .found(let a):
                 accessory = a
             case .notFound(let identifier, let roomName):
@@ -2958,24 +2961,40 @@ final class HomeKitManager: NSObject, Observable {
             case .ambiguous(let error):
                 throw error
             case .missingReference:
-                throw ControlError.writeFailed("Action missing accessory reference (need accessory_id or accessory): \(action)")
+                throw ControlError.writeFailed("\(rowLabel): accessory_id or accessory is required")
             }
 
             guard let (characteristic, warning) = try resolveRowCharacteristic(
-                property: property, on: accessory, row: action, rowLabel: "Action \(offset + 1)", forWrite: true
+                property: property, on: accessory, row: action, rowLabel: rowLabel,
+                forWrite: sceneName == nil, requireExact: sceneName != nil
             ) else {
-                throw ControlError.writeFailed("Characteristic '\(property)' not found on \(accessory.name)")
+                throw ControlError.writeFailed("\(rowLabel): characteristic '\(property)' not found on \(accessory.name)")
             }
             if let warning { warnings.append(warning) }
 
-            guard let parsedValue = parseActionValue(valueStr, property: property) else {
-                throw ControlError.writeFailed("Cannot parse value '\(valueStr)' for \(property) on \(accessory.name)")
+            // A get_scene row can carry the display text of a value the parser
+            // cannot reconstruct (for example, a vendor-specific binary value).
+            // Reuse the original typed value when the row is unchanged.
+            if let existing = existingValues[characteristic.uniqueIdentifier],
+               valueStr.utf8.elementsEqual("\(existing)".utf8) {
+                resolved.append((accessory, characteristic, existing))
+                continue
+            }
+            if sceneName != nil && !characteristic.properties.contains(HMCharacteristicPropertyWritable) {
+                throw ControlError.characteristicNotWritable("\(rowLabel): \(property) on \(accessory.name)")
+            }
+            let canonicalProperty = CharacteristicMapper.name(for: characteristic.characteristicType)
+            guard let parsedValue = Self.parseActionValue(
+                valueStr, property: canonicalProperty, format: characteristic.metadata?.format,
+                validValues: characteristic.metadata?.validValues
+            ) else {
+                throw ControlError.writeFailed("\(rowLabel): cannot parse value '\(valueStr)' for \(property) on \(accessory.name)")
             }
 
             resolved.append((accessory, characteristic, parsedValue))
         }
 
-        try Self.rejectDuplicateTargets(resolved, context: "The automation's inline actions")
+        try Self.rejectDuplicateTargets(resolved, context: sceneName.map { "Scene '\($0)'" } ?? "The automation's inline actions")
         return (resolved, warnings)
     }
 
@@ -4532,7 +4551,10 @@ final class HomeKitManager: NSObject, Observable {
             }
             if let selectorWarning { warnings.append(selectorWarning) }
 
-            guard let parsedValue = parseActionValue(valueStr, property: property) else {
+            guard let parsedValue = Self.parseActionValue(
+                valueStr, property: property, format: characteristic.metadata?.format,
+                validValues: characteristic.metadata?.validValues
+            ) else {
                 warnings.append("Cannot parse value '\(valueStr)' for \(property) on \(accessory.name)")
                 continue
             }
@@ -4597,37 +4619,49 @@ final class HomeKitManager: NSObject, Observable {
         ] as [String: Any]
     }
 
-    /// Replaces the actions on an existing scene in-place, preserving its UUID
+    private var sceneUpdatesInProgress: Set<UUID> = []
+
+    /// Adds or updates requested actions on a scene in place, preserving its UUID
     /// so any automations that reference the scene continue to work.
     /// Lookup by UUID first, then by case-insensitive name.
     func updateScene(
         nameOrID: String,
         homeName: String? = nil,
         actions: [[String: String]],
-        dryRun: Bool = false
+        dryRun: Bool = false,
+        replace: Bool
     ) async throws -> [String: Any] {
         await waitForReady()
         if Self.isDemoMode {
-            guard let result = DemoFixtures.updateScene(id: nameOrID, name: nil, actions: actions, dryRun: dryRun) else {
+            guard let result = try DemoFixtures.updateScene(
+                id: nameOrID, home: homeName, actions: actions, dryRun: dryRun, replace: replace
+            ) else {
                 throw ControlError.accessoryNotFound("Scene not found: \(nameOrID)")
             }
             return result
         }
-        let targetHomes = filteredHomes(homeID: homeName)
-
-        var foundActionSet: HMActionSet?
-        var foundHome: HMHome?
-        for home in targetHomes {
-            if let actionSet = home.actionSets.first(where: {
-                $0.uniqueIdentifier.uuidString.caseInsensitiveCompare(nameOrID) == .orderedSame
-                    || $0.name.localizedCaseInsensitiveCompare(nameOrID) == .orderedSame
-            }) {
-                foundActionSet = actionSet
-                foundHome = home
-                break
+        let targetHomes: [HMHome]
+        if let homeName {
+            targetHomes = homes.filter {
+                $0.uniqueIdentifier.uuidString.caseInsensitiveCompare(homeName) == .orderedSame
+                    || $0.name.localizedCaseInsensitiveCompare(homeName) == .orderedSame
             }
+            guard targetHomes.count == 1 else {
+                throw ControlError.invalidArgument("Home '\(homeName)' must identify exactly one home. Use a home UUID.")
+            }
+        } else {
+            targetHomes = filteredHomes(homeID: nil)
         }
-        guard let actionSet = foundActionSet, let home = foundHome else {
+
+        let visible = targetHomes.flatMap { home in home.actionSets.map { (scene: $0, home: home) } }
+        let byID = visible.filter { $0.scene.uniqueIdentifier.uuidString.caseInsensitiveCompare(nameOrID) == .orderedSame }
+        let matches = byID.isEmpty
+            ? visible.filter { $0.scene.name.localizedCaseInsensitiveCompare(nameOrID) == .orderedSame }
+            : byID
+        guard matches.count <= 1 else {
+            throw ControlError.invalidArgument("Scene '\(nameOrID)' matches multiple scenes. Use a scene UUID.")
+        }
+        guard let (actionSet, home) = matches.first else {
             // A hidden, trigger-owned scene (e.g. an auto-generated close-all bound
             // to a Pico button) resolves via get-scene but lives under the trigger,
             // not home.actionSets — so update-scene can't edit it in place. Point the
@@ -4648,57 +4682,21 @@ final class HomeKitManager: NSObject, Observable {
             throw ControlError.accessoryNotFound("Scene not found: \(nameOrID)")
         }
 
-        var resolvedActions: [(accessory: HMAccessory, characteristic: HMCharacteristic, value: Any)] = []
-        var warnings: [String] = []
-
-        for (offset, action) in actions.enumerated() {
-            guard let property = action["property"] ?? action["characteristic"],
-                  let valueStr = action["value"]
-            else {
-                warnings.append("Skipping action with missing fields: \(action)")
-                continue
-            }
-
-            let accessory: HMAccessory
-            switch resolveActionAccessory(from: action, in: home) {
-            case .found(let a):
-                accessory = a
-            case .notFound(let identifier, let roomName):
-                warnings.append("Accessory not found: \(identifier)" + (roomName.map { " in \($0)" } ?? ""))
-                continue
-            case .ambiguous(let error):
-                // Fail the whole command, before any write: skipping would let an
-                // import create a scene missing this action, or let an update drop
-                // the existing action it can't match.
-                throw error
-            case .missingReference:
-                warnings.append("Skipping action with no accessory reference: \(action)")
-                continue
-            }
-
-            // A bad or unmatched service selector throws instead of skipping: an
-            // import would silently lose the action, and an update would remove the
-            // existing action on that service.
-            guard let (characteristic, selectorWarning) = try resolveRowCharacteristic(
-                property: property, on: accessory, row: action, rowLabel: "Action \(offset + 1)", forWrite: true
-            ) else {
-                warnings.append("Characteristic '\(property)' not found on \(accessory.name)")
-                continue
-            }
-            if let selectorWarning { warnings.append(selectorWarning) }
-
-            guard let parsedValue = parseActionValue(valueStr, property: property) else {
-                warnings.append("Cannot parse value '\(valueStr)' for \(property) on \(accessory.name)")
-                continue
-            }
-
-            resolvedActions.append((accessory, characteristic, parsedValue))
+        let sceneID = actionSet.uniqueIdentifier
+        guard sceneUpdatesInProgress.insert(sceneID).inserted else {
+            throw ControlError.writeFailed("An update is already in progress for scene '\(actionSet.name)'")
         }
+        defer { sceneUpdatesInProgress.remove(sceneID) }
 
-        // Keyed by accessory + service + characteristic type, so the two gangs of a
-        // dual relay are distinct targets (#87). Checked before the dry run returns,
-        // so a preview fails the same way the real update would.
-        try Self.rejectDuplicateTargets(resolvedActions, context: "Scene '\(actionSet.name)'")
+        let oldActions = Array(actionSet.actions)
+        let oldWriteActions = oldActions.compactMap { $0 as? HMCharacteristicWriteAction<NSCopying> }
+        let existingValues = Dictionary(
+            oldWriteActions.map { ($0.characteristic.uniqueIdentifier, $0.targetValue) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let (resolvedActions, warnings) = try resolveActions(
+            actions, in: home, sceneName: actionSet.name, existingValues: existingValues
+        )
 
         if dryRun {
             return [
@@ -4721,19 +4719,6 @@ final class HomeKitManager: NSObject, Observable {
             ] as [String: Any]
         }
 
-        // Refuse to wipe a scene when caller asked for actions but every one
-        // failed to resolve. (Empty input is a legitimate clear-all request.)
-        if !actions.isEmpty && resolvedActions.isEmpty {
-            throw ControlError.invalidArgument(
-                "All \(actions.count) action(s) failed to resolve; scene '\(actionSet.name)' not modified.")
-        }
-
-        let oldActions = Array(actionSet.actions)
-        let oldWriteActions = oldActions.compactMap {
-            $0 as? HMCharacteristicWriteAction<NSCopying>
-        }
-        let desiredCharacteristicIDs = Set(resolvedActions.map { $0.characteristic.uniqueIdentifier })
-
         var additions: [(accessory: HMAccessory, characteristic: HMCharacteristic, value: Any)] = []
         var targetUpdates: [(
             action: HMCharacteristicWriteAction<NSCopying>,
@@ -4750,9 +4735,10 @@ final class HomeKitManager: NSObject, Observable {
                 continue
             }
 
-            let previousObject = existingAction.targetValue as? NSObjectProtocol
-            let desiredObject = resolved.value as? NSObjectProtocol
-            guard previousObject?.isEqual(desiredObject) != true else { continue }
+            let previousObject = existingAction.targetValue as AnyObject
+            let desiredObject = resolved.value as AnyObject
+            guard previousObject !== desiredObject,
+                  (previousObject as? NSObjectProtocol)?.isEqual(desiredObject) != true else { continue }
 
             targetUpdates.append((
                 action: existingAction,
@@ -4761,12 +4747,13 @@ final class HomeKitManager: NSObject, Observable {
             ))
         }
 
-        let removals = oldActions.filter { action in
+        let desiredCharacteristicIDs = Set(resolvedActions.map { $0.characteristic.uniqueIdentifier })
+        let removals = replace ? oldActions.filter { action in
             guard let writeAction = action as? HMCharacteristicWriteAction<NSCopying> else {
                 return true
             }
             return !desiredCharacteristicIDs.contains(writeAction.characteristic.uniqueIdentifier)
-        }
+        } : []
 
         var addedActions: [HMAction] = []
         var appliedTargetUpdates: [(
@@ -4864,13 +4851,17 @@ final class HomeKitManager: NSObject, Observable {
     /// (either a legacy UUID or a name, optionally disambiguated by `room`) so
     /// exported JSON survives being replayed against a home where the original
     /// accessory has been replaced or reset — the stale UUID misses and the
-    /// name lookup rescues it.
-    func resolveActionAccessory(from action: [String: String], in home: HMHome) -> ActionAccessoryLookup {
+    /// name lookup rescues it. Scene updates require a supplied UUID to match.
+    func resolveActionAccessory(from action: [String: String], in home: HMHome, requireExactID: Bool = false) -> ActionAccessoryLookup {
         if let uuid = action["accessory_id"],
            let found = home.accessories.first(where: {
                $0.uniqueIdentifier.uuidString.caseInsensitiveCompare(uuid) == .orderedSame
            }) {
             return .found(found)
+        }
+
+        if requireExactID, let id = action["accessory_id"] {
+            return .notFound(identifier: id, room: nil)
         }
 
         guard let identifier = action["accessory"] else {
@@ -5095,29 +5086,41 @@ final class HomeKitManager: NSObject, Observable {
             raw, format: characteristic.metadata?.format, comparison: comparison) {
             return number
         }
-        return parseActionValue(raw, property: property)
+        return Self.parseActionValue(raw, property: property)
     }
 
     /// Parse a human-readable action value back to an NSCopying-conforming type.
     /// Handles: ON/OFF, percentages (85%), temperatures (45.5deg), mireds (400mireds),
     /// lock states (Locked/Unlocked), and bare numbers.
-    private func parseActionValue(_ raw: String, property: String) -> (NSCopying & NSObjectProtocol)? {
+    static func parseActionValue(
+        _ raw: String, property: String, format: String? = nil, validValues: [NSNumber]? = nil
+    ) -> (NSCopying & NSObjectProtocol)? {
         // Security systems are observable only, including scene and automation actions.
         guard !CharacteristicMapper.isSecurityState(property.lowercased()) else { return nil }
+        if format == HMCharacteristicMetadataFormatString { return raw as NSString }
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
 
         // Properties that are always numeric — never interpret "0"/"1" as boolean
-        let isNumericProperty = Self.knownNumericProperties.contains(property.lowercased())
+        let propertyName = CharacteristicMapper.name(for: property.uppercased()).lowercased()
+        let requiresNumericValue = Self.knownNumericProperties.contains(propertyName)
+        let isNumericProperty = requiresNumericValue
+            || format.map { Self.numericCharacteristicFormats.contains($0) } == true
 
-        // Boolean ON/OFF — but only for non-numeric properties
-        if !isNumericProperty {
-            switch trimmed.uppercased() {
-            case "ON", "TRUE": return NSNumber(value: true)
-            case "OFF", "FALSE": return NSNumber(value: false)
-            case "1": return NSNumber(value: true)
-            case "0": return NSNumber(value: false)
-            default: break
-            }
+        let word = trimmed.uppercased()
+        switch word {
+        case "ON", "TRUE", "OFF", "FALSE":
+            let isOn = word == "ON" || word == "TRUE"
+            if !isNumericProperty { return NSNumber(value: isOn) }
+
+            // Known numeric properties retain their own vocabulary, even for
+            // two-state enums such as locks. Active is a documented on/off enum.
+            let isBinaryEnum = validValues.map { Set($0.map(\.doubleValue)) == [0, 1] }
+                ?? (propertyName == "active")
+            guard !requiresNumericValue, isBinaryEnum else { return nil }
+            return NSNumber(value: isOn ? 1 : 0)
+        case "1" where !isNumericProperty: return NSNumber(value: true)
+        case "0" where !isNumericProperty: return NSNumber(value: false)
+        default: break
         }
 
         // Lock states
@@ -5930,14 +5933,15 @@ final class HomeKitManager: NSObject, Observable {
         hasSelector: Bool,
         rowLabel: String,
         accessoryName: String,
-        property: String
+        property: String,
+        requireExact: Bool = false
     ) -> RowAmbiguityOutcome {
         let hints = candidates.map(\.selectorHint).joined(separator: "\n")
-        guard !hasSelector, let first = candidates.first else {
+        guard !requireExact, !hasSelector, let first = candidates.first else {
             return .fail(
                 """
-                \(rowLabel): the service selectors match \(candidates.count) services on \
-                '\(accessoryName)' that carry '\(property)'. Add service_id to pick exactly one:
+                \(rowLabel): \(candidates.count) services on '\(accessoryName)' match '\(property)'. \
+                Add service_id to pick exactly one:
                 \(hints)
                 """
             )
@@ -6026,22 +6030,17 @@ final class HomeKitManager: NSObject, Observable {
     /// row's service selectors through `findCharacteristic`.
     ///
     /// - Returns: nil when a row without a selector names a characteristic the
-    ///   accessory doesn't have (each caller keeps its own not-found handling, which
-    ///   for scenes is skip-with-warning). Otherwise the characteristic and an
-    ///   optional warning, set when the row had no selector and the characteristic is
-    ///   on several services (first match kept for compatibility).
-    /// - Throws: when a selector is malformed, matches nothing, or still matches
-    ///   several services, including when a row with a selector names a
-    ///   characteristic the accessory doesn't have at all. Skipping that row would
-    ///   let `updateScene` delete the existing action on the gang it was aimed at.
+    ///   accessory doesn't have. Otherwise returns the characteristic and an optional
+    ///   warning when a caller accepts the first of several matching services.
+    /// - Throws: when a selector is invalid, or when an exact row matches multiple targets.
     private func resolveRowCharacteristic(
         property: String, on accessory: HMAccessory, row: [String: String], rowLabel: String,
-        forWrite: Bool = false
+        forWrite: Bool = false, requireExact: Bool = false
     ) throws -> (characteristic: HMCharacteristic, warning: String?)? {
         let selector = try Self.rowServiceSelector(from: row, label: rowLabel)
         switch findCharacteristic(
             named: property, on: accessory,
-            serviceName: selector.name, serviceID: selector.id, serviceIndex: selector.index
+            serviceName: selector.name, serviceID: selector.id, serviceIndex: selector.index, requireExact: requireExact
         ) {
         case .found(let characteristic, _, _):
             if forWrite && CharacteristicMapper.isSecurityState(CharacteristicMapper.name(for: characteristic.characteristicType)) {
@@ -6060,9 +6059,12 @@ final class HomeKitManager: NSObject, Observable {
             throw ControlError.serviceNotFound(Self.rowSelectorMismatchMessage(
                 rowLabel: rowLabel, accessoryName: accessory.name, property: property, carriers: carriers))
         case .ambiguous(let candidates):
+            if requireExact && candidates.count == 1 {
+                throw ControlError.invalidArgument("\(rowLabel): multiple '\(property)' characteristics match on the same service of '\(accessory.name)'")
+            }
             switch Self.resolveRowAmbiguity(
                 candidates, hasSelector: !selector.isEmpty,
-                rowLabel: rowLabel, accessoryName: accessory.name, property: property
+                rowLabel: rowLabel, accessoryName: accessory.name, property: property, requireExact: requireExact
             ) {
             case .fail(let message):
                 throw ControlError.ambiguousService(message)
@@ -6143,7 +6145,8 @@ final class HomeKitManager: NSObject, Observable {
         serviceType: String? = nil,
         serviceName: String? = nil,
         serviceID: String? = nil,
-        serviceIndex: Int? = nil
+        serviceIndex: Int? = nil,
+        requireExact: Bool = false
     ) -> CharacteristicLookup {
         var matches: [(characteristic: HMCharacteristic, humanName: String, service: HMService)] = []
 
@@ -6174,11 +6177,10 @@ final class HomeKitManager: NSObject, Observable {
             return .noServiceMatched(carriers.map(ServiceDescriptor.init))
         }
 
-        // Only a spread across *different* services is ambiguous. Two matches inside a
-        // single service (same characteristic listed twice, aliased names) are equivalent
-        // for writing purposes, so the first is fine.
+        // With exact resolution each characteristic must be unique. Other callers
+        // preserve the first match when multiple rows belong to the same service.
         let distinctServices = Set(matches.map(\.service.uniqueIdentifier))
-        guard distinctServices.count > 1 else {
+        guard (requireExact ? matches.count : distinctServices.count) > 1 else {
             return .found(first.characteristic, first.humanName, ServiceDescriptor(first.service))
         }
 

@@ -195,7 +195,7 @@ The stdio MCP server wraps `homeclaw-cli` and exposes these tools:
 | `homekit_status` | Check bridge connectivity and accessory count |
 | `homekit_accessories` | List, get details, search, or control accessories |
 | `homekit_rooms` | List rooms and their accessories |
-| `homekit_scenes` | List, get details, trigger, import, or delete scenes |
+| `homekit_scenes` | List, inspect, trigger, or update scenes |
 | `homekit_device_map` | LLM-optimized device map with semantic types and aliases |
 | `homekit_manage` | Manage home structure: rename accessories, individual services, and rooms; set a switch/outlet's Display As; list and manage accessory groups; create/remove rooms and zones, manage zone membership |
 | `homekit_automations` | Manage automations: list, create (button, sensor or time-of-day triggers with conditions, weekdays and auto-revert), edit in place, add conditions, link to scenes, enable/disable, plan accessory replacement |
@@ -876,6 +876,12 @@ HomeClaw supports the full range of HomeKit accessory categories:
 | **Doorbells** | ring detection via input_event (single/double/long press), motion (read-only) |
 | **Programmable Switches** | button press detection (single/double/long press) (read-only) |
 | **Scenes** | trigger by name or UUID, inspect actions, import from JSON, delete by name or UUID |
+
+### Edit an Existing Scene
+
+Use `homekit_scenes` with `action: "update"`, the scene's `scene_id`, and the `actions` you want to add or change. You can copy rows from `action: "get"` and change their values. Use `dry_run: true` to validate the request and preview the requested actions. Every target must resolve unambiguously before HomeClaw makes any changes.
+
+`homeclaw-cli update-scene` accepts a JSON file with the scene `id` or `name` and an `actions` array. The CLI and the `update_scene` socket command replace the full action list by default. An empty list clears the scene. To preserve omitted actions, use `homeclaw-cli update-scene --merge` or the `patch_scene` socket command. Both modes keep the scene UUID and validate all requested targets before writing.
 
 ### Scene Import Format
 

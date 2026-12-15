@@ -133,8 +133,8 @@ final class SocketServer: @unchecked Sendable {
 
     /// Parser for the `actions` arg of `import_scene` / `update_scene`. Scene rows
     /// carry more keys than automation rows (`accessory_id`, `room`, the
-    /// `characteristic` alias), and the manager reports per-row problems as
-    /// warnings, so this only enforces the wire types: every value must be a
+    /// `characteristic` alias). The manager resolves each target, so this only
+    /// enforces the wire types: every value must be a
     /// string, except the service selectors, which go through
     /// `normalizeServiceSelector` (so `get-scene` JSON and a hand-written
     /// `"service_index": 2` both work).
@@ -1304,9 +1304,20 @@ final class SocketServer: @unchecked Sendable {
                     dryRun: parseBool(args, key: "dry_run")
                 )
 
-            case "update_scene":
+            case "update_scene", "patch_scene":
                 guard let nameOrID = (args["id"] as? String) ?? (args["name"] as? String) else {
                     return encodeResponse(success: false, error: "Missing 'name' or 'id' argument")
+                }
+                if args["home"] != nil && !(args["home"] is String) {
+                    return encodeResponse(success: false, error: "'home' must be a home UUID or name")
+                }
+                let dryRun = parseBool(args, key: "dry_run")
+                if let raw = args["dry_run"] {
+                    let boolean = (raw as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } ?? false
+                    let booleanText = (raw as? String).map { ["true", "false"].contains($0.lowercased()) } ?? false
+                    guard boolean || booleanText else {
+                        return encodeResponse(success: false, error: "'dry_run' must be a boolean")
+                    }
                 }
                 let actions: [[String: String]]
                 do {
@@ -1321,7 +1332,8 @@ final class SocketServer: @unchecked Sendable {
                     nameOrID: nameOrID,
                     homeName: args["home"] as? String,
                     actions: actions,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun,
+                    replace: command == "update_scene"
                 )
 
             case "list_automations":

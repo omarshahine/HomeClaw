@@ -1,0 +1,140 @@
+import CoreFoundation
+import HomeKit
+import XCTest
+@testable import HomeClaw
+
+final class SceneUpdateTests: XCTestCase {
+    @MainActor
+    func testStringActionValuesRoundTripVerbatim() {
+        let effectType = "A18E6902-CFA1-4D37-A10F-0071CEEEEEBD"
+        for value in ["Relaxing", "  Glimmer  ", "ON", "1", "", "85%"] {
+            let parsed = HomeKitManager.parseActionValue(
+                value, property: effectType, format: HMCharacteristicMetadataFormatString)
+            XCTAssertEqual(parsed as? NSString, value as NSString)
+        }
+    }
+
+    @MainActor
+    func testNumericActionValuesAcceptLegacyBooleanWordsAcrossSceneAndAutomationWrites() throws {
+        // Inline automation actions and scene updates resolve the canonical name.
+        // Scene imports may pass either the name or the characteristic type UUID.
+        let actionProperties = [
+            "inline automation": "active",
+            "scene import": HMCharacteristicTypeActive,
+            "scene update": "active",
+        ]
+        for (path, property) in actionProperties {
+            for (word, expected) in [("ON", 1), ("off", 0), ("true", 1), (" FALSE ", 0), ("1", 1), ("0", 0)] {
+                let value = HomeKitManager.parseActionValue(
+                    word, property: property, format: HMCharacteristicMetadataFormatUInt8)
+                let number = try XCTUnwrap(value as? NSNumber, "\(path): \(word)")
+                XCTAssertEqual(number.intValue, expected, "\(path): \(word)")
+                XCTAssertNotEqual(CFGetTypeID(number), CFBooleanGetTypeID(), "\(path): \(word)")
+            }
+        }
+    }
+
+    @MainActor
+    func testBooleanWordsAreRejectedForNonBinaryNumericActions() {
+        let cases = [
+            ("brightness", "ON"),
+            ("target_position", "OFF"),
+            ("lock_target_state", "OFF"),
+        ]
+        for (property, value) in cases {
+            // Conditions use the same parser without metadata.
+            XCTAssertNil(HomeKitManager.parseActionValue(value, property: property), property)
+            XCTAssertNil(HomeKitManager.parseActionValue(
+                value, property: property, format: HMCharacteristicMetadataFormatUInt8), property)
+        }
+        XCTAssertEqual(HomeKitManager.parseActionValue(
+            "ON", property: "active", format: HMCharacteristicMetadataFormatUInt8) as? NSNumber, 1)
+    }
+
+    @MainActor
+    func testNumericBooleanWordsRequireBinaryEnumMetadataForUnknownProperties() {
+        let format = HMCharacteristicMetadataFormatUInt8
+        XCTAssertEqual(HomeKitManager.parseActionValue(
+            "TRUE", property: "vendor_enum", format: format, validValues: [0, 1]) as? NSNumber, 1)
+        XCTAssertNil(HomeKitManager.parseActionValue(
+            "FALSE", property: "vendor_enum", format: format, validValues: [0, 1, 2]))
+        XCTAssertNil(HomeKitManager.parseActionValue(
+            "OFF", property: HMCharacteristicTypeTargetLockMechanismState, format: format, validValues: [0, 1]))
+    }
+
+    func testPartialServiceMatchRequiresAnExplicitSelector() {
+        let candidates = [
+            HomeKitManager.ServiceDescriptor(name: "Left", type: HMServiceTypeSwitch, id: "left", index: 1),
+            HomeKitManager.ServiceDescriptor(name: "Right", type: HMServiceTypeSwitch, id: "right", index: 2),
+        ]
+        let result = HomeKitManager.resolveRowAmbiguity(
+            candidates, hasSelector: false, rowLabel: "Action 2", accessoryName: "Relay",
+            property: "power", requireExact: true)
+        guard case .fail(let message) = result else { return XCTFail("Ambiguous targets must be rejected") }
+        XCTAssertTrue(message.contains("Action 2"))
+        XCTAssertTrue(message.contains("service_id"))
+    }
+
+    @MainActor
+    func testDemoUpdatePreservesOmittedActionsAndRejectsPartialBatch() throws {
+        let originalScenes = DemoFixtures.scenes
+        defer { DemoFixtures.scenes = originalScenes }
+
+        for seeded in DemoFixtures.scenes {
+            XCTAssertEqual(seeded.detailDict()["action_count"] as? Int, seeded.actions.count)
+        }
+        let sceneID = try XCTUnwrap(DemoFixtures.importScene(
+            name: "Update regression", actions: [], dryRun: false)["id"] as? String)
+        let brightness = ["accessory": "Floor Lamp", "property": "brightness", "value": "25"]
+        let hue = ["accessory": "TV Light Strip", "property": "hue", "value": "120"]
+        func update(_ rows: [[String: String]], dryRun: Bool = false) throws -> [String: Any]? {
+            try DemoFixtures.updateScene(id: sceneID, home: nil, actions: rows, dryRun: dryRun, replace: false)
+        }
+        func currentActions() -> [[String: String]]? {
+            let detail = DemoFixtures.getScene(id: sceneID)
+            let actions = detail?["actions"] as? [[String: String]]
+            XCTAssertEqual(detail?["action_count"] as? Int, actions?.count)
+            return actions
+        }
+
+        _ = try update([brightness, hue])
+        let before = try XCTUnwrap(currentActions())
+        XCTAssertEqual(before.map { $0["value"] }, ["25", "120"])
+
+        let change = brightness.merging(["value": "75"]) { _, new in new }
+        let mismatch = ["accessory": "TV Light Strip", "property": "missing", "value": "0"]
+        for dryRun in [true, false] {
+            XCTAssertThrowsError(try update([change, mismatch], dryRun: dryRun))
+            XCTAssertEqual(currentActions(), before)
+        }
+
+        _ = try update([change], dryRun: true)
+        XCTAssertEqual(currentActions(), before)
+        _ = try update([change])
+        let after = try XCTUnwrap(currentActions())
+        XCTAssertEqual(after.map { $0["value"] }, ["75", "120"])
+        XCTAssertEqual(after.last, before.last)
+
+        XCTAssertThrowsError(try DemoFixtures.updateScene(
+            id: sceneID, home: nil, actions: [change, mismatch], dryRun: false, replace: true))
+        XCTAssertEqual(currentActions(), after)
+
+        _ = try DemoFixtures.updateScene(id: sceneID, home: nil, actions: [], dryRun: false, replace: true)
+        XCTAssertEqual(currentActions(), [])
+    }
+
+    @MainActor
+    func testDemoImportStoresActionsForLaterUpdates() throws {
+        let originalScenes = DemoFixtures.scenes
+        defer { DemoFixtures.scenes = originalScenes }
+        let initial = ["accessory": "Floor Lamp", "property": "brightness", "value": "25"]
+        let imported = DemoFixtures.importScene(name: "Imported", actions: [initial], dryRun: false)
+        let sceneID = try XCTUnwrap(imported["id"] as? String)
+        let added = ["accessory": "TV Light Strip", "property": "hue", "value": "120"]
+        _ = try DemoFixtures.updateScene(id: sceneID, home: nil, actions: [added], dryRun: false, replace: false)
+        let detail = try XCTUnwrap(DemoFixtures.getScene(id: sceneID))
+        let actions = try XCTUnwrap(detail["actions"] as? [[String: String]])
+        XCTAssertEqual(actions.map { $0["value"] }, ["25", "120"])
+        XCTAssertEqual(detail["action_count"] as? Int, 2)
+    }
+}

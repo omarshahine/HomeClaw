@@ -17145,22 +17145,45 @@ var tools = [
   },
   {
     name: "homekit_scenes",
-    description: "List, get details of, or trigger HomeKit scenes (action sets). Defaults to configured home if home_id not specified.",
+    description: "List, inspect, trigger, or update HomeKit scenes (action sets). Defaults to configured home if home_id not specified.",
     inputSchema: {
       type: "object",
       properties: {
         action: {
           type: "string",
-          enum: ["list", "get", "trigger"],
-          description: 'Action to perform. Default: list. "get" returns all actions in the scene.'
+          enum: ["list", "get", "trigger", "update"],
+          description: 'Action to perform. Default: list. "get" returns scene actions. "update" adds or changes the specified actions in place, preserves omitted actions, and rejects the entire request if any target fails to resolve exactly.'
         },
         home_id: {
           type: "string",
-          description: "Filter by home UUID (list/get action). Defaults to configured home if not specified."
+          description: "Filter by home UUID. Defaults to configured home if not specified."
         },
         scene_id: {
           type: "string",
-          description: "Scene UUID or name (get/trigger action)"
+          description: "Scene UUID or name (get, trigger, or update)."
+        },
+        actions: {
+          type: "array",
+          description: "Update merges these actions into the current scene. An empty array leaves the scene unchanged. Pass rows from get or specify an exact target and a string value.",
+          items: {
+            type: "object",
+            required: ["value"],
+            properties: {
+              accessory_id: { type: "string", description: "Exact accessory UUID (preferred)." },
+              accessory: { type: "string", description: "Exact accessory name or UUID when accessory_id is omitted." },
+              room: { type: "string", description: "Room name to disambiguate an accessory name." },
+              characteristic: { type: "string", description: "Characteristic name or type UUID. The property alias is also accepted." },
+              property: { type: "string", description: "Alias for characteristic." },
+              service_id: { type: "string", description: "Service UUID to select a single service." },
+              service_name: { type: "string", description: "Service name to select a single service." },
+              service_index: { type: ["integer", "string"], description: "One-based service index. Get may return this as a string." },
+              value: { type: "string", description: "Target value. String characteristics preserve the exact text." }
+            }
+          }
+        },
+        dry_run: {
+          type: "boolean",
+          description: "Validate and preview the update without changing the scene."
         }
       }
     }
@@ -17728,25 +17751,41 @@ async function handleRooms(args) {
   if (args.home_id) socketArgs.home_id = args.home_id;
   return sendCommand("list_rooms", socketArgs);
 }
-async function handleScenes(args) {
+async function handleScenes(args, send = sendCommand) {
   const action = args.action || "list";
   switch (action) {
     case "list": {
       const socketArgs = {};
       if (args.home_id) socketArgs.home_id = args.home_id;
-      return sendCommand("list_scenes", socketArgs);
+      return send("list_scenes", socketArgs);
     }
     case "get": {
       if (!args.scene_id) throw new Error("scene_id is required for get action");
       const socketArgs = { id: args.scene_id };
       if (args.home_id) socketArgs.home_id = args.home_id;
-      return sendCommand("get_scene", socketArgs);
+      return send("get_scene", socketArgs);
     }
     case "trigger": {
       if (!args.scene_id) throw new Error("scene_id is required for trigger action");
       const socketArgs = { id: args.scene_id };
       if (args.home_id) socketArgs.home_id = args.home_id;
-      return sendCommand("trigger_scene", socketArgs);
+      return send("trigger_scene", socketArgs);
+    }
+    case "update": {
+      if (typeof args.scene_id !== "string" || !args.scene_id.trim()) {
+        throw new Error("scene_id is required for update action");
+      }
+      if (!Array.isArray(args.actions)) throw new Error("actions array is required for update action");
+      if (args.home_id !== void 0 && (typeof args.home_id !== "string" || !args.home_id.trim())) {
+        throw new Error("home_id must be a non-empty string");
+      }
+      if (args.dry_run !== void 0 && typeof args.dry_run !== "boolean") {
+        throw new Error("dry_run must be a boolean");
+      }
+      const socketArgs = { id: args.scene_id, actions: args.actions };
+      if (args.home_id !== void 0) socketArgs.home = args.home_id;
+      if (args.dry_run !== void 0) socketArgs.dry_run = args.dry_run;
+      return send("patch_scene", socketArgs);
     }
     default:
       throw new Error(`Unknown scenes action: ${action}`);

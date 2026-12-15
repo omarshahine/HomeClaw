@@ -107,7 +107,7 @@ enum ToolHandlers {
       },
       {
         "name": "homekit_scenes",
-        "description": "List, get details of, or trigger HomeKit scenes (action sets). Defaults to configured home if home_id not specified.",
+        "description": "List, inspect, trigger, or update HomeKit scenes (action sets). Defaults to configured home if home_id not specified.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -116,17 +116,73 @@ enum ToolHandlers {
               "enum": [
                 "list",
                 "get",
-                "trigger"
+                "trigger",
+                "update"
               ],
-              "description": "Action to perform. Default: list. \"get\" returns all actions in the scene."
+              "description": "Action to perform. Default: list. \"get\" returns scene actions. \"update\" adds or changes the specified actions in place, preserves omitted actions, and rejects the entire request if any target fails to resolve exactly."
             },
             "home_id": {
               "type": "string",
-              "description": "Filter by home UUID (list/get action). Defaults to configured home if not specified."
+              "description": "Filter by home UUID. Defaults to configured home if not specified."
             },
             "scene_id": {
               "type": "string",
-              "description": "Scene UUID or name (get/trigger action)"
+              "description": "Scene UUID or name (get, trigger, or update)."
+            },
+            "actions": {
+              "type": "array",
+              "description": "Update merges these actions into the current scene. An empty array leaves the scene unchanged. Pass rows from get or specify an exact target and a string value.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "value"
+                ],
+                "properties": {
+                  "accessory_id": {
+                    "type": "string",
+                    "description": "Exact accessory UUID (preferred)."
+                  },
+                  "accessory": {
+                    "type": "string",
+                    "description": "Exact accessory name or UUID when accessory_id is omitted."
+                  },
+                  "room": {
+                    "type": "string",
+                    "description": "Room name to disambiguate an accessory name."
+                  },
+                  "characteristic": {
+                    "type": "string",
+                    "description": "Characteristic name or type UUID. The property alias is also accepted."
+                  },
+                  "property": {
+                    "type": "string",
+                    "description": "Alias for characteristic."
+                  },
+                  "service_id": {
+                    "type": "string",
+                    "description": "Service UUID to select a single service."
+                  },
+                  "service_name": {
+                    "type": "string",
+                    "description": "Service name to select a single service."
+                  },
+                  "service_index": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ],
+                    "description": "One-based service index. Get may return this as a string."
+                  },
+                  "value": {
+                    "type": "string",
+                    "description": "Target value. String characteristics preserve the exact text."
+                  }
+                }
+              }
+            },
+            "dry_run": {
+              "type": "boolean",
+              "description": "Validate and preview the update without changing the scene."
             }
           }
         }
@@ -809,6 +865,17 @@ enum ToolHandlers {
                     case "list": return await hk.listScenes(homeID: string(args, "home_id"))
                     case "get": guard let id = string(args, "scene_id") else { throw HomeKitManager.ControlError.invalidArgument("scene_id is required") }; return try await hk.getScene(id: id, homeID: string(args, "home_id"))
                     case "trigger": guard let id = string(args, "scene_id") else { throw HomeKitManager.ControlError.invalidArgument("scene_id is required") }; return try await hk.triggerScene(id: id, homeID: string(args, "home_id"))
+                    case "update":
+                        guard let id = string(args, "scene_id") else {
+                            throw HomeKitManager.ControlError.invalidArgument("scene_id is required")
+                        }
+                        guard let actions = try SocketServer.parseSceneActionRowsArg(args["actions"]) else {
+                            throw HomeKitManager.ControlError.invalidArgument("actions array is required")
+                        }
+                        return try await hk.updateScene(
+                            nameOrID: id, homeName: string(args, "home_id"), actions: actions,
+                            dryRun: bool(args, "dry_run"), replace: false
+                        )
                     default: throw HomeKitManager.ControlError.invalidArgument("unknown scenes action")
                     }
                 case "homekit_device_map": return await hk.deviceMap(homeID: string(args, "home_id"))
