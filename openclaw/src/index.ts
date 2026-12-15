@@ -318,6 +318,26 @@ export const TOOLS: ToolDef[] = [
 		},
 	},
 
+	{
+		name: 'homekit_rename_scene',
+		optional: true,
+		description:
+			'Rename a HomeKit scene by name or UUID, keeping its UUID so automations that use it keep working. A name shared by several scenes is refused (pass the UUID); hidden automation-owned action sets cannot be renamed. Use dry_run to preview without applying.',
+		parameters: Type.Object({
+			scene: Type.String({ description: 'Scene name or UUID' }),
+			new_name: Type.String({ description: 'New name for the scene' }),
+			dry_run: Type.Optional(
+				Type.Boolean({ description: 'Preview changes without applying' })
+			),
+		}),
+		buildArgs: (params) => {
+			const args = ['rename-scene', String(params.scene), String(params.new_name)];
+			optionalFlag(args, '--dry-run', params.dry_run);
+			args.push('--json');
+			return args;
+		},
+	},
+
 	// ── Events ─────────────────────────────────────────────────────────────
 
 	{

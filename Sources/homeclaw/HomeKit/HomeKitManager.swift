@@ -579,6 +579,9 @@ final class HomeKitManager: NSObject, Observable {
         /// other HMTrigger subclass (e.g. a timer automation from the Home app).
         case unsupportedTriggerType(String)
         case sceneNotFound(String)
+        /// Name matched more than one scene. Payload: the query and a
+        /// pre-rendered candidate list (one "name (UUID)" per line).
+        case ambiguousScene(String, String)
         case sceneUnavailableFromMenu(String)
         case serviceNotFound(String)
         /// Service selectors matched more than one service. Payload: pre-rendered detail.
@@ -618,6 +621,12 @@ final class HomeKitManager: NSObject, Observable {
                 """
             case .unsupportedTriggerType(let detail): detail
             case .sceneNotFound(let id): "Scene not found: \(id)"
+            case .ambiguousScene(let name, let options):
+                """
+                Ambiguous: '\(name)' matches multiple scenes. \
+                Pass the scene UUID instead:
+                \(options)
+                """
             case .sceneUnavailableFromMenu(let reason): "Scene unavailable from menu: \(reason)"
             case .serviceNotFound(let detail): "Service not found: \(detail)"
             case .ambiguousService(let detail): "Ambiguous: \(detail)"
@@ -1006,6 +1015,46 @@ final class HomeKitManager: NSObject, Observable {
         }
 
         throw ControlError.accessoryNotFound("Scene not found: \(name)")
+    }
+
+    /// Renames a scene in place with `HMActionSet.updateName`. The scene keeps its
+    /// UUID, so automations, Siri and Home app tiles that use it keep working.
+    ///
+    /// Resolves `id` by UUID, then by case-insensitive name, across visible scenes
+    /// and trigger-owned action sets. A name matching several of them is refused
+    /// with their UUIDs (#136) rather than renaming whichever HomeKit lists first.
+    /// A trigger-owned (hidden) set is refused (#62): it is not a scene in the Home
+    /// app, and only Apple's Home app may write it (docs/PRIVATE_API.md).
+    func renameScene(
+        id: String,
+        newName: String,
+        homeID: String? = nil,
+        dryRun: Bool = false
+    ) async throws -> [String: Any] {
+        await waitForReady()
+        if Self.isDemoMode {
+            return try await DemoFixtures.renameScene(id: id, newName: newName, dryRun: dryRun)
+        }
+        let home = try resolveHome(homeID: homeID)
+        // Visible and hidden sets alike: lookup, ambiguity and the duplicate-name
+        // check all see what `scenes` lists.
+        return try await SceneRename.rename(
+            id, to: newName, among: allActionSets(in: home),
+            name: { $0.actionSet.name },
+            id: { $0.actionSet.uniqueIdentifier.uuidString },
+            hidden: { $0.hidden },
+            homeName: home.name,
+            dryRun: dryRun
+        ) { entry in
+            let actionSet = entry.actionSet
+            let oldName = actionSet.name
+            do {
+                try await homeKitAsync { actionSet.updateName(newName, completionHandler: $0) }
+            } catch {
+                throw SceneRename.describeError(error, newName: newName)
+            }
+            AppLogger.homekit.info("[\(home.name)] Renamed scene '\(oldName)' → '\(newName)'")
+        }
     }
 
     func assignRooms(

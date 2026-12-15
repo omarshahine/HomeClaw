@@ -197,7 +197,7 @@ The stdio MCP server wraps `homeclaw-cli` and exposes these tools:
 | `homekit_rooms` | List rooms and their accessories |
 | `homekit_scenes` | List, get details, trigger, import, or delete scenes |
 | `homekit_device_map` | LLM-optimized device map with semantic types and aliases |
-| `homekit_manage` | Manage home structure: rename accessories, individual services, and rooms; set a switch/outlet's Display As; list and manage accessory groups; create/remove rooms and zones, manage zone membership |
+| `homekit_manage` | Manage home structure: rename accessories, individual services, rooms, and scenes; set a switch/outlet's Display As; list and manage accessory groups; create/remove rooms and zones, manage zone membership |
 | `homekit_automations` | Manage automations: list, create (button, sensor or time-of-day triggers with conditions, weekdays and auto-revert), edit in place, add conditions, link to scenes, enable/disable, plan accessory replacement |
 | `homekit_events` | Query recent HomeKit events (characteristic changes, reachability changes, scene triggers, control actions) |
 | `homekit_webhook` | Manage webhook configuration: setup (configure + auto-test), test, reset circuit breaker, status |
@@ -257,6 +257,8 @@ homeclaw-cli trigger "Good Night" --home "Cabin"
 
 # Scene management
 homeclaw-cli delete-scene "Old Scene"
+homeclaw-cli rename-scene "Movie Time" "Movie Night"   # Rename in place; the UUID (and automations using it) stay
+homeclaw-cli rename-scene "<scene-uuid>" "Movie Night" --dry-run  # Refuses names other scenes use, incl. automation-owned ones
 homeclaw-cli import-scene scene.json --dry-run   # Preview before creating
 homeclaw-cli import-scene scene.json              # Create scene from JSON
 homeclaw-cli assign-rooms rooms.json --dry-run    # Preview room assignments
@@ -847,7 +849,7 @@ openclaw gateway restart
 
 The plugin registers 20 agent tools. The read-only ones (`homekit_status`, `homekit_device_map`, `homekit_list`, `homekit_get`, `homekit_search`, `homekit_scenes`, `homekit_get_scene`, `homekit_events`, `homekit_groups`, `homekit_automations_list`, `homekit_automations_get`) are on by default, including under the `coding` and `messaging` tool profiles.
 
-The nine tools that can change your home (`homekit_set`, `homekit_trigger`, `homekit_import_scene`, `homekit_delete_scene`, `homekit_rename`, `homekit_set_display_as`, `homekit_manage_group`, `homekit_automations_create`, `homekit_automations_migrate_actions`) are **optional**: OpenClaw hides them until you opt in. To allow all HomeClaw tools, add the plugin id to `tools.alsoAllow` in your OpenClaw config:
+The ten tools that can change your home (`homekit_set`, `homekit_trigger`, `homekit_import_scene`, `homekit_delete_scene`, `homekit_rename_scene`, `homekit_rename`, `homekit_set_display_as`, `homekit_manage_group`, `homekit_automations_create`, `homekit_automations_migrate_actions`) are **optional**: OpenClaw hides them until you opt in. To allow all HomeClaw tools, add the plugin id to `tools.alsoAllow` in your OpenClaw config:
 
 ```json
 {
@@ -1430,7 +1432,8 @@ Sources/
     Info.plist             NSPrincipalClass: MacOSController
   homeclaw-cli/            CLI tool (SPM executable + Xcode target)
     Commands/              list, get, set, search, scenes, get-scene, status, config, device-map,
-                           events, triggers, delete-scene, import-scene, assign-rooms
+                           events, triggers, delete-scene, import-scene, rename-scene,
+                           assign-rooms
     SocketClient.swift     Direct socket communication
 Resources/                 Info.plist, entitlements, app icons
 scripts/

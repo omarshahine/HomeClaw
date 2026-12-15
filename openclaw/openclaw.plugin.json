@@ -35,6 +35,7 @@
       "homekit_trigger",
       "homekit_import_scene",
       "homekit_delete_scene",
+      "homekit_rename_scene",
       "homekit_events",
       "homekit_rename",
       "homekit_set_display_as",
@@ -116,6 +117,10 @@
       "sideEffecting": true
     },
     "homekit_delete_scene": {
+      "optional": true,
+      "sideEffecting": true
+    },
+    "homekit_rename_scene": {
       "optional": true,
       "sideEffecting": true
     },
