@@ -148,10 +148,12 @@ if sys.argv[1] == 'xcresulttool':
             lock.write(str(os.getpid()))
             lock.flush()
             fcntl.flock(lock, fcntl.LOCK_EX)
-            result, calls = self.run_command('build')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(str(path), result.stderr)
-        self.assertEqual(calls, '')
+            for args in ((), ('--lock-held',)):
+                with self.subTest(args=args):
+                    result, calls = self.run_command('build', *args)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(str(path), result.stderr)
+                    self.assertEqual(calls, '')
 
     def test_killed_owner_releases_lock(self):
         import signal
