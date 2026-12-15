@@ -4625,7 +4625,7 @@ final class HomeKitManager: NSObject, Observable {
         homeName: String? = nil,
         actions: [[String: String]],
         dryRun: Bool = false,
-        replace: Bool = false
+        replace: Bool
     ) async throws -> [String: Any] {
         await waitForReady()
         if Self.isDemoMode {
@@ -5098,15 +5098,13 @@ final class HomeKitManager: NSObject, Observable {
         let isNumericProperty = Self.knownNumericProperties.contains(property.lowercased())
             || format.map { Self.numericCharacteristicFormats.contains($0) } == true
 
-        // Boolean ON/OFF — but only for non-numeric properties
-        if !isNumericProperty {
-            switch trimmed.uppercased() {
-            case "ON", "TRUE": return NSNumber(value: true)
-            case "OFF", "FALSE": return NSNumber(value: false)
-            case "1": return NSNumber(value: true)
-            case "0": return NSNumber(value: false)
-            default: break
-            }
+        // Some HomeKit enums (such as UInt8 Active) use numeric on/off values.
+        switch trimmed.uppercased() {
+        case "ON", "TRUE": return isNumericProperty ? NSNumber(value: 1) : NSNumber(value: true)
+        case "OFF", "FALSE": return isNumericProperty ? NSNumber(value: 0) : NSNumber(value: false)
+        case "1" where !isNumericProperty: return NSNumber(value: true)
+        case "0" where !isNumericProperty: return NSNumber(value: false)
+        default: break
         }
 
         // Lock states

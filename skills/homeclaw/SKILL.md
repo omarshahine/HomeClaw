@@ -196,14 +196,14 @@ Use when the automation should trigger an existing scene:
 
 Use `homekit_scenes` with `action: "get"` to inspect a scene, then use `action: "update"` with its `scene_id` and the action rows you want to add or change. The scene UUID stays the same, so existing automations stay wired. Omitted actions are preserved and string values are kept verbatim. Use `accessory_id` and, for multi-service accessories, the `service_id` from the inspected row. Any unresolved or ambiguous target rejects the entire request.
 
-Preview the update with `dry_run: true`, then send it again with `dry_run: false` to apply. The CLI equivalent accepts the same rows in a JSON object with the scene `id` or `name` and an `actions` array.
+Preview the update with `dry_run: true`, then send it again with `dry_run: false` to apply. For the same merge behavior in the CLI, pass `--merge` with the same rows in a JSON object with the scene `id` or `name` and an `actions` array.
 
 ```sh
-homeclaw-cli update-scene - --dry-run < scene.json
-homeclaw-cli update-scene - < scene.json
+homeclaw-cli update-scene - --merge --dry-run < scene.json
+homeclaw-cli update-scene - --merge < scene.json
 ```
 
-Use the CLI's `--replace` flag when you intend to remove all omitted actions. Preview with `--replace --dry-run` first.
+The CLI replaces the full action list when you omit `--merge`. An empty list clears the scene in replacement mode.
 
 > **Sandbox file access.** `homeclaw-cli` is sandboxed to the app group, so it can only open files under `~/Library/Group Containers/group.com.shahine.homeclaw/` (or system paths). Files in `/tmp`, `~/Desktop`, or agent temp dirs fail with *"couldn't be opened because you don't have permission to view it"* — this is **not** fixed by granting Full Disk Access. Pipe JSON via stdin (`-`), or place the file in the group container.
 

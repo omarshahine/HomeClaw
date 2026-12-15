@@ -5,7 +5,7 @@ struct UpdateScene: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "update-scene",
         abstract:
-            "Add or update actions on an existing scene in place (preserves UUID; automations remain wired)"
+            "Replace the actions on an existing scene in place (preserves UUID; automations remain wired)"
     )
 
     @Argument(help: "Path to JSON file with scene definition, or '-' to read from stdin")
@@ -17,8 +17,8 @@ struct UpdateScene: ParsableCommand {
     @Flag(name: .long, help: "Preview changes without modifying the scene")
     var dryRun = false
 
-    @Flag(name: .long, help: "Replace the full action list. Omitted actions are removed.")
-    var replace = false
+    @Flag(name: .long, help: "Merge the supplied actions and preserve omitted actions.")
+    var merge = false
 
     @Flag(name: .long, help: "Output raw JSON")
     var json = false
@@ -46,13 +46,12 @@ struct UpdateScene: ParsableCommand {
         var args: [String: Any] = [
             "actions": actions,
             "dry_run": dryRun,
-            "replace": replace,
         ]
         if let id { args["id"] = id }
         if let name { args["name"] = name }
         if let home { args["home"] = home }
 
-        let response = try SocketClient.sendAny(command: replace ? "update_scene" : "patch_scene", args: args)
+        let response = try SocketClient.sendAny(command: merge ? "patch_scene" : "update_scene", args: args)
 
         guard response.success else {
             throw CommandFailure(response.error ?? "Unknown error")

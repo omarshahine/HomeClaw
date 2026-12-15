@@ -131,7 +131,7 @@ enum ToolHandlers {
             },
             "actions": {
               "type": "array",
-              "description": "Actions to add or update. Pass rows from get or specify an exact target and a string value.",
+              "description": "Update merges these actions into the current scene. An empty array leaves the scene unchanged. Pass rows from get or specify an exact target and a string value.",
               "items": {
                 "type": "object",
                 "required": [
@@ -873,7 +873,8 @@ enum ToolHandlers {
                             throw HomeKitManager.ControlError.invalidArgument("actions array is required")
                         }
                         return try await hk.updateScene(
-                            nameOrID: id, homeName: string(args, "home_id"), actions: actions, dryRun: bool(args, "dry_run")
+                            nameOrID: id, homeName: string(args, "home_id"), actions: actions,
+                            dryRun: bool(args, "dry_run"), replace: false
                         )
                     default: throw HomeKitManager.ControlError.invalidArgument("unknown scenes action")
                     }

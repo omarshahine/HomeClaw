@@ -252,8 +252,10 @@ enum DemoFixtures {
         let scene = DemoScene(
             id: UUID().uuidString,
             name: name,
-            actionCount: actions.count,
-            rooms: []
+            rooms: [],
+            actions: actions.enumerated().map { index, row in
+                (try? resolveSceneAction(row, offset: index)) ?? row
+            }
         )
         scenes.append(scene)
         return ["created": true, "name": name, "id": scene.id, "home": homeName, "action_count": actions.count]
@@ -269,37 +271,7 @@ enum DemoFixtures {
         }
         guard let idx = scenes.firstIndex(where: { $0.matches(id) }) else { return nil }
         var scene = scenes[idx]
-        let resolved = try actions.enumerated().map { offset, row in
-            let label = "Action \(offset + 1)"
-            let identifier = row["accessory_id"] ?? row["accessory"]
-            let matches = accessories.filter { accessory in
-                if accessory.id.caseInsensitiveCompare(identifier ?? "") == .orderedSame { return true }
-                guard row["accessory_id"] == nil,
-                      accessory.name.localizedCaseInsensitiveCompare(identifier ?? "") == .orderedSame else { return false }
-                return row["room"].map {
-                    roomName(for: accessory.roomID).localizedCaseInsensitiveCompare($0) == .orderedSame
-                } ?? true
-            }
-            guard matches.count == 1, let accessory = matches.first else {
-                throw HomeKitManager.ControlError.invalidArgument("\(label): accessory must match exactly one target")
-            }
-            let selector = try HomeKitManager.rowServiceSelector(from: row, label: label)
-            guard selector.id.map({ $0.caseInsensitiveCompare("\(accessory.id).demo-service") == .orderedSame }) ?? true,
-                  selector.name.map({ $0.localizedCaseInsensitiveCompare("Demo Service") == .orderedSame }) ?? true,
-                  selector.index == nil else {
-                throw HomeKitManager.ControlError.serviceNotFound("\(label): no demo service matches the selectors")
-            }
-            let property = (row["property"] ?? row["characteristic"] ?? "").lowercased()
-            guard let characteristic = state(for: accessory.id).keys.first(where: {
-                property == $0 || property == "demo.\($0)"
-            }), let value = row["value"] else {
-                throw HomeKitManager.ControlError.invalidArgument("\(label): characteristic or value is missing or invalid")
-            }
-            return [
-                "accessory": accessory.name, "accessory_id": accessory.id,
-                "room": roomName(for: accessory.roomID), "characteristic": characteristic, "value": value,
-            ]
-        }
+        let resolved = try actions.enumerated().map { try resolveSceneAction($0.element, offset: $0.offset) }
         let keys = resolved.map { "\($0["accessory_id"] ?? ""):\($0["characteristic"] ?? "")" }
         guard Set(keys).count == keys.count else {
             throw HomeKitManager.ControlError.invalidArgument("The scene update contains duplicate targets")
@@ -317,7 +289,6 @@ enum DemoFixtures {
         let removed = replace ? scene.actionCount : 0
         if replace {
             scene.actions = []
-            scene.actionCount = 0
         }
         for row in resolved {
             if let index = scene.actions.firstIndex(where: {
@@ -332,12 +303,44 @@ enum DemoFixtures {
                 added += 1
             }
         }
-        scene.actionCount += added
         scenes[idx] = scene
         return [
             "updated": true, "id": scene.id, "name": scene.name, "home": homeName,
             "added_action_count": added, "updated_action_count": updated, "removed_action_count": removed,
             "action_count": scene.actionCount, "warnings": [],
+        ]
+    }
+
+    @MainActor
+    private static func resolveSceneAction(_ row: [String: String], offset: Int) throws -> [String: String] {
+        let label = "Action \(offset + 1)"
+        let identifier = row["accessory_id"] ?? row["accessory"]
+        let matches = accessories.filter { accessory in
+            if accessory.id.caseInsensitiveCompare(identifier ?? "") == .orderedSame { return true }
+            guard row["accessory_id"] == nil,
+                  accessory.name.localizedCaseInsensitiveCompare(identifier ?? "") == .orderedSame else { return false }
+            return row["room"].map {
+                roomName(for: accessory.roomID).localizedCaseInsensitiveCompare($0) == .orderedSame
+            } ?? true
+        }
+        guard matches.count == 1, let accessory = matches.first else {
+            throw HomeKitManager.ControlError.invalidArgument("\(label): accessory must match exactly one target")
+        }
+        let selector = try HomeKitManager.rowServiceSelector(from: row, label: label)
+        guard selector.id.map({ $0.caseInsensitiveCompare("\(accessory.id).demo-service") == .orderedSame }) ?? true,
+              selector.name.map({ $0.localizedCaseInsensitiveCompare("Demo Service") == .orderedSame }) ?? true,
+              selector.index == nil else {
+            throw HomeKitManager.ControlError.serviceNotFound("\(label): no demo service matches the selectors")
+        }
+        let property = (row["property"] ?? row["characteristic"] ?? "").lowercased()
+        guard let characteristic = state(for: accessory.id).keys.first(where: {
+            property == $0 || property == "demo.\($0)"
+        }), let value = row["value"] else {
+            throw HomeKitManager.ControlError.invalidArgument("\(label): characteristic or value is missing or invalid")
+        }
+        return [
+            "accessory": accessory.name, "accessory_id": accessory.id,
+            "room": roomName(for: accessory.roomID), "characteristic": characteristic, "value": value,
         ]
     }
 
@@ -1138,9 +1141,9 @@ enum DemoFixtures {
     struct DemoScene {
         let id: String
         var name: String
-        var actionCount: Int
         var rooms: [String]
-        var actions: [[String: String]] = []
+        var actions: [[String: String]]
+        var actionCount: Int { actions.count }
 
         func matches(_ idOrName: String) -> Bool {
             id == idOrName || name.localizedCaseInsensitiveCompare(idOrName) == .orderedSame
@@ -1377,11 +1380,37 @@ enum DemoFixtures {
         "00000000-0000-4000-8000-000000000122": ["lock_current_state": "locked", "lock_target_state": "locked"],
     ]
 
-    private static let seedScenes: [DemoScene] = [
-        DemoScene(id: "00000000-0000-4000-8000-000000000200", name: "Good Morning", actionCount: 4, rooms: ["Bedroom", "Kitchen"]),
-        DemoScene(id: "00000000-0000-4000-8000-000000000201", name: "Good Night", actionCount: 5, rooms: ["Bedroom", "Kitchen", "Living Room"]),
-        DemoScene(id: "00000000-0000-4000-8000-000000000202", name: "Movie Time", actionCount: 3, rooms: ["Living Room"]),
-    ]
+    private static let seedScenes: [DemoScene] = {
+        func scene(
+            _ id: String, _ name: String, rooms: [String], targets: [(String, String, String)]
+        ) -> DemoScene {
+            let actions = targets.compactMap { accessoryName, characteristic, value -> [String: String]? in
+                guard let accessory = seedAccessories.first(where: { $0.name == accessoryName }),
+                      let room = seedRooms.first(where: { $0.id == accessory.roomID }) else { return nil }
+                return [
+                    "accessory": accessory.name, "accessory_id": accessory.id, "room": room.name,
+                    "characteristic": characteristic, "value": value,
+                ]
+            }
+            return DemoScene(id: id, name: name, rooms: rooms, actions: actions)
+        }
+
+        return [
+            scene("00000000-0000-4000-8000-000000000200", "Good Morning", rooms: ["Bedroom", "Kitchen"], targets: [
+                ("Bedside Lamp", "power_state", "On"), ("Ceiling Fan", "power_state", "Off"),
+                ("Counter Light", "power_state", "On"), ("Coffee Maker", "power_state", "On"),
+            ]),
+            scene("00000000-0000-4000-8000-000000000201", "Good Night", rooms: ["Bedroom", "Kitchen", "Living Room"], targets: [
+                ("Bedside Lamp", "power_state", "Off"), ("Ceiling Fan", "power_state", "On"),
+                ("Counter Light", "power_state", "Off"), ("Floor Lamp", "power_state", "Off"),
+                ("Window Blinds", "target_position", "0"),
+            ]),
+            scene("00000000-0000-4000-8000-000000000202", "Movie Time", rooms: ["Living Room"], targets: [
+                ("Floor Lamp", "brightness", "20"), ("TV Light Strip", "brightness", "30"),
+                ("Window Blinds", "target_position", "0"),
+            ]),
+        ]
+    }()
 
     // MARK: - Counts / scene summaries (read)
 

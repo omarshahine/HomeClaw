@@ -1,3 +1,4 @@
+import CoreFoundation
 import HomeKit
 import XCTest
 @testable import HomeClaw
@@ -10,6 +11,26 @@ final class SceneUpdateTests: XCTestCase {
             let parsed = HomeKitManager.parseActionValue(
                 value, property: effectType, format: HMCharacteristicMetadataFormatString)
             XCTAssertEqual(parsed as? NSString, value as NSString)
+        }
+    }
+
+    @MainActor
+    func testNumericActionValuesAcceptLegacyBooleanWordsAcrossSceneAndAutomationWrites() throws {
+        // Inline automation actions and scene updates resolve the canonical name.
+        // Scene imports may pass either the name or the characteristic type UUID.
+        let actionProperties = [
+            "inline automation": "active",
+            "scene import": HMCharacteristicTypeActive,
+            "scene update": "active",
+        ]
+        for (path, property) in actionProperties {
+            for (word, expected) in [("ON", 1), ("off", 0), ("true", 1), (" FALSE ", 0), ("1", 1), ("0", 0)] {
+                let value = HomeKitManager.parseActionValue(
+                    word, property: property, format: HMCharacteristicMetadataFormatUInt8)
+                let number = try XCTUnwrap(value as? NSNumber, "\(path): \(word)")
+                XCTAssertEqual(number.intValue, expected, "\(path): \(word)")
+                XCTAssertNotEqual(CFGetTypeID(number), CFBooleanGetTypeID(), "\(path): \(word)")
+            }
         }
     }
 
@@ -31,14 +52,21 @@ final class SceneUpdateTests: XCTestCase {
         let originalScenes = DemoFixtures.scenes
         defer { DemoFixtures.scenes = originalScenes }
 
-        let scene = try XCTUnwrap(DemoFixtures.scenes.first)
+        for seeded in DemoFixtures.scenes {
+            XCTAssertEqual(seeded.detailDict()["action_count"] as? Int, seeded.actions.count)
+        }
+        let sceneID = try XCTUnwrap(DemoFixtures.importScene(
+            name: "Update regression", actions: [], dryRun: false)["id"] as? String)
         let brightness = ["accessory": "Floor Lamp", "property": "brightness", "value": "25"]
         let hue = ["accessory": "TV Light Strip", "property": "hue", "value": "120"]
         func update(_ rows: [[String: String]], dryRun: Bool = false) throws -> [String: Any]? {
-            try DemoFixtures.updateScene(id: scene.id, home: nil, actions: rows, dryRun: dryRun, replace: false)
+            try DemoFixtures.updateScene(id: sceneID, home: nil, actions: rows, dryRun: dryRun, replace: false)
         }
         func currentActions() -> [[String: String]]? {
-            DemoFixtures.getScene(id: scene.id)?["actions"] as? [[String: String]]
+            let detail = DemoFixtures.getScene(id: sceneID)
+            let actions = detail?["actions"] as? [[String: String]]
+            XCTAssertEqual(detail?["action_count"] as? Int, actions?.count)
+            return actions
         }
 
         _ = try update([brightness, hue])
@@ -58,6 +86,27 @@ final class SceneUpdateTests: XCTestCase {
         let after = try XCTUnwrap(currentActions())
         XCTAssertEqual(after.map { $0["value"] }, ["75", "120"])
         XCTAssertEqual(after.last, before.last)
+
+        XCTAssertThrowsError(try DemoFixtures.updateScene(
+            id: sceneID, home: nil, actions: [change, mismatch], dryRun: false, replace: true))
+        XCTAssertEqual(currentActions(), after)
+
+        _ = try DemoFixtures.updateScene(id: sceneID, home: nil, actions: [], dryRun: false, replace: true)
+        XCTAssertEqual(currentActions(), [])
     }
 
+    @MainActor
+    func testDemoImportStoresActionsForLaterUpdates() throws {
+        let originalScenes = DemoFixtures.scenes
+        defer { DemoFixtures.scenes = originalScenes }
+        let initial = ["accessory": "Floor Lamp", "property": "brightness", "value": "25"]
+        let imported = DemoFixtures.importScene(name: "Imported", actions: [initial], dryRun: false)
+        let sceneID = try XCTUnwrap(imported["id"] as? String)
+        let added = ["accessory": "TV Light Strip", "property": "hue", "value": "120"]
+        _ = try DemoFixtures.updateScene(id: sceneID, home: nil, actions: [added], dryRun: false, replace: false)
+        let detail = try XCTUnwrap(DemoFixtures.getScene(id: sceneID))
+        let actions = try XCTUnwrap(detail["actions"] as? [[String: String]])
+        XCTAssertEqual(actions.map { $0["value"] }, ["25", "120"])
+        XCTAssertEqual(detail["action_count"] as? Int, 2)
+    }
 }

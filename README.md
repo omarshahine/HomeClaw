@@ -881,7 +881,7 @@ HomeClaw supports the full range of HomeKit accessory categories:
 
 Use `homekit_scenes` with `action: "update"`, the scene's `scene_id`, and the `actions` you want to add or change. You can copy rows from `action: "get"` and change their values. Use `dry_run: true` to validate the request and preview the requested actions. Every target must resolve unambiguously before HomeClaw makes any changes.
 
-`homeclaw-cli update-scene` accepts a JSON file with the scene `id` or `name` and an `actions` array. Both entry points preserve existing actions you omit and keep the scene UUID. To replace the full list with the CLI, pass `--replace`.
+`homeclaw-cli update-scene` accepts a JSON file with the scene `id` or `name` and an `actions` array. The CLI and the `update_scene` socket command replace the full action list by default. An empty list clears the scene. To preserve omitted actions, use `homeclaw-cli update-scene --merge` or the `patch_scene` socket command. Both modes keep the scene UUID and validate all requested targets before writing.
 
 ### Scene Import Format
 

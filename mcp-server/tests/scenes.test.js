@@ -10,7 +10,9 @@ test('scene update forwards string values and service selectors unchanged', asyn
     service_index: 2,
     value: '  ON  ',
   }];
-  assert.ok(tools.find(tool => tool.name === 'homekit_scenes').inputSchema.properties.action.enum.includes('update'));
+  const schema = tools.find(tool => tool.name === 'homekit_scenes').inputSchema.properties;
+  assert.ok(schema.action.enum.includes('update'));
+  assert.match(schema.actions.description, /merges.*empty array leaves the scene unchanged/i);
   await handleScenes({ action: 'update', scene_id: 'scene', home_id: 'home', actions, dry_run: true },
     async (command, args) => {
       assert.equal(command, 'patch_scene');

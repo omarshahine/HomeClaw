@@ -18,6 +18,17 @@ final class MCPTransportParityTests: XCTestCase {
         XCTAssertEqual(Set(names).count, tools.count)
     }
 
+    func testCanonicalSceneUpdateSchemaAdvertisesMergeSemantics() throws {
+        let tools = try XCTUnwrap(JSONSerialization.jsonObject(with: ToolHandlers.allToolsJSON) as? [[String: Any]])
+        let scenes = try XCTUnwrap(tools.first { $0["name"] as? String == "homekit_scenes" })
+        XCTAssertTrue(try actions(in: scenes).contains("update"))
+        let schema = try XCTUnwrap(scenes["inputSchema"] as? [String: Any])
+        let properties = try XCTUnwrap(schema["properties"] as? [String: [String: Any]])
+        let description = try XCTUnwrap(properties["actions"]?["description"] as? String)
+        XCTAssertTrue(description.contains("merges"))
+        XCTAssertTrue(description.contains("empty array leaves the scene unchanged"))
+    }
+
     func testHTTPToolsListOmitsMutatingAccessoryActionButCanonicalSchemaRetainsIt() async throws {
         let canonical = try XCTUnwrap(JSONSerialization.jsonObject(with: ToolHandlers.allToolsJSON) as? [[String: Any]])
         let canonicalAccessory = try XCTUnwrap(canonical.first { $0["name"] as? String == "homekit_accessories" })

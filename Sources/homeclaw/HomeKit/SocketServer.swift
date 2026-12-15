@@ -1333,7 +1333,7 @@ final class SocketServer: @unchecked Sendable {
                     homeName: args["home"] as? String,
                     actions: actions,
                     dryRun: dryRun,
-                    replace: command == "update_scene" && parseBool(args, key: "replace")
+                    replace: command == "update_scene"
                 )
 
             case "list_automations":

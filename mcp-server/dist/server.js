@@ -17164,7 +17164,7 @@ var tools = [
         },
         actions: {
           type: "array",
-          description: "Actions to add or update. Pass rows from get or specify an exact target and a string value.",
+          description: "Update merges these actions into the current scene. An empty array leaves the scene unchanged. Pass rows from get or specify an exact target and a string value.",
           items: {
             type: "object",
             required: ["value"],
