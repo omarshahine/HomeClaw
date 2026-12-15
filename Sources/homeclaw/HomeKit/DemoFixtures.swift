@@ -260,15 +260,85 @@ enum DemoFixtures {
     }
 
     @MainActor
-    static func updateScene(id: String, name: String?, actions: [[String: String]], dryRun: Bool) -> [String: Any]? {
-        guard let idx = scenes.firstIndex(where: { $0.matches(id) }) else { return nil }
-        let oldName = scenes[idx].name
-        if dryRun {
-            return ["dry_run": true, "valid": true, "name": oldName, "home": homeName, "action_count": actions.count]
+    static func updateScene(
+        id: String, home: String?, actions: [[String: String]], dryRun: Bool, replace: Bool
+    ) throws -> [String: Any]? {
+        if let home, home.caseInsensitiveCompare(homeID) != .orderedSame,
+           home.localizedCaseInsensitiveCompare(homeName) != .orderedSame {
+            throw HomeKitManager.ControlError.homeNotFound(home)
         }
-        if let name { scenes[idx].name = name }
-        scenes[idx].actionCount = actions.count
-        return ["updated": true, "name": scenes[idx].name, "id": scenes[idx].id, "home": homeName, "action_count": actions.count]
+        guard let idx = scenes.firstIndex(where: { $0.matches(id) }) else { return nil }
+        var scene = scenes[idx]
+        let resolved = try actions.enumerated().map { offset, row in
+            let label = "Action \(offset + 1)"
+            let identifier = row["accessory_id"] ?? row["accessory"]
+            let matches = accessories.filter { accessory in
+                if accessory.id.caseInsensitiveCompare(identifier ?? "") == .orderedSame { return true }
+                guard row["accessory_id"] == nil,
+                      accessory.name.localizedCaseInsensitiveCompare(identifier ?? "") == .orderedSame else { return false }
+                return row["room"].map {
+                    roomName(for: accessory.roomID).localizedCaseInsensitiveCompare($0) == .orderedSame
+                } ?? true
+            }
+            guard matches.count == 1, let accessory = matches.first else {
+                throw HomeKitManager.ControlError.invalidArgument("\(label): accessory must match exactly one target")
+            }
+            let selector = try HomeKitManager.rowServiceSelector(from: row, label: label)
+            guard selector.id.map({ $0.caseInsensitiveCompare("\(accessory.id).demo-service") == .orderedSame }) ?? true,
+                  selector.name.map({ $0.localizedCaseInsensitiveCompare("Demo Service") == .orderedSame }) ?? true,
+                  selector.index == nil else {
+                throw HomeKitManager.ControlError.serviceNotFound("\(label): no demo service matches the selectors")
+            }
+            let property = (row["property"] ?? row["characteristic"] ?? "").lowercased()
+            guard let characteristic = state(for: accessory.id).keys.first(where: {
+                property == $0 || property == "demo.\($0)"
+            }), let value = row["value"] else {
+                throw HomeKitManager.ControlError.invalidArgument("\(label): characteristic or value is missing or invalid")
+            }
+            return [
+                "accessory": accessory.name, "accessory_id": accessory.id,
+                "room": roomName(for: accessory.roomID), "characteristic": characteristic, "value": value,
+            ]
+        }
+        let keys = resolved.map { "\($0["accessory_id"] ?? ""):\($0["characteristic"] ?? "")" }
+        guard Set(keys).count == keys.count else {
+            throw HomeKitManager.ControlError.invalidArgument("The scene update contains duplicate targets")
+        }
+        if dryRun {
+            return [
+                "dry_run": true, "id": scene.id, "name": scene.name, "home": homeName,
+                "existing_action_count": scene.actionCount, "resolved_actions": resolved.count,
+                "actions": resolved, "warnings": [],
+            ]
+        }
+
+        var added = 0
+        var updated = 0
+        let removed = replace ? scene.actionCount : 0
+        if replace {
+            scene.actions = []
+            scene.actionCount = 0
+        }
+        for row in resolved {
+            if let index = scene.actions.firstIndex(where: {
+                $0["accessory_id"] == row["accessory_id"] && $0["characteristic"] == row["characteristic"]
+            }) {
+                if scene.actions[index] != row {
+                    scene.actions[index] = row
+                    updated += 1
+                }
+            } else {
+                scene.actions.append(row)
+                added += 1
+            }
+        }
+        scene.actionCount += added
+        scenes[idx] = scene
+        return [
+            "updated": true, "id": scene.id, "name": scene.name, "home": homeName,
+            "added_action_count": added, "updated_action_count": updated, "removed_action_count": removed,
+            "action_count": scene.actionCount, "warnings": [],
+        ]
     }
 
     @MainActor
@@ -1070,6 +1140,7 @@ enum DemoFixtures {
         var name: String
         var actionCount: Int
         var rooms: [String]
+        var actions: [[String: String]] = []
 
         func matches(_ idOrName: String) -> Bool {
             id == idOrName || name.localizedCaseInsensitiveCompare(idOrName) == .orderedSame
@@ -1081,7 +1152,7 @@ enum DemoFixtures {
                 "name": name,
                 "home_name": homeName,
                 "action_count": actionCount,
-                "actions": [],
+                "actions": actions,
                 "type": "user_defined",
                 "rooms": rooms,
                 "last_execution_date": NSNull(),
