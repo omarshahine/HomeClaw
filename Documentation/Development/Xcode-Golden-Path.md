@@ -1,27 +1,12 @@
 # Xcode workflow for HomeClaw
 
-## Agent iteration commands
-
-Use `make build`, `make test`, and `make ui-test` for local Catalyst iteration.
-`make ui-test ONLY=HomeClawUITests/OnboardingRegressionTests/testOneHomeSkipsSelection`
-runs one isolated onboarding test. `make help` lists overrides. These approved
-commands use xcodebuild and xcbeautify directly, preserve failure status, and
-save raw logs and xcresults under ignored `build/make/`. They generate the
-project and install missing npm dependencies. Xcode selection follows
-`.xcode-version`, with `DEVELOPER_DIR` or `XCODE_APP` overrides.
-
-Build and unit tests use unsigned Debug, like Catalyst CI. UI tests use the
-existing signed DebugUI onboarding scheme and separate synthetic app identity;
-`HOMECLAW_UI_SIGNING_IDENTITY` defaults to Apple Development. No simulator is
-used because this app is Catalyst-only. The UI command covers onboarding
-regressions; screenshot capture remains `scripts/screenshots.sh`. No animation
-settings change. Commands serialize per worktree with a PID-recording kernel
-lock at `build/make.lock`; the persistent file is harmless after exit or SIGKILL.
-Existing CI, screenshot, and release scripts remain authoritative for their gates.
+Use the [agent iteration commands in AGENTS.md](../../AGENTS.md#agent-iteration-commands)
+for local Catalyst builds and tests. Those commands use the repository's Xcode
+pin unless you pass an explicit toolchain override.
 
 ## Native MCP and release operations
 
-Use stable Xcode at `/Applications/Xcode.app/Contents/Developer`. XcodeBuildMCP is pinned to 2.7.0; upgrade it deliberately, separately from a release.
+For native MCP, use stable Xcode at `/Applications/Xcode.app/Contents/Developer`. XcodeBuildMCP is pinned to 2.7.0; upgrade it deliberately, separately from a release.
 
 The shared helper is maintained in [Omar’s dotfiles](https://github.com/omarshahine/dotfiles/blob/main/dot_local/bin/executable_setup-xcode-mcp), with [setup documentation](https://github.com/omarshahine/dotfiles/blob/main/docs/xcode-mcp.md). On a Mac already managed by that chezmoi setup, install just the helper and add its directory to this shell’s path:
 

@@ -41,17 +41,19 @@ if sys.argv[1] == 'xcresulttool':
     total = int(os.environ.get('TEST_COUNT', '1'))
     print(json.dumps(dict(totalTestCount=total, passedTests=total, failedTests=0, skippedTests=0, result='Passed')))
 ''')
+        developer_dir = self.root / 'Xcode.app/Contents/Developer'
+        developer_dir.mkdir(parents=True)
         self.env = dict(os.environ, PATH=f'{self.bin}:' + os.environ['PATH'],
                         XCBEAUTIFY=str(self.bin / 'xcbeautify'),
-                        CALLS=str(self.root / 'calls'), DEVELOPER_DIR='/mock/Xcode', ONLY='')
+                        CALLS=str(self.root / 'calls'), DEVELOPER_DIR=str(developer_dir), ONLY='')
 
     def tool(self, name, content):
         path = self.bin / name
         path.write_text(content)
         path.chmod(0o755)
 
-    def run_command(self, action, **env):
-        result = subprocess.run(['bash', 'scripts/make.sh', action], cwd=self.root,
+    def run_command(self, action, *args, **env):
+        result = subprocess.run(['bash', 'scripts/make.sh', action, *args], cwd=self.root,
                                 env=dict(self.env, **env), text=True, capture_output=True)
         calls = (self.root / 'calls').read_text() if (self.root / 'calls').exists() else ''
         return result, calls
@@ -104,6 +106,33 @@ if sys.argv[1] == 'xcresulttool':
         result, calls = self.run_command('test', ONLY='HomeClawTests/Class/method')
         self.assertEqual(result.returncode, 2)
         self.assertEqual(calls, '')
+
+    def test_empty_ui_method_rejected_before_running_xcode(self):
+        result, calls = self.run_command('ui-test', ONLY='HomeClawUITests/OnboardingRegressionTests/')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('ONLY must be', result.stderr)
+        self.assertEqual(calls, '')
+
+    def test_invalid_developer_dir_rejected_before_running_xcode(self):
+        missing = str(self.root / 'missing')
+        for override in (dict(DEVELOPER_DIR=missing), dict(DEVELOPER_DIR='', XCODE_APP=missing)):
+            with self.subTest(override=override):
+                result, calls = self.run_command('build', **override)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('DEVELOPER_DIR does not exist', result.stderr)
+                self.assertIn(missing, result.stderr)
+                self.assertEqual(calls, '')
+
+    def test_missing_or_empty_pin_has_actionable_error(self):
+        for empty_pin in (False, True):
+            with self.subTest(empty_pin=empty_pin):
+                if empty_pin:
+                    (self.root / '.xcode-version').write_text(' \n')
+                result, calls = self.run_command('build', DEVELOPER_DIR='', XCODE_APP='')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('.xcode-version is missing, unreadable, or empty', result.stderr)
+                self.assertIn('set DEVELOPER_DIR', result.stderr)
+                self.assertEqual(calls, '')
 
     def test_dead_owner_is_stale(self):
         (self.root / 'build').mkdir()
