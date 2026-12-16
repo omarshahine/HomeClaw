@@ -109,6 +109,34 @@ enum DemoFixtures {
         )
     }
 
+    @MainActor
+    static func getLockState(id: UUID, homeID: UUID, serviceID: UUID) throws -> [String: Any]? {
+        guard homeID.uuidString == Self.homeID else {
+            throw LockStateRead.SelectionError.missingOrAmbiguous("home")
+        }
+        guard let accessory = accessories.first(where: { $0.id == id.uuidString }) else { return nil }
+        guard accessory.category == "lock", accessory.serviceID == serviceID.uuidString else {
+            throw LockStateRead.SelectionError.missingOrAmbiguous("lock service")
+        }
+        var detail = accessory.detailDict(
+            roomName: roomName(for: accessory.roomID), state: state(for: accessory.id), refresh: false
+        )
+        var service = try LockStateRead.unique(detail["services"] as? [[String: Any]] ?? [], kind: "lock service")
+        var rows = service["characteristics"] as? [[String: Any]] ?? []
+        let index = try LockStateRead.unique(rows.indices.filter {
+            rows[$0]["name"] as? String == "lock_current_state"
+        }, kind: "current lock state")
+        var report = AccessoryReadReport()
+        let characteristicID = UUID()
+        report.record(characteristicID: characteristicID, attestation: .completed(succeeded: true))
+        rows[index] = report.attesting(rows[index], characteristicID: characteristicID)
+        service["characteristics"] = rows
+        detail["services"] = [service]
+        detail["home_id"] = Self.homeID
+        detail["demo"] = true
+        return try LockStateRead.payload(detail: detail, serviceID: accessory.serviceID, report: report)
+    }
+
     // MARK: - Menu data
 
     @MainActor
@@ -327,7 +355,8 @@ enum DemoFixtures {
             throw HomeKitManager.ControlError.invalidArgument("\(label): accessory must match exactly one target")
         }
         let selector = try HomeKitManager.rowServiceSelector(from: row, label: label)
-        guard selector.id.map({ $0.caseInsensitiveCompare("\(accessory.id).demo-service") == .orderedSame }) ?? true,
+        let serviceIDs = [accessory.serviceID, "\(accessory.id).demo-service"]
+        guard selector.id.map({ id in serviceIDs.contains { $0.caseInsensitiveCompare(id) == .orderedSame } }) ?? true,
               selector.name.map({ $0.localizedCaseInsensitiveCompare("Demo Service") == .orderedSame }) ?? true,
               selector.index == nil else {
             throw HomeKitManager.ControlError.serviceNotFound("\(label): no demo service matches the selectors")
@@ -862,7 +891,7 @@ enum DemoFixtures {
         return .init(
             id: acc.id, name: acc.name, room: roomName(for: acc.roomID),
             services: [.init(
-                id: "\(acc.id).demo-service", name: acc.name, type: acc.category,
+                id: acc.serviceID, name: acc.name, type: acc.category,
                 characteristics: names.map {
                     .init(id: "\(acc.id).\($0)", type: $0, name: $0, writable: !demoReadOnly.contains($0))
                 })])
@@ -882,7 +911,7 @@ enum DemoFixtures {
                       let value = action["value"] else { return nil }
                 return .init(
                     actionID: "\(auto.id).action.\(offset)", accessoryID: acc.id, accessoryName: acc.name,
-                    room: roomName(for: acc.roomID), serviceID: "\(acc.id).demo-service", serviceName: acc.name,
+                    room: roomName(for: acc.roomID), serviceID: acc.serviceID, serviceName: acc.name,
                     serviceType: acc.category, characteristicID: "\(acc.id).\(name)", characteristicType: name,
                     characteristicName: name, value: ActionMigration.Value(parsing: value))
             }
@@ -1095,6 +1124,11 @@ enum DemoFixtures {
             return dict
         }
 
+        var serviceID: String {
+            // The demo lock's service must be discoverable as an exact UUID.
+            category == "lock" ? "00000000-0000-4000-8000-000000000222" : "\(id).demo-service"
+        }
+
         func detailDict(
             roomName: String,
             state: [String: String],
@@ -1127,9 +1161,9 @@ enum DemoFixtures {
                 )
             }
             dict["services"] = [[
-                "id": "\(id).demo-service",
+                "id": serviceID,
                 "name": "Demo Service",
-                "type": "demo",
+                "type": category == "lock" ? "lock" : "demo",
                 "characteristics": characteristics,
             ]]
             return refresh

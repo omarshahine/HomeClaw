@@ -141,6 +141,15 @@ final class ActionMigrationTests: XCTestCase {
         XCTAssertTrue(p.additions.isEmpty)
     }
 
+    func testWritableSecurityTargetStateStillCannotBeMigrated() throws {
+        let type = HMCharacteristicTypeTargetSecuritySystemState
+        let replacement = accessory("NEW", [service("NEW", "security", type: HMServiceTypeSecuritySystem, [type])])
+        let p = try XCTUnwrap(plan(set([row(1, serviceType: HMServiceTypeSecuritySystem, type, .int(1))]), [replacement]))
+        XCTAssertEqual(p.status, .blocked)
+        XCTAssertTrue(p.issues.contains { $0.kind == .notWritable })
+        XCTAssertTrue(p.additions.isEmpty)
+    }
+
     func testSeveralSameTypeServicesAreAmbiguousNotFirst() throws {
         let twoGang = accessory("GANG", [
             service("GANG", "g1", type: switchType, [power]),

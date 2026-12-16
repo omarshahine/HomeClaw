@@ -21,6 +21,14 @@ final class SocketServer: @unchecked Sendable {
     private var intentionallyStopped = false
     private let watchdogInterval: TimeInterval = 30
 
+    static func sceneUpdateReplacement(for command: String) -> Bool? {
+        switch command {
+        case "update_scene": true
+        case "patch_scene": false
+        default: nil
+        }
+    }
+
     /// Reads an integer argument, rejecting values that would otherwise be coerced
     /// into a plausible-but-wrong selector. Returns nil only when the key is absent;
     /// a present-but-malformed value throws so it can never be silently dropped
@@ -1304,7 +1312,7 @@ final class SocketServer: @unchecked Sendable {
                     dryRun: parseBool(args, key: "dry_run")
                 )
 
-            case "update_scene", "patch_scene":
+            case let command where Self.sceneUpdateReplacement(for: command) != nil:
                 guard let nameOrID = (args["id"] as? String) ?? (args["name"] as? String) else {
                     return encodeResponse(success: false, error: "Missing 'name' or 'id' argument")
                 }
@@ -1333,7 +1341,7 @@ final class SocketServer: @unchecked Sendable {
                     homeName: args["home"] as? String,
                     actions: actions,
                     dryRun: dryRun,
-                    replace: command == "update_scene"
+                    replace: Self.sceneUpdateReplacement(for: command) == true
                 )
 
             case "list_automations":

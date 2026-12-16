@@ -1,9 +1,10 @@
 # Temporary npm security bundle
 
 This is a local, reproducible npm 12.2.3 security rebuild. It is not an official npm release.
-It replaces the bundled `glob` with 14.0.6, `minimatch` with 11.0.10, and
-`path-scurry` with 3.0.0, and adds minimatch's `@isaacs/nonrecursive-glob-match`
-1.1.0 dependency. It also replaces bundled `tar` with 7.5.24. The result identifies itself as `12.2.3+security.20261206`.
+It replaces the bundled `glob` with 14.0.6, `minimatch` with 11.0.10,
+`path-scurry` with 3.0.0, and `tar` with 7.5.24. It also adds minimatch’s
+`@isaacs/nonrecursive-glob-match` 1.1.0 dependency. The result identifies itself
+as `12.2.3+security.20261206`.
 Original npm source code and license notices are preserved. Bundled consumer
 manifests update only the dependency ranges required by the patched dependency versions.
 

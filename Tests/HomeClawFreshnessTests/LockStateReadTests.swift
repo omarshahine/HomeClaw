@@ -73,15 +73,21 @@ struct LockStateReadTests {
         }
     }
 
-    @Test @MainActor func stalledReadHasBoundAndLateSuccessStaysFailed() async {
-        var callback: (@Sendable (Bool) -> Void)?
-        let start = ContinuousClock.now
-        let result = await BoundedCharacteristicRead.run(timeout: 0.02) { callback = $0 }
-        #expect(start.duration(to: .now) < .seconds(1))
-        #expect(result.succeeded == false)
-        #expect(result.observedAt == nil)
-        callback?(true)
-        #expect(result.succeeded == false)
+    @Test @MainActor func stalledReadHasBoundAndLateSuccessStaysFailed() async throws {
+        try await confirmation("only the timeout completes the read") { timeoutFired in
+            var callback: (@Sendable (Bool) -> Void)?
+            let start = ContinuousClock.now
+            let result = await BoundedCharacteristicRead.run(timeout: 0.02, onTimeout: { timeoutFired() }) {
+                callback = $0
+            }
+            #expect(start.duration(to: .now) < .seconds(1))
+            // A callback accepted after timeout would resume the checked
+            // continuation a second time and fail the test.
+            let complete = try #require(callback)
+            complete(true)
+            #expect(result.succeeded == false)
+            #expect(result.observedAt == nil)
+        }
         #expect(LockStateRead.timeout == 6)
     }
 

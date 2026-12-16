@@ -4,6 +4,111 @@ import XCTest
 @testable import HomeClaw
 
 final class SceneUpdateTests: XCTestCase {
+    func testSocketSceneCommandsSelectReplacementOrMerge() {
+        XCTAssertEqual(SocketServer.sceneUpdateReplacement(for: "update_scene"), true)
+        XCTAssertEqual(SocketServer.sceneUpdateReplacement(for: "patch_scene"), false)
+        XCTAssertNil(SocketServer.sceneUpdateReplacement(for: "import_scene"))
+    }
+
+    @MainActor
+    func testExistingSecurityActionCanRoundTripButCannotChange() throws {
+        let type = HMCharacteristicTypeTargetSecuritySystemState
+        let property = CharacteristicMapper.name(for: type)
+        let original = NSNumber(value: 1)
+        func resolve(_ value: String, existing: NSCopying?) throws -> NSCopying {
+            try HomeKitManager.resolveActionValue(
+                value, existing: existing, type: type, property: property,
+                writable: true, format: HMCharacteristicMetadataFormatUInt8, validValues: nil,
+                rowLabel: "Action 1", accessoryName: "Alarm"
+            )
+        }
+        let unchanged = try XCTUnwrap(resolve("1", existing: original) as? NSNumber)
+        XCTAssertTrue(unchanged === original)
+        for existing in [original, nil] {
+            XCTAssertThrowsError(try resolve("2", existing: existing)) { error in
+                guard case HomeKitManager.ControlError.characteristicNotWritable = error else {
+                    return XCTFail("Expected a not-writable error, got \(error)")
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testPreviewWhileSceneWriteIsSuspended() async throws {
+        let updates = HomeKitManager.SceneUpdates()
+        let sceneID = UUID()
+        let (started, signalStarted) = AsyncStream<Void>.makeStream()
+        let (resume, resumeWrite) = AsyncStream<Void>.makeStream()
+        var sceneValue = 1
+        let write = Task { @MainActor in
+            defer { signalStarted.finish() }
+            return try await updates.run(id: sceneID, name: "Scene", dryRun: false) { _ in
+                XCTFail("A write should never preview")
+                return sceneValue
+            } write: {
+                signalStarted.finish()
+                for await _ in resume {}
+                sceneValue = 2
+                return sceneValue
+            }
+        }
+        defer { resumeWrite.finish() }
+        for await _ in started {}
+        let preview = try await updates.run(id: sceneID, name: "Scene", dryRun: true) { warning in
+            XCTAssertTrue(warning?.contains("partially applied") == true)
+            return sceneValue
+        } write: {
+            XCTFail("A preview should never write")
+            return sceneValue
+        }
+        XCTAssertEqual(preview, 1)
+        XCTAssertEqual(sceneValue, 1)
+
+        do {
+            _ = try await updates.run(id: sceneID, name: "Scene", dryRun: false) { _ in
+                XCTFail("A competing write should never preview")
+                return sceneValue
+            } write: {
+                XCTFail("A competing write should never reach the scene")
+                return sceneValue
+            }
+            XCTFail("Expected a competing write to be rejected")
+        } catch HomeKitManager.ControlError.writeFailed(let details) {
+            XCTAssertTrue(details.contains("already in progress"))
+        }
+
+        resumeWrite.finish()
+        let written = try await write.value
+        XCTAssertEqual(written, 2)
+        let after = try await updates.run(id: sceneID, name: "Scene", dryRun: true) { warning in
+            XCTAssertNil(warning)
+            return sceneValue
+        } write: {
+            XCTFail("A preview should never write")
+            return sceneValue
+        }
+        XCTAssertEqual(after, 2)
+    }
+
+    @MainActor
+    func testDemoLockReadUsesDiscoveredServiceAndOnlyAttestsCurrentState() throws {
+        let accessory = try XCTUnwrap(DemoFixtures.accessories.first { $0.category == "lock" })
+        let id = try XCTUnwrap(UUID(uuidString: accessory.id))
+        let homeID = try XCTUnwrap(UUID(uuidString: DemoFixtures.homeID))
+        let detail = try XCTUnwrap(DemoFixtures.accessoryDetail(id: accessory.id, refresh: false))
+        let services = try XCTUnwrap(detail["services"] as? [[String: Any]])
+        let serviceID = try XCTUnwrap((services.first?["id"] as? String).flatMap(UUID.init(uuidString:)))
+        let lockState = try XCTUnwrap(DemoFixtures.getLockState(id: id, homeID: homeID, serviceID: serviceID))
+        XCTAssertEqual(lockState["refreshed"] as? Bool, true)
+        XCTAssertEqual(lockState["demo"] as? Bool, true)
+        XCTAssertEqual(lockState["read_attempted"] as? Int, 1)
+        let resultServices = try XCTUnwrap(lockState["services"] as? [[String: Any]])
+        let rows = try XCTUnwrap(resultServices.first?["characteristics"] as? [[String: Any]])
+        XCTAssertEqual(rows.first { $0["name"] as? String == "lock_current_state" }?["value_source"] as? String, "live_read")
+        XCTAssertEqual(rows.first { $0["name"] as? String == "lock_target_state" }?["value_source"] as? String, "last_known")
+        XCTAssertThrowsError(try DemoFixtures.getLockState(id: id, homeID: homeID, serviceID: UUID()))
+    }
+
     @MainActor
     func testStringActionValuesRoundTripVerbatim() {
         let effectType = "A18E6902-CFA1-4D37-A10F-0071CEEEEEBD"

@@ -21,6 +21,43 @@ test('only enumerated advisories and their tool meta-findings are covered', () =
   assert.deepEqual(auditViolations(fixture()), []);
 });
 
+function fullToolchainFixture() {
+  const input = fixture();
+  const { vulnerabilities } = input.report;
+  input.policy.paths['node_modules/tar'] = ['node_modules/openclaw'];
+  input.explanation.push({
+    name: 'tar', dev: true, location: 'node_modules/tar',
+    dependents: [{ from: { location: 'node_modules/openclaw' } }],
+  });
+  vulnerabilities.tar.nodes.push('node_modules/tar');
+  for (const name of ['libnpmdiff', 'node-gyp', 'pacote']) {
+    vulnerabilities[name] = { nodes: ['node_modules/npm/node_modules/' + name], via: ['tar'] };
+  }
+  vulnerabilities.npm.via = ['libnpmdiff', 'node-gyp', 'pacote'];
+  vulnerabilities.openclaw.via = ['npm', 'tar'];
+  return input;
+}
+
+test('covers both tar paths and their transitive tool findings', () => {
+  assert.deepEqual(auditViolations(fullToolchainFixture()), []);
+});
+
+test('covers indirect findings regardless of the order they are visited', () => {
+  const input = fullToolchainFixture();
+  input.report.vulnerabilities.libnpmdiff.via = ['pacote'];
+  assert.deepEqual(auditViolations(input), []);
+});
+
+test('rejects a meta-finding at an unlisted node and anything depending on it', () => {
+  const input = fullToolchainFixture();
+  input.report.vulnerabilities.pacote.nodes.push('node_modules/other/node_modules/pacote');
+  assert.deepEqual(auditViolations(input).sort(), [
+    'Unexcepted audit finding: npm',
+    'Unexcepted audit finding: openclaw',
+    'Unexcepted audit finding: pacote',
+  ]);
+});
+
 for (const [label, change] of [
   ['expiry', f => { f.now = new Date('2027-01-05T00:00:00Z'); }],
   ['new tar advisory', f => { f.report.vulnerabilities.tar.via.push({ name: 'tar', url: 'https://github.com/advisories/GHSA-new' }); }],

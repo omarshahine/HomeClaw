@@ -53,16 +53,21 @@ export function auditViolations({ report, explanation, policy, manifest, plugin,
   }
   // npm/OpenClaw meta-vulnerabilities are waived only when every contributing
   // advisory is the already-covered tar finding, at these exact tool paths.
-  for (const [name, nodes] of [
+  const metaPaths = [
     ['libnpmdiff', ['node_modules/npm/node_modules/libnpmdiff']],
     ['node-gyp', ['node_modules/npm/node_modules/node-gyp']],
     ['pacote', ['node_modules/npm/node_modules/pacote']],
     ['npm', ['node_modules/npm']], ['openclaw', ['node_modules/openclaw']],
-  ]) {
-    const finding = vulnerabilities[name];
-    if (finding?.nodes?.length && finding.nodes.every(node => nodes.includes(node))
-        && finding.via?.length && finding.via.every(via => typeof via === 'string' && covered.has(via))) covered.add(name);
-  }
+  ];
+  let previousSize;
+  do {
+    previousSize = covered.size;
+    for (const [name, nodes] of metaPaths) {
+      const finding = vulnerabilities[name];
+      if (finding?.nodes?.length && finding.nodes.every(node => nodes.includes(node))
+          && finding.via?.length && finding.via.every(via => typeof via === 'string' && covered.has(via))) covered.add(name);
+    }
+  } while (covered.size !== previousSize);
   for (const name of Object.keys(vulnerabilities)) {
     if (!covered.has(name)) failures.push(`Unexcepted audit finding: ${name}`);
   }

@@ -21,6 +21,34 @@ final class SecuritySystemStateTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testWritePathsRejectSecurityStatesEvenWhenHomeKitReportsWritable() throws {
+        for type in [HMCharacteristicTypeCurrentSecuritySystemState, HMCharacteristicTypeTargetSecuritySystemState] {
+            let property = CharacteristicMapper.name(for: type)
+            XCTAssertNoThrow(try HomeKitManager.validateRowAccess(type: type, property: property, forWrite: false))
+            XCTAssertThrowsError(try HomeKitManager.validateRowAccess(type: type, property: property, forWrite: true)) {
+                XCTAssertEqual($0.localizedDescription, "Characteristic not writable: \(property)")
+            }
+            XCTAssertThrowsError(try HomeKitManager.validateControlWrite(type: type, property: type, writable: true)) {
+                XCTAssertEqual($0.localizedDescription, "Characteristic not writable: \(type)")
+            }
+            for selector in [property, type.lowercased()] {
+                XCTAssertNil(HomeKitManager.parseActionValue("1", property: selector))
+            }
+        }
+        XCTAssertNoThrow(try HomeKitManager.validateControlWrite(
+            type: HMCharacteristicTypePowerState, property: "power", writable: true))
+        XCTAssertNotNil(HomeKitManager.parseActionValue("1", property: "power"))
+    }
+
+    @MainActor
+    func testEventNormalizationUsesResolvedType() throws {
+        XCTAssertEqual(try HomeKitManager.normalizedEventValue(" Away ", characteristicType: HMCharacteristicTypeTargetSecuritySystemState), "1")
+        XCTAssertEqual(try HomeKitManager.normalizedEventValue("triggered", characteristicType: HMCharacteristicTypeCurrentSecuritySystemState), "4")
+        XCTAssertThrowsError(try HomeKitManager.normalizedEventValue("triggered", characteristicType: HMCharacteristicTypeTargetSecuritySystemState))
+        XCTAssertEqual(try HomeKitManager.normalizedEventValue("1", characteristicType: HMCharacteristicTypePowerState), "1")
+    }
+
     func testNamedAndNumericStatesAreNumbers() throws {
         for property in ["security_system_current_state", "security_system_target_state"] {
             for (number, name) in ["stay", "away", "night", "disarmed", "triggered"].enumerated() {

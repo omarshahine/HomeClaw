@@ -488,7 +488,9 @@ enum ActionMigration {
         }
 
         let (service, characteristic) = chosen
-        guard characteristic.writable else { return .notWritable(ref(service)) }
+        guard characteristic.writable,
+              !CharacteristicMapper.isSecurityState(CharacteristicMapper.name(for: characteristic.type))
+        else { return .notWritable(ref(service)) }
         return .matched(Addition(
             sourceActionID: row.actionID,
             accessoryID: accessory.id, accessoryName: accessory.name, room: accessory.room,

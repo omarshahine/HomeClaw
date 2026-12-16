@@ -651,3 +651,16 @@ struct AutomationsParsingTests {
         #expect(cmd.removeScene == ["Scene C"])
     }
 }
+
+
+@Test func updateSceneMergeFlagChoosesPatchSocketCommand() throws {
+    #expect(try UpdateScene.parse(["scene.json"]).socketCommand == "update_scene")
+    #expect(try UpdateScene.parse(["scene.json", "--merge"]).socketCommand == "patch_scene")
+}
+
+@Test func humanLockStateRequiresSuccessfulObservation() throws {
+    try GetLockState.checkHumanRead(["refreshed": true])
+    #expect(throws: CommandFailure.self) {
+        try GetLockState.checkHumanRead(["refreshed": false])
+    }
+}
