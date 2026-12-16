@@ -2970,36 +2970,43 @@ final class HomeKitManager: NSObject, Observable {
 
             guard let (characteristic, warning) = try resolveRowCharacteristic(
                 property: property, on: accessory, row: action, rowLabel: rowLabel,
-                forWrite: true, requireExact: sceneName != nil
+                requireExact: sceneName != nil
             ) else {
                 throw ControlError.writeFailed("\(rowLabel): characteristic '\(property)' not found on \(accessory.name)")
             }
             if let warning { warnings.append(warning) }
 
-            // A get_scene row can carry the display text of a value the parser
-            // cannot reconstruct (for example, a vendor-specific binary value).
-            // Reuse the original typed value when the row is unchanged.
-            if let existing = existingValues[characteristic.uniqueIdentifier],
-               valueStr.utf8.elementsEqual("\(existing)".utf8) {
-                resolved.append((accessory, characteristic, existing))
-                continue
-            }
-            if sceneName != nil && !characteristic.properties.contains(HMCharacteristicPropertyWritable) {
-                throw ControlError.characteristicNotWritable("\(rowLabel): \(property) on \(accessory.name)")
-            }
-            let canonicalProperty = CharacteristicMapper.name(for: characteristic.characteristicType)
-            guard let parsedValue = Self.parseActionValue(
-                valueStr, property: canonicalProperty, format: characteristic.metadata?.format,
-                validValues: characteristic.metadata?.validValues
-            ) else {
-                throw ControlError.writeFailed("\(rowLabel): cannot parse value '\(valueStr)' for \(property) on \(accessory.name)")
-            }
+            let parsedValue = try Self.resolveActionValue(
+                valueStr, existing: existingValues[characteristic.uniqueIdentifier],
+                type: characteristic.characteristicType, property: property,
+                writable: sceneName == nil || characteristic.properties.contains(HMCharacteristicPropertyWritable),
+                format: characteristic.metadata?.format, validValues: characteristic.metadata?.validValues,
+                rowLabel: rowLabel, accessoryName: accessory.name
+            )
 
             resolved.append((accessory, characteristic, parsedValue))
         }
 
         try Self.rejectDuplicateTargets(resolved, context: sceneName.map { "Scene '\($0)'" } ?? "The automation's inline actions")
         return (resolved, warnings)
+    }
+
+    static func resolveActionValue(
+        _ raw: String, existing: NSCopying?, type: String, property: String,
+        writable: Bool, format: String?, validValues: [NSNumber]?, rowLabel: String, accessoryName: String
+    ) throws -> NSCopying {
+        // get_scene may render an opaque value that cannot be parsed. Keep the
+        // original typed value when an exact round trip requires no write.
+        if let existing, raw.utf8.elementsEqual("\(existing)".utf8) { return existing }
+        let context = "\(rowLabel): \(property) on \(accessoryName)"
+        try validateRowAccess(type: type, property: context, forWrite: true)
+        guard writable else { throw ControlError.characteristicNotWritable(context) }
+        guard let value = parseActionValue(
+            raw, property: CharacteristicMapper.name(for: type), format: format, validValues: validValues
+        ) else {
+            throw ControlError.writeFailed("\(rowLabel): cannot parse value '\(raw)' for \(property) on \(accessoryName)")
+        }
+        return value
     }
 
     func deleteAutomation(
@@ -4624,7 +4631,29 @@ final class HomeKitManager: NSObject, Observable {
         ] as [String: Any]
     }
 
-    private var sceneUpdatesInProgress: Set<UUID> = []
+    @MainActor
+    final class SceneUpdates {
+        private var writing: Set<UUID> = []
+
+        func run<Result>(
+            id: UUID, name: String, dryRun: Bool,
+            preview: (String?) -> Result, write: () async throws -> Result
+        ) async throws -> Result {
+            if dryRun {
+                let warning = writing.contains(id)
+                    ? "An update is in progress for this scene. This preview may reflect partially applied changes."
+                    : nil
+                return preview(warning)
+            }
+            guard writing.insert(id).inserted else {
+                throw ControlError.writeFailed("An update is already in progress for scene '\(name)'")
+            }
+            defer { writing.remove(id) }
+            return try await write()
+        }
+    }
+
+    private let sceneUpdates = SceneUpdates()
 
     /// Adds or updates requested actions on a scene in place, preserving its UUID
     /// so any automations that reference the scene continue to work.
@@ -4697,7 +4726,9 @@ final class HomeKitManager: NSObject, Observable {
             actions, in: home, sceneName: actionSet.name, existingValues: existingValues
         )
 
-        if dryRun {
+        return try await sceneUpdates.run(
+            id: actionSet.uniqueIdentifier, name: actionSet.name, dryRun: dryRun
+        ) { warning in
             return [
                 "dry_run": true,
                 "name": actionSet.name,
@@ -4705,7 +4736,7 @@ final class HomeKitManager: NSObject, Observable {
                 "home": home.name,
                 "existing_action_count": actionSet.actions.count,
                 "resolved_actions": resolvedActions.count,
-                "warnings": warnings,
+                "warnings": warnings + (warning.map { [$0] } ?? []),
                 "actions": resolvedActions.map { action in
                     AccessoryModel.addingServiceSelector(to: [
                         "accessory": action.accessory.name,
@@ -4716,14 +4747,20 @@ final class HomeKitManager: NSObject, Observable {
                     ], for: action.characteristic)
                 },
             ] as [String: Any]
+        } write: {
+            try await applySceneUpdate(
+                actionSet: actionSet, home: home, oldActions: oldActions, oldWriteActions: oldWriteActions,
+                resolvedActions: resolvedActions, warnings: warnings, replace: replace
+            )
         }
+    }
 
-        let sceneID = actionSet.uniqueIdentifier
-        guard sceneUpdatesInProgress.insert(sceneID).inserted else {
-            throw ControlError.writeFailed("An update is already in progress for scene '\(actionSet.name)'")
-        }
-        defer { sceneUpdatesInProgress.remove(sceneID) }
-
+    private func applySceneUpdate(
+        actionSet: HMActionSet, home: HMHome, oldActions: [HMAction],
+        oldWriteActions: [HMCharacteristicWriteAction<NSCopying>],
+        resolvedActions: [(accessory: HMAccessory, characteristic: HMCharacteristic, value: Any)],
+        warnings: [String], replace: Bool
+    ) async throws -> [String: Any] {
         var additions: [(accessory: HMAccessory, characteristic: HMCharacteristic, value: Any)] = []
         var targetUpdates: [(
             action: HMCharacteristicWriteAction<NSCopying>,
