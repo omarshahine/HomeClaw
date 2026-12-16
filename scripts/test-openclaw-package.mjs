@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,13 +13,13 @@ const tar = createRequire(require.resolve('npm/package.json'))('tar');
 const { parse } = require('yaml');
 const manifest = JSON.parse(readFileSync(join(root, 'openclaw/openclaw.plugin.json')));
 
-function copyApp(script, products) {
+function copyApp(script, products, projectDir) {
   const contents = join(products, 'HomeClaw.app/Contents');
   mkdirSync(join(contents, 'MacOS'), { recursive: true });
   mkdirSync(join(contents, 'Resources'), { recursive: true });
   const result = spawnSync('bash', ['-e', '-c', script], {
     cwd: root, encoding: 'utf8', timeout: 60000,
-    env: { ...process.env, PROJECT_DIR: root, BUILT_PRODUCTS_DIR: products,
+    env: { ...process.env, PROJECT_DIR: projectDir, BUILT_PRODUCTS_DIR: products,
       PRODUCT_NAME: 'HomeClaw', BUILD_DIR: join(products, 'build'), CONFIGURATION: 'Debug' },
   });
   assert.ifError(result.error);
@@ -27,6 +27,19 @@ function copyApp(script, products) {
   const entries = readdirSync(contents, { recursive: true });
   assert.ok(entries.every(entry => !entry.split(/[\\/]/).includes('node_modules')), 'App copy bundled node_modules');
   return join(contents, 'Resources/openclaw');
+}
+
+function installRuntimeDependencies(directory) {
+  const result = spawnSync('npm', ['install', '--prefer-offline', '--omit=dev', '--legacy-peer-deps',
+    '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock'], {
+    cwd: directory, encoding: 'utf8', timeout: 30000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  // Only the host SDK is supplied by the host. Plugin dependencies must
+  // resolve from the install above.
+  mkdirSync(join(directory, 'node_modules'), { recursive: true });
+  symlinkSync(join(root, 'node_modules/openclaw'), join(directory, 'node_modules/openclaw'), 'dir');
 }
 
 async function loadAndRegister(entry) {
@@ -41,11 +54,24 @@ async function loadAndRegister(entry) {
 test('packed and app-copied plugins register against the real host SDK without bundling it', async t => {
   const scratch = mkdtempSync(join(tmpdir(), 'homeclaw-host-load-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
-  // The host supplies openclaw/plugin-sdk and typebox; neither package is
-  // copied into the plugin artifact. This emulates host module resolution.
-  symlinkSync(join(root, 'node_modules'), join(scratch, 'node_modules'), 'dir');
+  // The production copy phase compiles in its project directory. Stage sources
+  // separately from the artifacts so build dependencies cannot mask missing
+  // runtime dependencies.
+  const projectDir = join(scratch, 'source');
+  const pluginDir = join(projectDir, 'openclaw');
+  const source = join(root, 'openclaw');
+  cpSync(source, pluginDir, {
+    recursive: true,
+    filter: path => path !== join(source, 'node_modules') && path !== join(source, 'dist'),
+  });
+  symlinkSync(join(root, 'node_modules'), join(projectDir, 'node_modules'), 'dir');
+  const project = parse(readFileSync(join(root, 'project.yml'), 'utf8'));
+  const script = project.targets.HomeClaw.postBuildScripts.find(step => step.name === 'Bundle CLI + Resources')?.script;
+  assert.equal(typeof script, 'string');
+  const destination = copyApp(script, join(scratch, 'app'), projectDir);
+
   const packed = spawnSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', scratch], {
-    cwd: join(root, 'openclaw'), encoding: 'utf8', timeout: 30000,
+    cwd: pluginDir, encoding: 'utf8', timeout: 30000,
   });
   assert.ifError(packed.error);
   assert.equal(packed.status, 0, packed.stderr);
@@ -55,17 +81,12 @@ test('packed and app-copied plugins register against the real host SDK without b
   const pkg = JSON.parse(readFileSync(join(scratch, 'package/package.json')));
   assert.equal(pkg.dependencies?.openclaw, undefined);
   assert.ok(pkg.peerDependencies.openclaw);
+  installRuntimeDependencies(join(scratch, 'package'));
   await loadAndRegister(join(scratch, 'package/dist/index.js'));
 
-  // Execute the production copy block itself. A future copy added there must
-  // affect this artifact, rather than escaping a duplicated test-only list.
-  const project = parse(readFileSync(join(root, 'project.yml'), 'utf8'));
-  const script = project.targets.HomeClaw.postBuildScripts.find(step => step.name === 'Bundle CLI + Resources')?.script;
-  assert.equal(typeof script, 'string');
-  const destination = copyApp(script, join(scratch, 'app'));
+  installRuntimeDependencies(destination);
   await loadAndRegister(join(destination, 'dist/index.js'));
-  assert.ok(require.resolve('openclaw/plugin-sdk/plugin-entry').startsWith(join(root, 'node_modules/openclaw/')));
   // Prove the inspection catches host dependencies added by the build script.
   const leakingScript = script + '\nmkdir -p "${APP}/Resources/openclaw/node_modules"\n';
-  assert.throws(() => copyApp(leakingScript, join(scratch, 'leaking-app')), /App copy bundled node_modules/);
+  assert.throws(() => copyApp(leakingScript, join(scratch, 'leaking-app'), projectDir), /App copy bundled node_modules/);
 });

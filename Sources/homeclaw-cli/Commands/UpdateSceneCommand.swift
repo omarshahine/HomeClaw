@@ -23,6 +23,8 @@ struct UpdateScene: ParsableCommand {
     @Flag(name: .long, help: "Output raw JSON")
     var json = false
 
+    var socketCommand: String { merge ? "patch_scene" : "update_scene" }
+
     func run() throws {
         let data = try readCommandInputData(file)
         guard let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -51,7 +53,7 @@ struct UpdateScene: ParsableCommand {
         if let name { args["name"] = name }
         if let home { args["home"] = home }
 
-        let response = try SocketClient.sendAny(command: merge ? "patch_scene" : "update_scene", args: args)
+        let response = try SocketClient.sendAny(command: socketCommand, args: args)
 
         guard response.success else {
             throw CommandFailure(response.error ?? "Unknown error")

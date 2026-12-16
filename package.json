@@ -17,12 +17,14 @@
   },
   "devDependencies": {
     "esbuild": "^0.28.1",
-    "npm": "file:vendor/npm-12.2.3-security.20261206.tgz"
+    "npm": "file:vendor/npm-12.2.3-security.20261206.tgz",
+    "yaml": "2.9.1"
   },
   "overrides": {
     "undici": "8.12.3",
     "openclaw": {
       "npm": "$npm",
+      "semver": "7.8.6",
       "zod": "4.6.7"
     },
     "minimatch": "11.0.10",

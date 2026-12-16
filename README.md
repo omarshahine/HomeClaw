@@ -482,6 +482,14 @@ for static and last-known values only, including on vendor-only devices.
 Write verification timing is unchanged.
 Single-channel accessory summaries retain their existing compact shape.
 
+### Targeted lock-state observation
+
+Use `homeclaw-cli get-lock-state <accessory-uuid> --home <home-uuid> --service-id <lock-service-uuid> --json` for a read-only current bolt observation. Discover IDs with the existing home/accessory listings and `get --no-refresh`; select the exact LockMechanism service. All three UUIDs are required. Hidden accessories and missing, wrong-type or ambiguous services are rejected.
+
+The socket command is `get_lock_state` with `id`, `home_id`, and `service_id`. The stdio and HTTP MCP action is `homekit_accessories` with `action: "get_lock_state"`, `accessory_id`, `home_id`, and `service_id`. OpenClaw exposes `homekit_get_lock_state` with `accessory`, `home_id`, and `service_id`.
+
+Only current lock state is read, with a six-second HomeKit read timeout after readiness. A top-level `refreshed: true` attests only to the selected service’s current bolt read. The current-state row’s `read.succeeded` and `read.observed_at` report success and the actual completion time. Failed reads return `refreshed: false`, no observation timestamp, and `value_source: "last_known"`. Target state and other service rows carry `value_source: "last_known"`. A failed read exits nonzero in human-readable mode. JSON mode retains the failed-read report for inspection. Consumers must inspect attestation and observation age before treating a value as fresh. This command never writes lock state.
+
 ### Numeric and Ordered Conditions
 
 A condition row has always meant "this characteristic equals this value". The HomeKit
@@ -1645,11 +1653,3 @@ your browser instead.
 ## License
 
 [MIT](LICENSE) -- Copyright (c) 2025 Omar Shahine
-
-### Targeted lock-state observation
-
-Use `homeclaw-cli get-lock-state <accessory-uuid> --home <home-uuid> --service-id <lock-service-uuid> --json` for a read-only current bolt observation. Discover IDs with the existing home/accessory listings and `get --no-refresh`; select the exact LockMechanism service. All three UUIDs are required. Hidden accessories and missing, wrong-type or ambiguous services are rejected.
-
-The socket command is `get_lock_state` with `id`, `home_id`, and `service_id`. The stdio and HTTP MCP action is `homekit_accessories` with `action: "get_lock_state"`, `accessory_id`, `home_id`, and `service_id`. OpenClaw exposes `homekit_get_lock_state` with `accessory`, `home_id`, and `service_id`.
-
-Only current lock state is read, with a six-second HomeKit read timeout after readiness. `refreshed` and `read.succeeded` attest success; `read.observed_at` is the actual successful completion time. Failed reads return `refreshed: false`, no observation timestamp, and `value_source: "last_known"`. Target state and other service values are explicitly last-known. Consumers must inspect attestation and observation age before treating a value as fresh. This command never writes lock state.

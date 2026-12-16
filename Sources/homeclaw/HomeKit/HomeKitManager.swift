@@ -531,6 +531,9 @@ final class HomeKitManager: NSObject, Observable {
               let serviceUUID = UUID(uuidString: serviceID) else {
             throw ControlError.invalidArgument("id, home_id and service_id must be UUIDs")
         }
+        if Self.isDemoMode {
+            return try DemoFixtures.getLockState(id: accessoryUUID, homeID: homeUUID, serviceID: serviceUUID)
+        }
         let home = try LockStateRead.unique(homes.filter { $0.uniqueIdentifier == homeUUID }, kind: "home")
         guard let accessory = home.accessories.first(where: { $0.uniqueIdentifier == accessoryUUID }),
               isAccessoryAllowed(accessory) else { return nil }
@@ -549,6 +552,7 @@ final class HomeKitManager: NSObject, Observable {
         report.record(characteristicID: current.uniqueIdentifier, attestation: attestation)
         // Permission can change while the HomeKit read is suspended.
         guard isAccessoryAllowed(accessory), homes.contains(where: { $0.uniqueIdentifier == homeUUID }) else { return nil }
+        if attestation.succeeded { updateCacheFromAccessory(accessory, readReport: report) }
         let detail = AccessoryModel.accessoryDetail(accessory, readReport: report)
         var payload = try LockStateRead.payload(detail: detail, serviceID: service.uniqueIdentifier.uuidString, report: report)
         payload["home_id"] = home.uniqueIdentifier.uuidString
@@ -696,11 +700,11 @@ final class HomeKitManager: NSObject, Observable {
         }
 
         // Check writability via properties
-        let properties = hmCharacteristic.properties
-        guard !CharacteristicMapper.isSecurityState(CharacteristicMapper.name(for: hmCharacteristic.characteristicType)),
-              properties.contains(HMCharacteristicPropertyWritable) else {
-            throw ControlError.characteristicNotWritable(characteristic)
-        }
+        try Self.validateControlWrite(
+            type: hmCharacteristic.characteristicType,
+            property: characteristic,
+            writable: hmCharacteristic.properties.contains(HMCharacteristicPropertyWritable)
+        )
 
         // Parse value
         guard let parsedValue = CharacteristicMapper.parseValue(value, for: hmCharacteristic) else {
@@ -2966,7 +2970,7 @@ final class HomeKitManager: NSObject, Observable {
 
             guard let (characteristic, warning) = try resolveRowCharacteristic(
                 property: property, on: accessory, row: action, rowLabel: rowLabel,
-                forWrite: sceneName == nil, requireExact: sceneName != nil
+                forWrite: true, requireExact: sceneName != nil
             ) else {
                 throw ControlError.writeFailed("\(rowLabel): characteristic '\(property)' not found on \(accessory.name)")
             }
@@ -3762,15 +3766,7 @@ final class HomeKitManager: NSObject, Observable {
         guard target.properties.contains(HMCharacteristicPropertySupportsEventNotification) else {
             throw ControlError.invalidArgument("The characteristic does not support event notifications")
         }
-        let normalizedValue: String
-        if CharacteristicMapper.isSecurityState(characteristic) {
-            guard let state = CharacteristicMapper.securityStateValue(value, property: characteristic) else {
-                throw ControlError.invalidArgument("Invalid security system state for \(characteristic)")
-            }
-            normalizedValue = state.stringValue
-        } else {
-            normalizedValue = value
-        }
+        let normalizedValue = try Self.normalizedEventValue(value, characteristicType: target.characteristicType)
         guard let metadata = target.metadata,
               let typed = CharacteristicEventAppend.value(normalizedValue, format: metadata.format,
                   minimum: metadata.minimumValue?.doubleValue, maximum: metadata.maximumValue?.doubleValue,
@@ -3828,6 +3824,15 @@ final class HomeKitManager: NSObject, Observable {
         result["existing_event_ids"] = before.events.map(\.id)
         result["verification_scope"] = "Re-enumerated current HomeKit objects after the callback and compared event behavior and preserved guards; event IDs and order can change. Not independent iCloud confirmation. Unknown event/action payloads are refused. Opaque predicates are retained by identity, never decoded or rebuilt."
         return result
+    }
+
+    static func normalizedEventValue(_ value: String, characteristicType: String) throws -> String {
+        let property = CharacteristicMapper.name(for: characteristicType)
+        guard CharacteristicMapper.isSecurityState(property) else { return value }
+        guard let state = CharacteristicMapper.securityStateValue(value, property: property) else {
+            throw ControlError.invalidArgument("Invalid security system state for \(property)")
+        }
+        return state.stringValue
     }
 
     /// Change numeric bounds on the selected event, keeping its characteristic
@@ -4682,12 +4687,6 @@ final class HomeKitManager: NSObject, Observable {
             throw ControlError.accessoryNotFound("Scene not found: \(nameOrID)")
         }
 
-        let sceneID = actionSet.uniqueIdentifier
-        guard sceneUpdatesInProgress.insert(sceneID).inserted else {
-            throw ControlError.writeFailed("An update is already in progress for scene '\(actionSet.name)'")
-        }
-        defer { sceneUpdatesInProgress.remove(sceneID) }
-
         let oldActions = Array(actionSet.actions)
         let oldWriteActions = oldActions.compactMap { $0 as? HMCharacteristicWriteAction<NSCopying> }
         let existingValues = Dictionary(
@@ -4718,6 +4717,12 @@ final class HomeKitManager: NSObject, Observable {
                 },
             ] as [String: Any]
         }
+
+        let sceneID = actionSet.uniqueIdentifier
+        guard sceneUpdatesInProgress.insert(sceneID).inserted else {
+            throw ControlError.writeFailed("An update is already in progress for scene '\(actionSet.name)'")
+        }
+        defer { sceneUpdatesInProgress.remove(sceneID) }
 
         var additions: [(accessory: HMAccessory, characteristic: HMCharacteristic, value: Any)] = []
         var targetUpdates: [(
@@ -4846,12 +4851,10 @@ final class HomeKitManager: NSObject, Observable {
 
     /// Resolve an action dictionary to a live HMAccessory in the given home.
     ///
-    /// Prefers `accessory_id` (unambiguous UUID emitted by `get-scene` and
-    /// friends) so round-tripping a scene is exact. Falls back to `accessory`
-    /// (either a legacy UUID or a name, optionally disambiguated by `room`) so
-    /// exported JSON survives being replayed against a home where the original
-    /// accessory has been replaced or reset — the stale UUID misses and the
-    /// name lookup rescues it. Scene updates require a supplied UUID to match.
+    /// Scene updates require a supplied `accessory_id` to match exactly.
+    /// Without an ID, `accessory` must resolve uniquely by UUID or name,
+    /// optionally scoped by `room`. Imports may also use this fallback
+    /// when an exported ID no longer exists.
     func resolveActionAccessory(from action: [String: String], in home: HMHome, requireExactID: Bool = false) -> ActionAccessoryLookup {
         if let uuid = action["accessory_id"],
            let found = home.accessories.first(where: {
@@ -5095,13 +5098,13 @@ final class HomeKitManager: NSObject, Observable {
     static func parseActionValue(
         _ raw: String, property: String, format: String? = nil, validValues: [NSNumber]? = nil
     ) -> (NSCopying & NSObjectProtocol)? {
+        let propertyName = CharacteristicMapper.name(for: property.uppercased()).lowercased()
         // Security systems are observable only, including scene and automation actions.
-        guard !CharacteristicMapper.isSecurityState(property.lowercased()) else { return nil }
+        guard !CharacteristicMapper.isSecurityState(propertyName) else { return nil }
         if format == HMCharacteristicMetadataFormatString { return raw as NSString }
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
 
         // Properties that are always numeric — never interpret "0"/"1" as boolean
-        let propertyName = CharacteristicMapper.name(for: property.uppercased()).lowercased()
         let requiresNumericValue = Self.knownNumericProperties.contains(propertyName)
         let isNumericProperty = requiresNumericValue
             || format.map { Self.numericCharacteristicFormats.contains($0) } == true
@@ -6043,9 +6046,7 @@ final class HomeKitManager: NSObject, Observable {
             serviceName: selector.name, serviceID: selector.id, serviceIndex: selector.index, requireExact: requireExact
         ) {
         case .found(let characteristic, _, _):
-            if forWrite && CharacteristicMapper.isSecurityState(CharacteristicMapper.name(for: characteristic.characteristicType)) {
-                throw ControlError.characteristicNotWritable(property)
-            }
+            try Self.validateRowAccess(type: characteristic.characteristicType, property: property, forWrite: forWrite)
             return (characteristic, nil)
         case .notFound:
             if let message = Self.rowNotFoundError(
@@ -6072,13 +6073,22 @@ final class HomeKitManager: NSObject, Observable {
                 guard case .found(let characteristic, _, _) = findCharacteristic(
                     named: property, on: accessory, serviceID: first.id
                 ) else { return nil }
-                if forWrite && CharacteristicMapper.isSecurityState(CharacteristicMapper.name(for: characteristic.characteristicType)) {
-                    throw ControlError.characteristicNotWritable(property)
-                }
+                try Self.validateRowAccess(type: characteristic.characteristicType, property: property, forWrite: forWrite)
                 AppLogger.homekit.notice("\(warning, privacy: .public)")
                 return (characteristic, warning)
             }
         }
+    }
+
+    static func validateRowAccess(type: String, property: String, forWrite: Bool) throws {
+        if forWrite && CharacteristicMapper.isSecurityState(CharacteristicMapper.name(for: type)) {
+            throw ControlError.characteristicNotWritable(property)
+        }
+    }
+
+    static func validateControlWrite(type: String, property: String, writable: Bool) throws {
+        try validateRowAccess(type: type, property: property, forWrite: true)
+        guard writable else { throw ControlError.characteristicNotWritable(property) }
     }
 
     /// True when `characteristic` is addressed by `name`, given either as its

@@ -4,6 +4,31 @@ import XCTest
 @testable import HomeClaw
 
 final class SceneUpdateTests: XCTestCase {
+    func testSocketSceneCommandsSelectReplacementOrMerge() {
+        XCTAssertEqual(SocketServer.sceneUpdateReplacement(for: "update_scene"), true)
+        XCTAssertEqual(SocketServer.sceneUpdateReplacement(for: "patch_scene"), false)
+        XCTAssertNil(SocketServer.sceneUpdateReplacement(for: "import_scene"))
+    }
+
+    @MainActor
+    func testDemoLockReadUsesDiscoveredServiceAndOnlyAttestsCurrentState() throws {
+        let accessory = try XCTUnwrap(DemoFixtures.accessories.first { $0.category == "lock" })
+        let id = try XCTUnwrap(UUID(uuidString: accessory.id))
+        let homeID = try XCTUnwrap(UUID(uuidString: DemoFixtures.homeID))
+        let detail = try XCTUnwrap(DemoFixtures.accessoryDetail(id: accessory.id, refresh: false))
+        let services = try XCTUnwrap(detail["services"] as? [[String: Any]])
+        let serviceID = try XCTUnwrap((services.first?["id"] as? String).flatMap(UUID.init(uuidString:)))
+        let lockState = try XCTUnwrap(DemoFixtures.getLockState(id: id, homeID: homeID, serviceID: serviceID))
+        XCTAssertEqual(lockState["refreshed"] as? Bool, true)
+        XCTAssertEqual(lockState["demo"] as? Bool, true)
+        XCTAssertEqual(lockState["read_attempted"] as? Int, 1)
+        let resultServices = try XCTUnwrap(lockState["services"] as? [[String: Any]])
+        let rows = try XCTUnwrap(resultServices.first?["characteristics"] as? [[String: Any]])
+        XCTAssertEqual(rows.first { $0["name"] as? String == "lock_current_state" }?["value_source"] as? String, "live_read")
+        XCTAssertEqual(rows.first { $0["name"] as? String == "lock_target_state" }?["value_source"] as? String, "last_known")
+        XCTAssertThrowsError(try DemoFixtures.getLockState(id: id, homeID: homeID, serviceID: UUID()))
+    }
+
     @MainActor
     func testStringActionValuesRoundTripVerbatim() {
         let effectType = "A18E6902-CFA1-4D37-A10F-0071CEEEEEBD"

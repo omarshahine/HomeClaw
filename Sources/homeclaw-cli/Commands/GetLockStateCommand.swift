@@ -34,5 +34,12 @@ struct GetLockState: ParsableCommand {
                 print("\(name): \(value) (\(source))")
             }
         }
+        try Self.checkHumanRead(detail)
+    }
+
+    static func checkHumanRead(_ detail: [String: Any]) throws {
+        guard detail["refreshed"] as? Bool == true else {
+            throw CommandFailure("Current lock state could not be confirmed")
+        }
     }
 }
