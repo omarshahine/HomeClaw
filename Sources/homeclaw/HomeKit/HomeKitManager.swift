@@ -2163,16 +2163,17 @@ final class HomeKitManager: NSObject, Observable {
         switch triggerSpec {
         case let .threshold(range):
             var echo: [String: Any] = ["characteristic": characteristic ?? ""]
-            // Native units, normalized to the stored number: `1e1` reports "10", and a float
-            // characteristic reports its single-precision value. This is exactly what
-            // `edit-threshold` accepts back. `CharacteristicMapper.formatValue` is a *display*
-            // renderer — it converts temperatures and appends a unit suffix — so using it here
-            // would hand an MCP caller "68°F" where every documented bound is a number.
+            // Native units, normalized to the stored number via `AutomationThreshold.text`:
+            // `1e1` reports "10", and a float reports its shortest single-precision text.
+            // `CharacteristicMapper.formatValue` is a *display* renderer — it converts
+            // temperatures and appends a unit suffix — so using it here would hand an MCP
+            // caller "68°F" where every documented bound is a number.
+            let format = triggerChar.metadata?.format
             if let min = range.minValue {
-                echo["threshold_min"] = min.stringValue
+                echo["threshold_min"] = AutomationThreshold.text(min, format: format)
             }
             if let max = range.maxValue {
-                echo["threshold_max"] = max.stringValue
+                echo["threshold_max"] = AutomationThreshold.text(max, format: format)
             }
             triggerEcho = echo
         case .equality:

@@ -83,10 +83,7 @@ enum AutomationThreshold {
             try number($0, flag: "threshold_max", format: format, minimum: minimum, maximum: maximum, valid: valid, label: label)
         }
         if let lower, let upper, lower.compare(upper) == .orderedDescending {
-            // Report the parsed bounds in native units: `doubleValue` would render "100.0" for
-            // a typed 100 and lose the exactness uint64 bounds have, so the NSNumber text is
-            // used. It is the stored number, so "1e3" reads back as "1000".
-            throw Failure.inverted(min: lower.stringValue, max: upper.stringValue, label: label)
+            throw Failure.inverted(min: text(lower, format: format), max: text(upper, format: format), label: label)
         }
         return Bounds(min: lower, max: upper)
     }
@@ -131,6 +128,15 @@ enum AutomationThreshold {
             throw Failure.outOfMetadata(flag: flag, text: text, label: label)
         }
         return value
+    }
+
+    /// A stored bound as text in native units, exactly what `edit-threshold` accepts back.
+    ///
+    /// `stringValue` keeps uint64 bounds exact and renders "1e3" as "1000", but a float bound
+    /// is stored single-precision, where `stringValue` prints 20.3 as "20.299999237060547".
+    /// `Float.description` is the shortest text that parses back to the same Float.
+    static func text(_ number: NSNumber, format: String?) -> String {
+        format == "float" ? number.floatValue.description : number.stringValue
     }
 
     /// Range-only rendering, e.g. `≤ 20`, `≥ 20`, `between 20 and 100`, `in range`.

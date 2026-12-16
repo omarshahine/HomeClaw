@@ -231,6 +231,19 @@ final class AutomationThresholdTests: XCTestCase {
         XCTAssertEqual(range.min?.doubleValue, Double(Float(0.1)))
     }
 
+    func testBoundTextKeepsFloatAndUInt64Exact() throws {
+        // A float bound echoes as typed, not as its widened double ("20.299999237060547").
+        let float = try XCTUnwrap(bounds(max: "20.3", format: "float").max)
+        XCTAssertEqual(AutomationThreshold.text(float, format: "float"), "20.3")
+        let uint64 = try XCTUnwrap(bounds(max: "18446744073709551615", format: "uint64").max)
+        XCTAssertEqual(AutomationThreshold.text(uint64, format: "uint64"), "18446744073709551615")
+        XCTAssertEqual(AutomationThreshold.text(try XCTUnwrap(bounds(max: "1e3", format: "int").max), format: "int"), "1000")
+        XCTAssertThrowsError(try bounds(min: "20.3", max: "10.1", format: "float")) { error in
+            XCTAssertEqual(error as? AutomationThreshold.Failure,
+                           .inverted(min: "20.3", max: "10.1", label: "Lux Sensor.current_light_level"))
+        }
+    }
+
     func testValidValueListIsEnforced() {
         XCTAssertThrowsError(try bounds(max: "3", format: "uint8", valid: [0, 1, 2])) { failure in
             guard case .outOfMetadata = failure as? AutomationThreshold.Failure else {
