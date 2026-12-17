@@ -175,6 +175,26 @@ homeclaw-cli automations add-condition "<automation>" --accessory "<lux-uuid>" -
 # Over MCP use conditions[].operator / condition.operator. Action rows take no operator.
 # `automations get` reports "operator" per condition, so get -> edit -> write round-trips.
 
+# Create a numeric threshold trigger: an exact --trigger-value event only fires when a
+# sensor reports that precise number, which a continuous sensor (lux, temperature) never
+# does. Pass bounds instead; HomeKit stores an HMCharacteristicThresholdRangeEvent.
+# One-sided, then a closed range, then the equivalent prefix sugar:
+homeclaw-cli automations create --name "Dark Room" --accessory "<fp300-uuid>" \
+  --characteristic current_light_level --trigger-max 20 \
+  --action "<lamp-uuid>:power:true" --dry-run
+homeclaw-cli automations create --name "Dim Hallway" --accessory "<fp300-uuid>" \
+  --characteristic current_light_level --trigger-min 20 --trigger-max 100 \
+  --action "<lamp-uuid>:power:true" --dry-run
+homeclaw-cli automations create --name "Dark Room" --accessory "<fp300-uuid>" \
+  --characteristic current_light_level --trigger-value "<=20" \
+  --action "<lamp-uuid>:power:true" --dry-run
+# Bounds are in native units, validated against the characteristic's metadata (range,
+# integer width, valid values) before any write. --trigger-min/--trigger-max and
+# --trigger-value are mutually exclusive. Ranges are inclusive: '<' and '>' are refused
+# rather than widened — use --condition for a strict gate.
+# Over MCP: homekit_automations action=create with characteristic + threshold_min /
+# threshold_max (both for a range).
+
 # One gang of a multi-gang accessory as an action or condition target: JSON row form
 # (repeatable; keys: accessory, property|characteristic, value, room, service_name,
 # service_id, service_index; condition rows also accept operator)

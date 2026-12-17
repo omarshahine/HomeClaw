@@ -247,8 +247,16 @@ struct CreateAutomation: ParsableCommand {
     @Option(name: .long, help: "Characteristic to trigger on (e.g., motion_detected, contact_state, occupancy_detected). Mutually exclusive with --press.")
     var characteristic: String?
 
-    @Option(name: .long, help: "Value that triggers the automation (e.g., true, false, 1, 0). Required when --characteristic is set.")
+    @Option(name: .long, help: "Value that triggers the automation (e.g., true, false, 1, 0) — an exact-match event. For a numeric sensor use --trigger-min/--trigger-max instead, or prefix this value with a comparison: '--trigger-value \">=20\"'. A threshold is inclusive: '<=20' and '>=20' are stored as they read, while a strict '<' or '>' is refused (use --condition for a strict gate). Required when --characteristic is set, unless bounds are given.")
     var triggerValue: String?
+
+    // `.unconditional` so a negative bound (`--trigger-min -5`, normal for a temperature
+    // characteristic) is read as the value instead of being taken for an option.
+    @Option(name: .customLong("trigger-min"), parsing: .unconditional, help: "Lower bound of a numeric threshold trigger (native units). Fires when the characteristic reports at or above this value; combine with --trigger-max for a range. Requires --characteristic and excludes --trigger-value.")
+    var triggerMin: String?
+
+    @Option(name: .customLong("trigger-max"), parsing: .unconditional, help: "Upper bound of a numeric threshold trigger (native units). Fires when the characteristic reports at or below this value; combine with --trigger-min for a range. Requires --characteristic and excludes --trigger-value.")
+    var triggerMax: String?
 
     @Option(name: .long, help: "Button index for multi-button accessories (e.g., 1 or 2). For button triggers only.")
     var serviceIndex: Int?
@@ -280,6 +288,14 @@ struct CreateAutomation: ParsableCommand {
     @Flag(name: .long, help: "Output raw JSON")
     var json = false
 
+    func validate() throws {
+        // Checked here so `automations create --trigger-max 20` fails before any socket
+        // round trip, the same way the other flag interactions are validated.
+        if characteristic == nil, triggerMin != nil || triggerMax != nil {
+            throw ValidationError("--trigger-min and --trigger-max require --characteristic")
+        }
+    }
+
     func run() throws {
         try CreateAutomation.validateActionSource(scene: scene, action: action, actionJSON: actionJSON)
 
@@ -294,11 +310,11 @@ struct CreateAutomation: ParsableCommand {
             guard press == "single" else {
                 throw ValidationError("--press and --characteristic are mutually exclusive")
             }
-            guard let triggerValue else {
-                throw ValidationError("--trigger-value is required when --characteristic is set")
-            }
             args["characteristic"] = characteristic
-            args["trigger_value"] = triggerValue
+            Self.applyTriggerShape(
+                try Self.triggerShape(value: triggerValue, min: triggerMin, max: triggerMax),
+                to: &args
+            )
         } else {
             // Button press trigger mode
             let pressType: Int
@@ -375,6 +391,13 @@ struct CreateAutomation: ParsableCommand {
         if triggerType == "button" {
             let pressName = result["press_type"] as? String ?? "?"
             triggerDescription = "\(accessoryName) \(pressName)"
+        } else if triggerType == "threshold" {
+            let charName = result["characteristic"] as? String ?? "?"
+            triggerDescription = "\(accessoryName) " + Self.thresholdDescription(
+                min: result["threshold_min"] as? String,
+                max: result["threshold_max"] as? String,
+                characteristic: charName
+            )
         } else {
             let charName = result["characteristic"] as? String ?? "?"
             let charValue = result["trigger_value"] as? String ?? "?"
@@ -414,6 +437,213 @@ struct CreateAutomation: ParsableCommand {
             }
         }
         RowJSON.printWarnings(result)
+    }
+
+    /// How a create-time trigger is expressed on the wire.
+    enum TriggerShape: Equatable {
+        case equality(String)
+        case threshold(min: String?, max: String?)
+    }
+
+    /// Collapse `--trigger-value`, `--trigger-min` and `--trigger-max` into one wire form.
+    ///
+    /// A leading comparison on `--trigger-value` is sugar for the matching bound: an exact
+    /// value is useless on a continuous sensor such as `current_light_level`, because the
+    /// sensor never reports that precise number. The socket contract stays unambiguous —
+    /// the app receives either one bare value or explicit bounds, never an operator it has
+    /// to interpret — so this parsing rule lives only here.
+    ///
+    /// HomeKit threshold ranges are inclusive (`≤`/`≥`), which is why `<=` and `>=` map
+    /// straight through while a strict `<`/`>` is refused instead of being silently
+    /// widened to the inclusive bound it would actually be stored as. A strict numeric
+    /// gate is still expressible as `--condition 'Lux:current_light_level:<20'`.
+    static func triggerShape(value rawValue: String?, min rawMin: String?, max rawMax: String?) throws -> TriggerShape {
+        var min = try Self.thresholdBound(rawMin, flag: "--trigger-min")
+        var max = try Self.thresholdBound(rawMax, flag: "--trigger-max")
+        guard let rawValue else {
+            guard min != nil || max != nil else {
+                throw ValidationError(
+                    "--trigger-value or --trigger-min/--trigger-max is required when --characteristic is set"
+                )
+            }
+            return try Self.checkedThreshold(min: min, max: max)
+        }
+        let value = rawValue.trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty else { throw ValidationError("--trigger-value must be non-empty") }
+        // A value that is nothing but an operator has no operand to compare with; writing it
+        // through would create an exact match on the literal text "!=".
+        if ["<", ">", "<=", ">=", "==", "!="].contains(value) {
+            throw ValidationError("--trigger-value '\(value)' has no value")
+        }
+        guard let split = Self.splitComparison(value) else {
+            // `splitComparisonPrefix` only peels a prefix in front of a number or an on/off
+            // token, because a string characteristic may legitimately hold "<none>". So an
+            // unsplit value is an exact-match value and is written through verbatim: a
+            // create that worked before this flag existed must keep working, and guessing
+            // that "<none>" meant a threshold would break it.
+            guard min == nil, max == nil else {
+                throw ValidationError(
+                    "--trigger-value cannot be combined with --trigger-min/--trigger-max. "
+                        + "Pass one exact value, or bounds — not both."
+                )
+            }
+            return .equality(value)
+        }
+        guard min == nil, max == nil else {
+            throw ValidationError(
+                "--trigger-value '\(value)' already carries a bound; do not combine it with --trigger-min/--trigger-max."
+            )
+        }
+        switch split.op {
+        case "==":
+            guard !split.value.isEmpty else {
+                throw ValidationError("--trigger-value '==' has no value")
+            }
+            return .equality(split.value)
+        case "!=":
+            // Only a numeric operand means a threshold; "!=allow" is an exact-match value that
+            // predates this flag and must keep working.
+            guard Self.isFiniteNumber(split.value) else { return .equality(value) }
+            throw ValidationError(
+                "A threshold trigger cannot express '!=': HomeKit range events compare inside a range. "
+                    + "Use --condition 'Accessory:property:!=value' for an exclusion gate."
+            )
+        case "<", ">":
+            // `splitComparisonPrefix` also peels boolean tokens, so "<on" arrives here with a
+            // non-numeric operand. That is an exact-match value, not a malformed threshold:
+            // refusing it would break a create that worked before bounds existed, and telling
+            // the caller to write "<=on" would send them to a value the bound parser rejects.
+            try Self.requireNumericOperand(split.value, op: split.op, in: value)
+            guard Self.isFiniteNumber(split.value) else { return .equality(value) }
+            throw ValidationError(
+                "--trigger-value '\(value)' asks for a strict bound, but HomeKit stores threshold ranges "
+                    + "inclusively. Write '\(split.op)=\(split.value)' for '\(split.op == "<" ? "≤" : "≥") \(split.value)', "
+                    + "or use --condition for a strict gate."
+            )
+        case "<=", ">=":
+            // Same rule: "<=on" is an exact-match value, because no numeric bound can be made
+            // from "on".
+            try Self.requireNumericOperand(split.value, op: split.op, in: value)
+            guard Self.isFiniteNumber(split.value) else { return .equality(value) }
+            let bound = try Self.thresholdBound(split.value, flag: "--trigger-value '\(split.op)'")
+            if split.op == "<=" { max = bound } else { min = bound }
+            return try Self.checkedThreshold(min: min, max: max)
+        default:
+            throw ValidationError("Unknown comparison '\(split.op)' in --trigger-value '\(value)'")
+        }
+    }
+
+    /// Numeric text for one bound. The characteristic's metadata decides the accepted
+    /// domain in the app; the CLI only needs a number so an obvious mistake fails here
+    /// instead of after a socket round trip.
+    static func thresholdBound(_ raw: String?, flag: String) throws -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else {
+            throw ValidationError("\(flag) needs a number in the characteristic's native units.")
+        }
+        // The sibling `edit-threshold` command validates with `Double`, so accepting only plain
+        // decimals here would refuse a bound the app and the edit path both take ("1e1") — but
+        // `Double` also takes `0x10`, which HomeKit never stores, so the shared predicate gates
+        // the spelling.
+        guard Self.isFiniteNumber(trimmed) else {
+            throw ValidationError(
+                "\(flag) '\(raw)' is not a number. Threshold bounds use the characteristic's native units, e.g. 20 or 20.5."
+            )
+        }
+        return trimmed
+    }
+
+    private static func checkedThreshold(min: String?, max: String?) throws -> TriggerShape {
+        if let min, let max, let lower = Double(min), let upper = Double(max), lower > upper {
+            throw ValidationError("--trigger-min \(min) is above --trigger-max \(max).")
+        }
+        return .threshold(min: min, max: max)
+    }
+
+    /// Split a leading comparison operator from its operand.
+    ///
+    /// `RowJSON.splitComparisonPrefix` only peels a prefix in front of a plain decimal, because
+    /// condition rows rely on that. A bound may be any finite number the app can parse —
+    /// `--trigger-max 1e1` is accepted — so the same forms have to split here too. Otherwise
+    /// `--trigger-value "<=1e1"` would be written as an exact-match value while
+    /// `--trigger-max 1e1` created a threshold.
+    static func splitComparison(_ value: String) -> (op: String, value: String)? {
+        if let split = RowJSON.splitComparisonPrefix(value) { return (split.op, split.value) }
+        for op in ["<=", ">=", "==", "!=", "<", ">"] where value.hasPrefix(op) {
+            let operand = String(value.dropFirst(op.count)).trimmingCharacters(in: .whitespaces)
+            if Self.isFiniteNumber(operand) { return (op, operand) }
+        }
+        return nil
+    }
+
+    /// Whether the text is a decimal number the app will accept as a bound.
+    ///
+    /// The CLI target does not link the app module, so this mirrors
+    /// `AutomationThreshold.isDecimalNumber` rather than sharing it; both are pinned by a spelling
+    /// test on either side (`CreateThresholdTriggerTests`, `AutomationThresholdTests`) so they
+    /// cannot drift silently.
+    static func isFiniteNumber(_ text: String) -> Bool {
+        text.wholeMatch(of: /[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?/) != nil
+            && Double(text)?.isFinite == true
+    }
+
+    /// Refuse a comparison whose operand is numeric only after a `%` suffix.
+    ///
+    /// `splitComparisonPrefix` accepts "40%" as a numeric operand, so the comparison is
+    /// recognised; but a bound is in the characteristic's native units and the app would reject
+    /// "40%". Writing it as an exact-match value instead would restore the never-firing event
+    /// this flag exists to prevent, so say what is wrong.
+    private static func requireNumericOperand(_ operand: String, op: String, in value: String) throws {
+        // A bare operator has no operand at all; without this it would be written through as an
+        // empty exact-match value.
+        guard !operand.isEmpty else {
+            throw ValidationError("--trigger-value '\(op)' has no value")
+        }
+        guard !Self.isFiniteNumber(operand) else { return }
+        let stripped = operand.hasSuffix("%") ? String(operand.dropLast()) : operand
+        guard Self.isFiniteNumber(stripped) else { return }
+        // A strict `<`/`>` bound is refused downstream, so the suggestion has to be inclusive
+        // for those operators or the caller follows the advice into a second error. Built from
+        // the operator and operand, never by rewriting the whole value: replacing "<" with "<="
+        // inside "<=" itself produced "<==40".
+        let suggestedOp = op == "<" ? "<=" : (op == ">" ? ">=" : op)
+        let suggestion = suggestedOp + stripped
+        throw ValidationError(
+            "--trigger-value '\(value)' uses a percent suffix. Threshold bounds are in the "
+                + "characteristic's native units (percent is usually 0–100 there), so pass "
+                + "'\(suggestion)' — or use --condition for a percentage comparison."
+        )
+    }
+
+    /// Map a resolved trigger onto the socket arguments.
+    ///
+    /// Split out of `run()` so a test can assert the wire form: a threshold create sends
+    /// bounds and never a `trigger_value`, which is what stops the app from also writing an
+    /// equality event next to the range.
+    static func applyTriggerShape(_ shape: TriggerShape, to args: inout [String: Any]) {
+        switch shape {
+        case let .equality(value):
+            args["trigger_value"] = value
+        case let .threshold(min, max):
+            if let min { args["threshold_min"] = min }
+            if let max { args["threshold_max"] = max }
+        }
+    }
+
+    /// CLI-side rendering of a threshold trigger. Mirrors `AutomationThreshold.describe` in
+    /// the app, which the CLI cannot import: `homeclaw-cli` is a separate target whose
+    /// sources are only `Sources/homeclaw-cli`. Two copies of the wording exist, and each is
+    /// pinned by its own test (`rendering` here, `testDescribeUsesInclusiveSymbols` there), so
+    /// a change to one side is caught only in its own suite — this is a known duplicate, not
+    /// a guard against drift.
+    static func thresholdDescription(min: String?, max: String?, characteristic: String) -> String {
+        switch (min, max) {
+        case let (min?, max?): return "\(characteristic) between \(min) and \(max)"
+        case let (min?, nil): return "\(characteristic) ≥ \(min)"
+        case let (nil, max?): return "\(characteristic) ≤ \(max)"
+        case (nil, nil): return "\(characteristic) in range"
+        }
     }
 
     /// Format an array of HomeKit weekday numbers (1=Sun ... 7=Sat) as a comma-separated label.

@@ -72,6 +72,9 @@ jobs:
       - name: Verify condition operator wiring
         run: node scripts/check-condition-operators.mjs
 
+      - name: Verify threshold trigger create wiring
+        run: node scripts/check-threshold-trigger-create.mjs
+
       - name: Build MCP server
         run: npm run build:mcp
 

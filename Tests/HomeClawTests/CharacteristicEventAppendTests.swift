@@ -323,6 +323,18 @@ private func verifyFloatTargets() throws {
         try expect(CharacteristicEventAppend.value(value, format: "uint8", minimum: nil, maximum: nil, valid: nil) == nil,
                    "Underflow must not become a zero integer trigger: \(value)")
     }
+    // One parser backs append_event, retarget_event and edit_threshold, so covering the uint64
+    // spelling once here covers all three: they differ in transport, not in parsing.
+    for spelling in ["20", "20.0", "2e1"] {
+        try expect(CharacteristicEventAppend.value(spelling, format: "uint64", minimum: nil, maximum: nil, valid: nil)?.intValue == 20,
+                   "uint64 must accept \(spelling)")
+    }
+    try expect(CharacteristicEventAppend.value("18446744073709551615", format: "uint64", minimum: nil, maximum: nil, valid: nil)?.uint64Value == UInt64.max,
+               "uint64 must carry UInt64.max exactly")
+    for refused in ["18446744073709551616", "0x10", "20 lux"] {
+        try expect(CharacteristicEventAppend.value(refused, format: "uint64", minimum: nil, maximum: nil, valid: nil) == nil,
+                   "uint64 must refuse \(refused)")
+    }
     for value in ["0", "-0.000e-400", "+0.0E-50", "0x0p-2000"] {
         try expect(parse(value)?.floatValue == 0, "An explicit zero must remain valid: \(value)")
     }
