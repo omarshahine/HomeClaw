@@ -25,6 +25,9 @@ settings:
     CODE_SIGN_STYLE: Automatic
 
 packages:
+  swift-sdk:
+    url: https://github.com/modelcontextprotocol/swift-sdk.git
+    exactVersion: "1.0.0"
   swift-argument-parser:
     url: https://github.com/apple/swift-argument-parser.git
     from: "1.7.0"
@@ -284,6 +287,8 @@ targets:
         excludes:
           - "**/Commands/_disabled/**"
     dependencies:
+      - package: swift-sdk
+        product: MCP
       - package: swift-argument-parser
         product: ArgumentParser
       - package: SwiftTUI

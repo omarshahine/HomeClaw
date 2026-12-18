@@ -820,38 +820,7 @@ final class SocketServer: @unchecked Sendable {
                 }
 
             case "status":
-                let cacheInfo: [String: Any] = [
-                    "cached_accessories": CharacteristicCache.shared.cachedAccessoryCount,
-                    "is_stale": CharacteristicCache.shared.isStale,
-                    "last_warmed": CharacteristicCache.shared.lastWarmedString as Any,
-                ]
-                let formatter = ISO8601DateFormatter()
-                let cb = WebhookCircuitBreaker.shared
-                let webhookConfig = HomeClawConfig.shared.webhookConfig
-                var webhookInfo: [String: Any] = [
-                    "enabled": webhookConfig?.enabled ?? false,
-                    "url": webhookConfig?.url ?? "",
-                    "url_configured": !(webhookConfig?.url.isEmpty ?? true),
-                    "circuit_state": cb.state.rawValue,
-                    "consecutive_failures": cb.consecutiveFailures,
-                    "total_delivered": cb.totalDeliveredCount,
-                    "total_dropped": cb.totalDroppedCount,
-                ]
-                if cb.state != .closed {
-                    webhookInfo["soft_trip_count"] = cb.softTripCount
-                    webhookInfo["remaining_seconds"] = cb.remainingCooldownSeconds
-                }
-                if let status = cb.lastHTTPStatus { webhookInfo["last_http_status"] = status }
-                if let d = cb.lastSuccessDate { webhookInfo["last_success"] = formatter.string(from: d) }
-                if let d = cb.lastFailureDate { webhookInfo["last_failure"] = formatter.string(from: d) }
-
-                result = [
-                    "ready": hk.isReady,
-                    "homes": hk.homes.count,
-                    "accessories": hk.totalAccessoryCount,
-                    "cache": cacheInfo,
-                    "webhook": webhookInfo,
-                ] as [String: Any]
+                result = Self.status()
 
             case "list_homes":
                 result = await hk.listHomes()
@@ -982,7 +951,7 @@ final class SocketServer: @unchecked Sendable {
                 result = HomeClawConfig.shared.toDict()
 
             case "events":
-                let limit = (args["limit"] as? Int) ?? (args["limit"] as? String).flatMap(Int.init) ?? 100
+                let limit = ToolHandlers.eventLimit(args)
                 let typeFilter: HomeEventLogger.EventType? = (args["type"] as? String).flatMap {
                     HomeEventLogger.EventType(rawValue: $0)
                 }
@@ -1019,12 +988,7 @@ final class SocketServer: @unchecked Sendable {
                 result = try await Self.testWebhook()
 
             case "webhook_reset":
-                WebhookCircuitBreaker.shared.manualReset()
-                let cb = WebhookCircuitBreaker.shared
-                result = [
-                    "circuit_state": cb.state.rawValue,
-                    "message": "Circuit breaker reset to closed",
-                ] as [String: Any]
+                result = Self.resetWebhook()
 
             case "event_log_stats":
                 result = HomeEventLogger.shared.logStats()
@@ -1912,6 +1876,56 @@ final class SocketServer: @unchecked Sendable {
             homeID: args["home_id"] as? String,
             apply: parseBool(args, key: "apply")
         )
+    }
+
+    @MainActor
+    static func status() -> [String: Any] {
+        let hk = HomeKitManager.shared
+        let cacheInfo: [String: Any] = [
+            "cached_accessories": CharacteristicCache.shared.cachedAccessoryCount,
+            "is_stale": CharacteristicCache.shared.isStale,
+            "last_warmed": CharacteristicCache.shared.lastWarmedString as Any,
+        ]
+        return [
+            "ready": hk.isReady,
+            "homes": hk.homes.count,
+            "accessories": hk.totalAccessoryCount,
+            "cache": cacheInfo,
+            "webhook": webhookStatus(),
+        ]
+    }
+
+    @MainActor
+    static func webhookStatus() -> [String: Any] {
+        let formatter = ISO8601DateFormatter()
+        let cb = WebhookCircuitBreaker.shared
+        let webhookConfig = HomeClawConfig.shared.webhookConfig
+        var webhookInfo: [String: Any] = [
+            "enabled": webhookConfig?.enabled ?? false,
+            "url": webhookConfig?.url ?? "",
+            "url_configured": !(webhookConfig?.url.isEmpty ?? true),
+            "circuit_state": cb.state.rawValue,
+            "consecutive_failures": cb.consecutiveFailures,
+            "total_delivered": cb.totalDeliveredCount,
+            "total_dropped": cb.totalDroppedCount,
+        ]
+        if cb.state != .closed {
+            webhookInfo["soft_trip_count"] = cb.softTripCount
+            webhookInfo["remaining_seconds"] = cb.remainingCooldownSeconds
+        }
+        if let status = cb.lastHTTPStatus { webhookInfo["last_http_status"] = status }
+        if let d = cb.lastSuccessDate { webhookInfo["last_success"] = formatter.string(from: d) }
+        if let d = cb.lastFailureDate { webhookInfo["last_failure"] = formatter.string(from: d) }
+        return webhookInfo
+    }
+
+    @MainActor
+    static func resetWebhook() -> [String: Any] {
+        WebhookCircuitBreaker.shared.manualReset()
+        return [
+            "circuit_state": WebhookCircuitBreaker.shared.state.rawValue,
+            "message": "Circuit breaker reset to closed",
+        ]
     }
 
     @MainActor
