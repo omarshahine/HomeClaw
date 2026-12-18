@@ -201,6 +201,7 @@ enum DemoFixtures {
     @MainActor
     static func control(
         id: String, characteristic: String, value: String,
+        serviceType: String? = nil, serviceName: String? = nil,
         serviceID: String? = nil, serviceIndex: Int? = nil, dryRun: Bool = false
     ) throws -> [String: Any]? {
         guard let acc = accessories.first(where: { $0.id == id }) else { return nil }
@@ -208,8 +209,8 @@ enum DemoFixtures {
         if dryRun {
             // A fixture exposes one service without a HomeKit label index.
             guard HomeKitManager.serviceMatches(
-                serviceType: acc.category, serviceName: acc.name, serviceUUID: acc.serviceID, labelIndex: nil,
-                type: nil, name: nil, id: serviceID, index: serviceIndex
+                serviceType: acc.serviceType, serviceName: acc.serviceName, serviceUUID: acc.serviceID, labelIndex: nil,
+                type: serviceType, name: serviceName, id: serviceID, index: serviceIndex
             ) else {
                 throw HomeKitManager.ControlError.serviceNotFound("No demo service matches the selectors")
             }
@@ -237,7 +238,7 @@ enum DemoFixtures {
                 "dry_run": true, "valid": true, "name": acc.name, "id": id,
                 "characteristic": characteristic, "current_value": previous,
                 "new_value": value, "parsed_value": "\(parsed)", "home": homeName,
-                "service": ["id": acc.serviceID, "name": acc.name, "type": acc.category],
+                "service": acc.serviceDescriptor,
             ]
         }
         current[characteristic] = value
@@ -250,7 +251,7 @@ enum DemoFixtures {
         // whether verification was asked for.
         result["characteristic"] = characteristic
         result["value"] = value
-        result["service"] = ["id": acc.id, "name": acc.name, "type": acc.category]
+        result["service"] = acc.serviceDescriptor
         return result
     }
 
@@ -1177,6 +1178,12 @@ enum DemoFixtures {
             category == "lock" ? "00000000-0000-4000-8000-000000000222" : "\(id).demo-service"
         }
 
+        var serviceName: String { "Demo Service" }
+        var serviceType: String { category == "lock" ? "lock" : "demo" }
+        var serviceDescriptor: [String: String] {
+            ["id": serviceID, "name": serviceName, "type": serviceType]
+        }
+
         func detailDict(
             roomName: String,
             state: [String: String],
@@ -1208,12 +1215,9 @@ enum DemoFixtures {
                     characteristicID: characteristicID
                 )
             }
-            dict["services"] = [[
-                "id": serviceID,
-                "name": "Demo Service",
-                "type": category == "lock" ? "lock" : "demo",
-                "characteristics": characteristics,
-            ]]
+            var service: [String: Any] = serviceDescriptor
+            service["characteristics"] = characteristics
+            dict["services"] = [service]
             return refresh
                 ? readReport.applyingFreshness(to: dict)
                 : AccessoryReadReport.applyingNoRefresh(to: dict)

@@ -761,10 +761,16 @@ final class SocketServer: @unchecked Sendable {
         let args = json["args"] as? [String: Any] ?? [:]
         let hk = HomeKitManager.shared
 
-        // Only the nested arguments reach the tool. Never validate and then
-        // silently drop a selector supplied in the ordinary socket position.
-        if command == "mcp_call", args["home_id"] != nil || args["home"] != nil {
-            return encodeResponse(success: false, error: "For mcp_call, specify the home only in args.arguments.home_id")
+        // Only nested arguments reach the tool. Dropping a misplaced dry_run
+        // or home selector could turn a preview into a write to the wrong home.
+        if command == "mcp_call" {
+            guard json.keys.allSatisfy({ $0 == "command" || $0 == "args" }),
+                  args.keys.allSatisfy({ $0 == "name" || $0 == "arguments" }) else {
+                return encodeResponse(
+                    success: false,
+                    error: "mcp_call accepts only command and args, with only name and arguments in args. Put tool options in args.arguments."
+                )
+            }
         }
 
         // Reject an explicit home that matches nothing, for every command, before

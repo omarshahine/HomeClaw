@@ -658,6 +658,7 @@ final class HomeKitManager: NSObject, Observable {
             try Self.validateControlWrite(type: type, property: characteristic, writable: true)
             guard var result = try DemoFixtures.control(
                 id: id, characteristic: characteristic, value: value,
+                serviceType: serviceType, serviceName: serviceName,
                 serviceID: serviceID, serviceIndex: serviceIndex, dryRun: dryRun
             ) else {
                 throw ControlError.accessoryNotFound(id)

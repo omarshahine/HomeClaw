@@ -37,13 +37,24 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(invalid["error"] as? String, "Invalid arguments")
     }
 
-    func testOuterHomeSelectorsRejectedEvenWithValidFixtureHome() async throws {
-        for key in ["home_id", "home"] {
-            let args: [String: Any] = ["name": "homekit_status", key: DemoFixtures.homeID]
-            let reply = try await request("mcp_call", args)
-            XCTAssertEqual(reply["success"] as? Bool, false)
-            XCTAssertEqual(reply["error"] as? String, "For mcp_call, specify the home only in args.arguments.home_id")
+    func testUnexpectedEnvelopeKeysNeverReachWriteHandler() async throws {
+        let control = ["action": "control", "accessory_id": "fixture", "characteristic": "power", "value": "on"]
+        let misplaced: [String: Any] = [
+            "dry_run": true, "home_id": DemoFixtures.homeID, "home": DemoFixtures.homeID, "unknown": NSNull(),
+        ]
+        for (key, value) in misplaced {
+            let args: [String: Any] = ["name": "homekit_accessories", "arguments": control, key: value]
+            let reply = try await request("mcp_call", args, registry: UnexpectedCallRegistry())
+            XCTAssertEqual(reply["success"] as? Bool, false, key)
+            XCTAssertTrue(try XCTUnwrap(reply["error"] as? String).contains("args.arguments"), key)
         }
+    }
+
+    func testMisplacedRootDryRunNeverReachesRegistry() async throws {
+        let data = Data(#"{"command":"mcp_call","dry_run":true,"args":{"name":"homekit_status"}}"#.utf8)
+        let line = await SocketServer.shared.processRequest(data, registry: UnexpectedCallRegistry())
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        XCTAssertEqual(reply["success"] as? Bool, false)
     }
 
     func testMalformedNestedHomeSelectorsNeverReachRegistry() async throws {
@@ -144,17 +155,38 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(DemoFixtures.accessoryState, before)
     }
 
-    func testDemoPreviewServiceCanBeUsedForLockRead() throws {
+    func testDemoPreviewMatchesAdvertisedServiceNameAndType() throws {
+        let light = try XCTUnwrap(DemoFixtures.accessories.first { DemoFixtures.accessoryState[$0.id]?["brightness"] != nil })
+        let detail = try XCTUnwrap(DemoFixtures.accessoryDetail(id: light.id))
+        let service = try XCTUnwrap((detail["services"] as? [[String: Any]])?.first)
+        let name = try XCTUnwrap(service["name"] as? String)
+        let type = try XCTUnwrap(service["type"] as? String)
+        func preview(_ type: String, _ name: String) throws -> [String: Any]? {
+            try DemoFixtures.control(
+                id: light.id, characteristic: "brightness", value: "50",
+                serviceType: type, serviceName: name, serviceID: light.serviceID, dryRun: true)
+        }
+        XCTAssertNotNil(try preview(type, name))
+        XCTAssertThrowsError(try preview(type, "missing"))
+        XCTAssertThrowsError(try preview("missing", name))
+    }
+
+    func testDemoPreviewAndWriteServicesCanBeUsedForLockRead() throws {
         let lock = try XCTUnwrap(DemoFixtures.accessories.first { $0.category == "lock" })
-        let result = try XCTUnwrap(DemoFixtures.control(
-            id: lock.id, characteristic: "lock_target_state", value: "unlocked", serviceID: lock.serviceID, dryRun: true))
-        let service = try XCTUnwrap(result["service"] as? [String: String])
-        XCTAssertEqual(service["id"], lock.serviceID)
-        XCTAssertEqual(result["parsed_value"] as? String, "0")
-        let read = try DemoFixtures.getLockState(
-            id: XCTUnwrap(UUID(uuidString: lock.id)), homeID: XCTUnwrap(UUID(uuidString: DemoFixtures.homeID)),
-            serviceID: XCTUnwrap(UUID(uuidString: service["id"] ?? "")))
-        XCTAssertNotNil(read)
+        let before = DemoFixtures.accessoryState
+        defer { DemoFixtures.accessoryState = before }
+        for dryRun in [true, false] {
+            let result = try XCTUnwrap(DemoFixtures.control(
+                id: lock.id, characteristic: "lock_target_state", value: "unlocked",
+                serviceID: lock.serviceID, dryRun: dryRun))
+            let service = try XCTUnwrap(result["service"] as? [String: String])
+            XCTAssertEqual(service["id"], lock.serviceID)
+            if dryRun { XCTAssertEqual(result["parsed_value"] as? String, "0") }
+            let read = try DemoFixtures.getLockState(
+                id: XCTUnwrap(UUID(uuidString: lock.id)), homeID: XCTUnwrap(UUID(uuidString: DemoFixtures.homeID)),
+                serviceID: XCTUnwrap(UUID(uuidString: service["id"] ?? "")))
+            XCTAssertNotNil(read)
+        }
     }
 
     func testWebhookSetupPreservesFiltersAndEndpoint() throws {
@@ -206,7 +238,7 @@ private struct UnexpectedCallRegistry: MCPToolRegistry {
     let toolsJSON = Data("[]".utf8)
 
     func call(name: String, arguments: Data) async -> Data {
-        XCTFail("Invalid home selector reached the registry")
+        XCTFail("Invalid relay request reached the registry")
         return Data("{}".utf8)
     }
 }
