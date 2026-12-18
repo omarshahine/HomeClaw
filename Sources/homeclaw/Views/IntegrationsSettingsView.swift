@@ -462,9 +462,10 @@ struct IntegrationsSettingsView: View {
         let entry = (servers[Self.serverName] ?? servers[Self.legacyServerName]) as? [String: Any]
         if let command = entry?["command"] as? String, (command as NSString).lastPathComponent == "node" {
             let candidates: [String]
-            if command == "node" {
-                let path = (entry?["env"] as? [String: String])?["PATH"]
-                    ?? ProcessInfo.processInfo.environment["PATH"] ?? ""
+            if command == "node", let path = (entry?["env"] as? [String: Any])?["PATH"] as? String {
+                candidates = path.split(separator: ":").map { "\($0)/node" }
+            } else if command == "node" {
+                let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
                 candidates = path.split(separator: ":").map { "\($0)/node" }
                     + ["/usr/local/bin/node", "/opt/homebrew/bin/node", "/usr/bin/node"]
             } else {

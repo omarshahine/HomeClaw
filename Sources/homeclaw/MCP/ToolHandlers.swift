@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// Inject only the HomeKit operation so control requests can be exercised without live devices.
@@ -29,7 +30,7 @@ enum ToolHandlers {
         guard let args = (try? JSONSerialization.jsonObject(with: arguments)) as? [String: Any] else {
             return error("Invalid arguments")
         }
-        guard validateArguments(args, tool: name) else { return error("Invalid arguments") }
+        guard validateArguments(args, tool: name, isHTTP: isHTTP) else { return error("Invalid arguments") }
 
         do {
             let result: Any = try await { () async throws -> Any in
@@ -118,16 +119,20 @@ enum ToolHandlers {
     /// Shape check for a tool call's arguments. Internal so the bound rules can be tested
     /// directly: `boundText` returning nil is the same answer for "absent" and "invalid", and
     /// only this function distinguishes them.
-    static func validateArguments(_ args: [String: Any], tool: String) -> Bool {
+    static func validateArguments(_ args: [String: Any], tool: String, isHTTP: Bool = false) -> Bool {
         let integerKeys = ["press_type", "service_index", "limit", "duration_seconds"]
         for key in integerKeys where args[key] != nil {
             guard let number = args[key] as? NSNumber, String(cString: number.objCType) != "c", String(cString: number.objCType) != "C", number.doubleValue.rounded() == number.doubleValue else { return false }
         }
         if let press = args["press_type"] as? NSNumber, !(0...2).contains(press.intValue) { return false }
         if let index = args["service_index"] as? NSNumber, index.intValue < 1 { return false }
-        if let limit = args["limit"] as? NSNumber, !(1...1000).contains(limit.intValue) { return false }
+        if args["limit"] != nil {
+            guard let limit = int(args, "limit"), limit >= 1 else { return false }
+            if limit > 1000 && (tool != "homekit_events" || isHTTP) { return false }
+        }
         if let duration = args["duration_seconds"] as? NSNumber, !(1...86400).contains(duration.intValue) { return false }
-        for key in ["dry_run", "verify", "no_refresh", "enabled", "allow_mixed", "clear_duration"] where args[key] != nil { guard args[key] is Bool else { return false } }
+        if args["dry_run"] != nil && dryRunValue(args, tool: tool) == nil { return false }
+        for key in ["verify", "no_refresh", "enabled", "allow_mixed", "clear_duration"] where args[key] != nil { guard args[key] is Bool else { return false } }
         for key in ["home_id", "accessory_id", "room", "query", "category", "characteristic", "value", "service_type", "service_name", "service_id", "scene_id", "id", "name", "new_name", "display_as", "group", "time", "since", "type", "action"] where args[key] != nil { guard args[key] is String else { return false } }
         // Threshold bounds accept a numeric string or a JSON number, which is what the socket
         // and the stdio handler accept. Validation and forwarding read them through the same
@@ -141,9 +146,23 @@ enum ToolHandlers {
         }
         for key in ["actions", "conditions", "assignments"] where args[key] != nil { guard args[key] is [[String: Any]] || args[key] is [[String: String]] else { return false } }
         for key in ["weekdays", "time_after", "time_before", "members"] where args[key] != nil { guard let values = args[key] as? [Any] else { return false }; if key == "weekdays" { guard values.allSatisfy({ ($0 as? NSNumber).map { String(cString: $0.objCType) != "c" && $0.doubleValue.rounded() == $0.doubleValue && (1...7).contains($0.intValue) } == true }) else { return false } } else { guard values.allSatisfy({ $0 is String }) else { return false } } }
-        _ = tool
         return true
     }
+    static func dryRunValue(_ args: [String: Any], tool: String) -> Bool? {
+        let value = args["dry_run"]
+        if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
+            return number.boolValue
+        }
+        // These legacy Node actions recognize the exact string "true" as preview
+        // and "false" as apply. Consent-sensitive actions still require booleans.
+        guard tool == "homekit_automations",
+              let action = string(args, "action"),
+              ["create", "create_time", "create_presence", "delete", "add_condition", "edit"].contains(action),
+              let text = value as? String, text == "true" || text == "false"
+        else { return nil }
+        return text == "true"
+    }
+
     struct FreshnessViolation: LocalizedError { let message: String; var errorDescription: String? { message } }
 
     /// Enforces the get_accessory freshness contract, as `lib/freshness.js` does
@@ -240,7 +259,8 @@ enum ToolHandlers {
 
     @MainActor private static func automations(_ args: [String: Any], hk: HomeKitManager) async throws -> Any {
         let action = string(args, "action") ?? "list"
-        let home = string(args, "home_id"), dry = bool(args, "dry_run")
+        let home = string(args, "home_id")
+        let dry = dryRunValue(args, tool: "homekit_automations") ?? false
         switch action {
         case "list": return await hk.listAutomations(homeID: home)
         case "get": guard let id = string(args, "id") else { throw HomeKitManager.ControlError.invalidArgument("id is required") }; return try await hk.getAutomation(id: id, homeID: home)

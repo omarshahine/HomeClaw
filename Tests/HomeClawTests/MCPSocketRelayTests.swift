@@ -98,6 +98,33 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(ToolHandlers.eventLimit(["limit": "8"]), 8)
     }
 
+    func testEventHistoryKeepsExplicitLargeLocalLimits() {
+        let args = ["limit": 1500]
+        XCTAssertTrue(ToolHandlers.validateArguments(args, tool: "homekit_events"))
+        XCTAssertEqual(ToolHandlers.eventLimit(args), ToolHandlers.eventLimit(["limit": "1500"]))
+        XCTAssertEqual(ToolHandlers.eventLimit(args), 1500)
+        XCTAssertFalse(ToolHandlers.validateArguments(args, tool: "homekit_events", isHTTP: true))
+        XCTAssertFalse(ToolHandlers.validateArguments(["limit": 0], tool: "homekit_events"))
+    }
+
+    func testAutomationDryRunMatchesLegacyStringAndBooleanForms() {
+        let tool = "homekit_automations"
+        for action in ["create", "create_time", "create_presence", "delete", "add_condition", "edit"] {
+            for (value, preview) in [(true, true), (false, false), ("true", true), ("false", false)] as [(Any, Bool)] {
+                let args: [String: Any] = ["action": action, "dry_run": value]
+                XCTAssertTrue(ToolHandlers.validateArguments(args, tool: tool))
+                XCTAssertEqual(ToolHandlers.dryRunValue(args, tool: tool), preview)
+            }
+            for invalid in ["TRUE", "yes", "1", 1, 0, NSNull()] as [Any] {
+                XCTAssertFalse(ToolHandlers.validateArguments(["action": action, "dry_run": invalid], tool: tool))
+            }
+        }
+        for action in ["append_event", "retarget_event", "edit_threshold", "migrate_actions"] {
+            XCTAssertFalse(ToolHandlers.validateArguments(["action": action, "dry_run": "false"], tool: tool))
+        }
+        XCTAssertFalse(ToolHandlers.validateArguments(["dry_run": "true"], tool: "homekit_accessories"))
+    }
+
     func testInvalidCallsFailClosed() async throws {
         let unknown = try await request("mcp_call", ["name": "unknown"])
         XCTAssertEqual(unknown["success"] as? Bool, false)
