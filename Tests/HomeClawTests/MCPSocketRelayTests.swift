@@ -118,6 +118,28 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(relay["error"] as? String), direct["error"] as? String)
     }
 
+    func testDefaultHomeSelectionResolvesNameAndUUID() async {
+        let primary = UUID().uuidString
+        let secondary = UUID().uuidString
+        let homes = [
+            ["id": primary, "name": "Primary"],
+            ["id": secondary, "name": "Secondary"],
+        ]
+        let byName = await HomeKitManager.resolvedDefaultHomeID("secondary") { homes }
+        let byID = await HomeKitManager.resolvedDefaultHomeID(secondary) { homes }
+        let unknown = await HomeKitManager.resolvedDefaultHomeID("unlisted") { homes }
+        XCTAssertEqual(byName, secondary)
+        XCTAssertEqual(byID, secondary)
+        XCTAssertEqual(unknown, "unlisted")
+        for clear in ["", "None"] {
+            let result = await HomeKitManager.resolvedDefaultHomeID(clear) {
+                XCTFail("Clearing the selection must not wait for HomeKit")
+                return []
+            }
+            XCTAssertNil(result)
+        }
+    }
+
     func testDemoControlPreviewDoesNotMutateState() throws {
         let id = try XCTUnwrap(DemoFixtures.accessories.first { DemoFixtures.accessoryState[$0.id]?["brightness"] != nil }?.id)
         let before = DemoFixtures.accessoryState
@@ -128,31 +150,48 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(DemoFixtures.accessoryState, before)
     }
 
-    func testDemoPreviewRejectsMissingReadOnlyAndInvalidControls() throws {
+    func testDemoPreviewAndWriteRejectInvalidControlsWithoutMutation() throws {
         let before = DemoFixtures.accessoryState
+        defer { DemoFixtures.accessoryState = before }
         let light = try XCTUnwrap(before.first { $0.value["brightness"] != nil }?.key)
         let lock = try XCTUnwrap(before.first { $0.value["lock_current_state"] != nil }?.key)
         for (id, property, value) in [(light, "missing", "1"), (light, "brightness", "preview"),
                                       (light, "power", "invalid"), (lock, "lock_current_state", "locked")] {
-            XCTAssertThrowsError(try DemoFixtures.control(id: id, characteristic: property, value: value, dryRun: true))
-        }
-        XCTAssertEqual(DemoFixtures.accessoryState, before)
-    }
-
-    func testDemoPreviewRejectsMismatchedServiceSelectors() throws {
-        let lock = try XCTUnwrap(DemoFixtures.accessories.first { $0.category == "lock" })
-        let before = DemoFixtures.accessoryState
-        for (id, index) in [("missing", nil as Int?), (lock.serviceID, 2), (lock.serviceID, 1)] {
-            XCTAssertThrowsError(try DemoFixtures.control(
-                id: lock.id, characteristic: "lock_target_state", value: "unlocked",
-                serviceID: id, serviceIndex: index, dryRun: true
-            )) { error in
-                guard case HomeKitManager.ControlError.serviceNotFound = error else {
-                    return XCTFail("Expected a service mismatch")
-                }
+            for dryRun in [true, false] {
+                XCTAssertThrowsError(try DemoFixtures.control(id: id, characteristic: property, value: value, dryRun: dryRun))
+                XCTAssertEqual(DemoFixtures.accessoryState, before)
             }
         }
-        XCTAssertEqual(DemoFixtures.accessoryState, before)
+    }
+
+    func testDemoPreviewAndWriteRejectMismatchedServiceSelectors() throws {
+        let lock = try XCTUnwrap(DemoFixtures.accessories.first { $0.category == "lock" })
+        let before = DemoFixtures.accessoryState
+        defer { DemoFixtures.accessoryState = before }
+        for (id, index) in [("missing", nil as Int?), (lock.serviceID, 2), (lock.serviceID, 1)] {
+            for dryRun in [true, false] {
+                XCTAssertThrowsError(try DemoFixtures.control(
+                    id: lock.id, characteristic: "lock_target_state", value: "unlocked",
+                    serviceID: id, serviceIndex: index, dryRun: dryRun
+                )) { error in
+                    guard case HomeKitManager.ControlError.serviceNotFound = error else {
+                        return XCTFail("Expected a service mismatch")
+                    }
+                }
+                XCTAssertEqual(DemoFixtures.accessoryState, before)
+            }
+        }
+    }
+
+    func testDemoWriteUpdatesTheSameCharacteristicAsPreview() throws {
+        let before = DemoFixtures.accessoryState
+        defer { DemoFixtures.accessoryState = before }
+        let id = try XCTUnwrap(before.first { $0.value["power_state"] != nil }?.key)
+        let value = before[id]?["power_state"] == "On" ? "Off" : "On"
+        let result = try XCTUnwrap(DemoFixtures.control(id: id, characteristic: "power", value: value))
+        XCTAssertEqual((result["state"] as? [String: String])?["power_state"], value)
+        let preview = try XCTUnwrap(DemoFixtures.control(id: id, characteristic: "power", value: value, dryRun: true))
+        XCTAssertEqual(preview["current_value"] as? String, value)
     }
 
     func testDemoPreviewMatchesAdvertisedServiceNameAndType() throws {

@@ -206,34 +206,34 @@ enum DemoFixtures {
     ) throws -> [String: Any]? {
         guard let acc = accessories.first(where: { $0.id == id }) else { return nil }
         var current = state(for: id)
+        // A fixture exposes one service without a HomeKit label index.
+        guard HomeKitManager.serviceMatches(
+            serviceType: acc.serviceType, serviceName: acc.serviceName, serviceUUID: acc.serviceID, labelIndex: nil,
+            type: serviceType, name: serviceName, id: serviceID, index: serviceIndex
+        ) else {
+            throw HomeKitManager.ControlError.serviceNotFound("No demo service matches the selectors")
+        }
+        let name = CharacteristicMapper.name(for: characteristic.uppercased()).lowercased()
+        let key = switch name {
+        case "power": "power_state"
+        case "target_heating_cooling": "target_heating_cooling_state"
+        default: name
+        }
+        guard let previous = current[name] ?? current[key] else {
+            throw HomeKitManager.ControlError.characteristicNotFound(characteristic)
+        }
+        let format: String
+        switch key {
+        case "power_state": format = HMCharacteristicMetadataFormatBool
+        case "hue", "target_temperature", "rotation_speed": format = HMCharacteristicMetadataFormatFloat
+        case "brightness", "target_heating_cooling_state", "target_position", "lock_target_state":
+            format = HMCharacteristicMetadataFormatInt
+        default: throw HomeKitManager.ControlError.characteristicNotWritable(characteristic)
+        }
+        guard let parsed = CharacteristicMapper.parseValue(value, format: format) else {
+            throw HomeKitManager.ControlError.invalidValue("Cannot parse '\(value)' for \(characteristic)")
+        }
         if dryRun {
-            // A fixture exposes one service without a HomeKit label index.
-            guard HomeKitManager.serviceMatches(
-                serviceType: acc.serviceType, serviceName: acc.serviceName, serviceUUID: acc.serviceID, labelIndex: nil,
-                type: serviceType, name: serviceName, id: serviceID, index: serviceIndex
-            ) else {
-                throw HomeKitManager.ControlError.serviceNotFound("No demo service matches the selectors")
-            }
-            let name = CharacteristicMapper.name(for: characteristic.uppercased()).lowercased()
-            let key = switch name {
-            case "power": "power_state"
-            case "target_heating_cooling": "target_heating_cooling_state"
-            default: name
-            }
-            guard let previous = current[name] ?? current[key] else {
-                throw HomeKitManager.ControlError.characteristicNotFound(characteristic)
-            }
-            let format: String
-            switch key {
-            case "power_state": format = HMCharacteristicMetadataFormatBool
-            case "hue", "target_temperature", "rotation_speed": format = HMCharacteristicMetadataFormatFloat
-            case "brightness", "target_heating_cooling_state", "target_position", "lock_target_state":
-                format = HMCharacteristicMetadataFormatInt
-            default: throw HomeKitManager.ControlError.characteristicNotWritable(characteristic)
-            }
-            guard let parsed = CharacteristicMapper.parseValue(value, format: format) else {
-                throw HomeKitManager.ControlError.invalidValue("Cannot parse '\(value)' for \(characteristic)")
-            }
             return [
                 "dry_run": true, "valid": true, "name": acc.name, "id": id,
                 "characteristic": characteristic, "current_value": previous,
@@ -241,7 +241,7 @@ enum DemoFixtures {
                 "service": acc.serviceDescriptor,
             ]
         }
-        current[characteristic] = value
+        current[key] = value
         accessoryState[id] = current
         var result = acc.summaryDict(roomName: roomName(for: acc.roomID), state: current)
         // Match the real control response shape. Demo accessories are single-service,

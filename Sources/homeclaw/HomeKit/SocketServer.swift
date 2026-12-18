@@ -962,23 +962,7 @@ final class SocketServer: @unchecked Sendable {
 
             case "set_config":
                 if let homeID = args["default_home_id"] as? String {
-                    if homeID.isEmpty || homeID.lowercased() == "none" {
-                        HomeClawConfig.shared.defaultHomeID = nil
-                    } else {
-                        // Accept UUID or name — resolve name to UUID
-                        let resolvedID: String
-                        let allHomes = await hk.listHomes()
-                        if let match = allHomes.first(where: {
-                            ($0["id"] as? String) == homeID
-                                || ($0["name"] as? String)?.localizedCaseInsensitiveCompare(homeID)
-                                    == .orderedSame
-                        }), let id = match["id"] as? String {
-                            resolvedID = id
-                        } else {
-                            resolvedID = homeID
-                        }
-                        HomeClawConfig.shared.defaultHomeID = resolvedID
-                    }
+                    HomeClawConfig.shared.defaultHomeID = await HomeKitManager.resolvedDefaultHomeID(homeID)
                 }
                 if let mode = args["accessory_filter_mode"] as? String {
                     HomeClawConfig.shared.filterMode = mode

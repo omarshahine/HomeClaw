@@ -899,7 +899,9 @@ enum ToolHandlers {
                     switch string(args, "action") ?? "get" {
                     case "get": return HomeClawConfig.shared.toDict()
                     case "set":
-                        if let home = string(args, "default_home_id") { HomeClawConfig.shared.defaultHomeID = home.isEmpty || home.lowercased() == "none" ? nil : home }
+                        if let home = string(args, "default_home_id") {
+                            HomeClawConfig.shared.defaultHomeID = await HomeKitManager.resolvedDefaultHomeID(home)
+                        }
                         if let mode = string(args, "accessory_filter_mode") { HomeClawConfig.shared.filterMode = mode }
                         if let ids = args["allowed_accessory_ids"] as? [String] { HomeClawConfig.shared.setAllowedAccessories(ids) }
                         return HomeClawConfig.shared.toDict()

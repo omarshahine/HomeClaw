@@ -411,6 +411,20 @@ final class HomeKitManager: NSObject, Observable {
         }
     }
 
+    /// Both configuration transports store the UUID used by the Settings picker.
+    /// Keep set_config's fallback for selectors absent from the current snapshot.
+    static func resolvedDefaultHomeID(
+        _ selector: String, listHomes: @MainActor () async -> [[String: Any]] = { await HomeKitManager.shared.listHomes() }
+    ) async -> String? {
+        guard !selector.isEmpty, selector.lowercased() != "none" else { return nil }
+        let homes = await listHomes()
+        let match = homes.first {
+            ($0["id"] as? String) == selector
+                || ($0["name"] as? String)?.localizedCaseInsensitiveCompare(selector) == .orderedSame
+        }
+        return match?["id"] as? String ?? selector
+    }
+
     // MARK: - Rooms
 
     func listRooms(homeID: String? = nil) async -> [[String: Any]] {
