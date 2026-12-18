@@ -37,8 +37,30 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertNotNil(cache["is_stale"])
         let http = await HomeClawMCPToolRegistry.http.call(name: "homekit_status", arguments: Data("{}".utf8))
         let limited = try XCTUnwrap(JSONSerialization.jsonObject(with: http) as? NSDictionary)
+        XCTAssertEqual(status["homes"] as? Int, HomeKitManager.shared.homeCount)
+        XCTAssertEqual(status["homes"] as? Int, limited["homes"] as? Int)
         XCTAssertNil(limited["webhook"])
         XCTAssertNil(limited["cache"])
+    }
+
+    func testConfigGetMatchesSocketSummary() async throws {
+        // Skip the readiness wait because the test host never starts HomeKit.
+        func summary(_ line: String) async throws -> NSDictionary {
+            let task = Task { @MainActor in await SocketServer.shared.processRequest(Data(line.utf8)) }
+            task.cancel()
+            let data = Data((await task.value).utf8)
+            let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? NSDictionary)
+            return try XCTUnwrap(reply["data"] as? NSDictionary)
+        }
+        let direct = try await summary(#"{"command":"get_config"}"#)
+        let implicit = try await summary(#"{"command":"mcp_call","args":{"name":"homekit_config"}}"#)
+        let explicit = try await summary(#"{"command":"mcp_call","args":{"name":"homekit_config","arguments":{"action":"get"}}}"#)
+        XCTAssertEqual(implicit, direct)
+        XCTAssertEqual(explicit, direct)
+        XCTAssertNotNil(implicit["config"] as? NSDictionary)
+        XCTAssertNotNil(implicit["available_homes"] as? NSArray)
+        XCTAssertNotNil(implicit["total_accessories"] as? Int)
+        XCTAssertNotNil(implicit["filtered_accessories"] as? Int)
     }
 
     func testWebhookStatusProjectsSocketCircuitFields() async throws {

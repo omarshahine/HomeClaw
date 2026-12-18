@@ -1,7 +1,7 @@
 import ArgumentParser
 import Foundation
 
-struct HomeKitCLI: AsyncParsableCommand {
+struct HomeKitCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "homeclaw-cli",
         abstract: "Control HomeKit accessories via HomeClaw",

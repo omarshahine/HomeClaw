@@ -900,7 +900,7 @@ enum ToolHandlers {
                 case "homekit_manage": return try await manage(args, hk: hk)
                 case "homekit_config":
                     switch string(args, "action") ?? "get" {
-                    case "get": return HomeClawConfig.shared.toDict()
+                    case "get": return await SocketServer.configSummary()
                     case "set":
                         if let home = string(args, "default_home_id") {
                             HomeClawConfig.shared.defaultHomeID = await HomeKitManager.resolvedDefaultHomeID(home)

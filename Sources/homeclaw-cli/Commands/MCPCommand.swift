@@ -2,7 +2,7 @@ import ArgumentParser
 import Foundation
 import MCP
 
-struct MCPCommand: AsyncParsableCommand {
+struct MCPCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "mcp", abstract: "Serve HomeClaw tools over MCP stdio"
     )
@@ -11,7 +11,20 @@ struct MCPCommand: AsyncParsableCommand {
     // replacing the running app's socket or accepting arbitrary filesystem paths.
     @Option(help: .hidden) var testSocketID: UInt64?
 
-    func run() async throws {
+    func run() throws {
+        let socketID = testSocketID
+        Task.detached {
+            do {
+                try await Self.serve(testSocketID: socketID)
+                Self.exit()
+            } catch {
+                Self.exit(withError: error)
+            }
+        }
+        dispatchMain()
+    }
+
+    private static func serve(testSocketID: UInt64?) async throws {
         let testPath: String?
         if let testSocketID {
             guard let group = FileManager.default.containerURL(
@@ -27,7 +40,9 @@ struct MCPCommand: AsyncParsableCommand {
                 // Keep blocking socket I/O off the SDK's cooperative executor.
                 DispatchQueue.global(qos: .userInitiated).async {
                     continuation.resume(with: Result {
-                        try SocketClient.exchange(request, path: testPath ?? SocketClient.socketPath, timeout: .seconds(30))
+                        try SocketClient.exchange(
+                            request, paths: testPath.map { [$0] } ?? SocketClient.socketPaths, timeout: .seconds(30)
+                        )
                     })
                 }
             }

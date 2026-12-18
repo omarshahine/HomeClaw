@@ -911,23 +911,7 @@ final class SocketServer: @unchecked Sendable {
                 )
 
             case "get_config":
-                // Return current config plus summary counts
-                let homesList = await hk.listHomes()
-                let allCount = hk.totalAccessoryCount
-                let filteredCount: Int
-                if HomeClawConfig.shared.filterMode == "allowlist",
-                   let allowed = HomeClawConfig.shared.allowedIDs
-                {
-                    filteredCount = allowed.count
-                } else {
-                    filteredCount = allCount
-                }
-                result = [
-                    "config": HomeClawConfig.shared.toDict(),
-                    "available_homes": homesList,
-                    "total_accessories": allCount,
-                    "filtered_accessories": filteredCount,
-                ] as [String: Any]
+                result = await Self.configSummary()
 
             case "set_config":
                 if let homeID = args["default_home_id"] as? String {
@@ -1879,6 +1863,27 @@ final class SocketServer: @unchecked Sendable {
     }
 
     @MainActor
+    static func configSummary() async -> [String: Any] {
+        let hk = HomeKitManager.shared
+        let homesList = await hk.listHomes()
+        let allCount = hk.totalAccessoryCount
+        let filteredCount: Int
+        if HomeClawConfig.shared.filterMode == "allowlist",
+           let allowed = HomeClawConfig.shared.allowedIDs
+        {
+            filteredCount = allowed.count
+        } else {
+            filteredCount = allCount
+        }
+        return [
+            "config": HomeClawConfig.shared.toDict(),
+            "available_homes": homesList,
+            "total_accessories": allCount,
+            "filtered_accessories": filteredCount,
+        ]
+    }
+
+    @MainActor
     static func status() -> [String: Any] {
         let hk = HomeKitManager.shared
         let cacheInfo: [String: Any] = [
@@ -1888,7 +1893,7 @@ final class SocketServer: @unchecked Sendable {
         ]
         return [
             "ready": hk.isReady,
-            "homes": hk.homes.count,
+            "homes": hk.homeCount,
             "accessories": hk.totalAccessoryCount,
             "cache": cacheInfo,
             "webhook": webhookStatus(),

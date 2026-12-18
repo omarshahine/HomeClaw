@@ -18,25 +18,19 @@ enum SocketClient {
         return String(cString: pw.pointee.pw_dir) + "/Library/Group Containers/group.com.shahine.homeclaw/homeclaw.sock"
     }()
 
-    /// Socket path — uses the App Group container API (works in both sandboxed
-    /// and unsandboxed builds), then falls back to a hardcoded path and /tmp.
-    static var socketPath: String {
-        // Preferred: use the proper container API (works sandboxed and unsandboxed)
-        if let container = FileManager.default.containerURL(
+    static var socketPaths: [String] {
+        let group = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: "group.com.shahine.homeclaw"
-        ) {
-            let path = container.appendingPathComponent("homeclaw.sock").path
-            if FileManager.default.fileExists(atPath: path) {
-                return path
-            }
-        }
+        )?.appendingPathComponent("homeclaw.sock").path
+        var paths: [String] = []
+        if let group { paths.append(group) }
+        if let fallbackPath, fallbackPath != group { paths.append(fallbackPath) }
+        paths.append("/tmp/homeclaw.sock")
+        return paths
+    }
 
-        // Fallback: hardcoded path for unsandboxed builds where containerURL returns nil
-        if let fallbackPath, FileManager.default.fileExists(atPath: fallbackPath) {
-            return fallbackPath
-        }
-
-        return "/tmp/homeclaw.sock"
+    static var socketPath: String {
+        socketPaths.first { FileManager.default.fileExists(atPath: $0) } ?? "/tmp/homeclaw.sock"
     }
 
     struct CLIRequest: Codable {
@@ -84,21 +78,40 @@ enum SocketClient {
     static func sendAny(command: String, args: [String: Any]? = nil) throws -> CLIResponse {
         var request: [String: Any] = ["command": command]
         if let args { request["args"] = args }
-        let data = try exchange(JSONSerialization.data(withJSONObject: request), path: socketPath)
+        let data = try exchange(JSONSerialization.data(withJSONObject: request), paths: [socketPath])
         return try JSONDecoder().decode(CLIResponse.self, from: data)
+    }
+
+    private static func connectionError(_ code: Int32) -> ClientError {
+        switch code {
+        case ENOENT, ECONNREFUSED: return .appNotRunning
+        default: return .connectionFailed(String(cString: strerror(code)))
+        }
     }
 
     static func validateSocket(_ path: String, owner: uid_t = getuid()) throws {
         var info = stat()
-        guard lstat(path, &info) == 0 else { throw ClientError.appNotRunning }
+        guard lstat(path, &info) == 0 else { throw connectionError(errno) }
         guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == owner else {
             throw ClientError.connectionFailed("Refusing untrusted HomeClaw socket")
         }
     }
 
     /// One request per connection. Never retry a dispatched write.
-    static func exchange(_ request: Data, path: String, timeout: Duration? = nil) throws -> Data {
+    static func exchange(_ request: Data, paths: [String], timeout: Duration? = nil) throws -> Data {
         let deadline = timeout.map { ContinuousClock.now + $0 }
+        for path in paths {
+            do {
+                return try exchange(request, path: path, deadline: deadline)
+            } catch ClientError.appNotRunning {
+                // Only ENOENT/ECONNREFUSED before dispatch may select another listener.
+                continue
+            }
+        }
+        throw ClientError.appNotRunning
+    }
+
+    private static func exchange(_ request: Data, path: String, deadline: ContinuousClock.Instant?) throws -> Data {
         try validateSocket(path)
         // Create Unix socket
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -143,13 +156,14 @@ enum SocketClient {
         }
 
         if connectResult != 0 {
-            guard errno == EINPROGRESS else { throw ClientError.appNotRunning }
+            guard errno == EINPROGRESS else { throw connectionError(errno) }
             try wait(POLLOUT)
             var error: Int32 = 0
             var size = socklen_t(MemoryLayout.size(ofValue: error))
-            guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0, error == 0 else {
-                throw ClientError.appNotRunning
+            guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 else {
+                throw ClientError.connectionFailed("Cannot check socket connection")
             }
+            guard error == 0 else { throw connectionError(error) }
         }
 
         var requestData = request
