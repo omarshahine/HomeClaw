@@ -1,4 +1,5 @@
 import Foundation
+import HomeKit
 
 /// Synthetic HomeKit-shaped data used when `HomeKitManager.isDemoMode` is true.
 ///
@@ -198,15 +199,35 @@ enum DemoFixtures {
     /// Updates `accessoryState[id]` and returns the new summary dict, matching
     /// `controlAccessory`'s real return shape. Invalid ids surface as `nil`.
     @MainActor
-    static func control(id: String, characteristic: String, value: String, dryRun: Bool = false) -> [String: Any]? {
+    static func control(id: String, characteristic: String, value: String, dryRun: Bool = false) throws -> [String: Any]? {
         guard let acc = accessories.first(where: { $0.id == id }) else { return nil }
         var current = state(for: id)
         if dryRun {
+            let name = CharacteristicMapper.name(for: characteristic.uppercased()).lowercased()
+            let key = switch name {
+            case "power": "power_state"
+            case "target_heating_cooling": "target_heating_cooling_state"
+            default: name
+            }
+            guard let previous = current[name] ?? current[key] else {
+                throw HomeKitManager.ControlError.characteristicNotFound(characteristic)
+            }
+            let format: String
+            switch key {
+            case "power_state": format = HMCharacteristicMetadataFormatBool
+            case "hue", "target_temperature", "rotation_speed": format = HMCharacteristicMetadataFormatFloat
+            case "brightness", "target_heating_cooling_state", "target_position", "lock_target_state":
+                format = HMCharacteristicMetadataFormatInt
+            default: throw HomeKitManager.ControlError.characteristicNotWritable(characteristic)
+            }
+            guard let parsed = CharacteristicMapper.parseValue(value, format: format) else {
+                throw HomeKitManager.ControlError.invalidValue("Cannot parse '\(value)' for \(characteristic)")
+            }
             return [
                 "dry_run": true, "valid": true, "name": acc.name, "id": id,
-                "characteristic": characteristic, "current_value": current[characteristic] ?? "unknown",
-                "new_value": value, "parsed_value": value, "home": homeName,
-                "service": ["id": acc.id, "name": acc.name, "type": acc.category],
+                "characteristic": characteristic, "current_value": previous,
+                "new_value": value, "parsed_value": "\(parsed)", "home": homeName,
+                "service": ["id": acc.serviceID, "name": acc.name, "type": acc.category],
             ]
         }
         current[characteristic] = value

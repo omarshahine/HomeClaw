@@ -761,6 +761,12 @@ final class SocketServer: @unchecked Sendable {
         let args = json["args"] as? [String: Any] ?? [:]
         let hk = HomeKitManager.shared
 
+        // Only the nested arguments reach the tool. Never validate and then
+        // silently drop a selector supplied in the ordinary socket position.
+        if command == "mcp_call", args["home_id"] != nil || args["home"] != nil {
+            return encodeResponse(success: false, error: "For mcp_call, specify the home only in args.arguments.home_id")
+        }
+
         // Reject an explicit home that matches nothing, for every command, before
         // dispatch. `filteredHomes` falls back to the primary home, which would
         // otherwise turn `set … --home <typo>` into a write against the wrong home.

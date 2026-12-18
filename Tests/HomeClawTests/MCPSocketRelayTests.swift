@@ -37,6 +37,15 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(invalid["error"] as? String, "Invalid arguments")
     }
 
+    func testOuterHomeSelectorsRejectedEvenWithValidFixtureHome() async throws {
+        for key in ["home_id", "home"] {
+            let args: [String: Any] = ["name": "homekit_status", key: DemoFixtures.homeID]
+            let reply = try await request("mcp_call", args)
+            XCTAssertEqual(reply["success"] as? Bool, false)
+            XCTAssertEqual(reply["error"] as? String, "For mcp_call, specify the home only in args.arguments.home_id")
+        }
+    }
+
     func testNestedUnknownHomeCannotFallBackToPrimary() async throws {
         let data = Data(#"{"command":"mcp_call","args":{"name":"homekit_status","arguments":{"home_id":"unknown"}}}"#.utf8)
         // No HomeKit manager starts in the test host. Cancel its readiness wait
@@ -86,12 +95,37 @@ final class MCPSocketRelayTests: XCTestCase {
     }
 
     func testDemoControlPreviewDoesNotMutateState() throws {
-        let id = try XCTUnwrap(DemoFixtures.accessories.first?.id)
+        let id = try XCTUnwrap(DemoFixtures.accessories.first { DemoFixtures.accessoryState[$0.id]?["brightness"] != nil }?.id)
         let before = DemoFixtures.accessoryState
-        let result = try XCTUnwrap(DemoFixtures.control(id: id, characteristic: "power", value: "preview", dryRun: true))
+        let result = try XCTUnwrap(DemoFixtures.control(id: id, characteristic: "power", value: "off", dryRun: true))
         XCTAssertEqual(result["dry_run"] as? Bool, true)
-        XCTAssertEqual(result["new_value"] as? String, "preview")
+        XCTAssertEqual(result["parsed_value"] as? String, "false")
+        XCTAssertEqual(result["current_value"] as? String, before[id]?["power_state"])
         XCTAssertEqual(DemoFixtures.accessoryState, before)
+    }
+
+    func testDemoPreviewRejectsMissingReadOnlyAndInvalidControls() throws {
+        let before = DemoFixtures.accessoryState
+        let light = try XCTUnwrap(before.first { $0.value["brightness"] != nil }?.key)
+        let lock = try XCTUnwrap(before.first { $0.value["lock_current_state"] != nil }?.key)
+        for (id, property, value) in [(light, "missing", "1"), (light, "brightness", "preview"),
+                                      (light, "power", "invalid"), (lock, "lock_current_state", "locked")] {
+            XCTAssertThrowsError(try DemoFixtures.control(id: id, characteristic: property, value: value, dryRun: true))
+        }
+        XCTAssertEqual(DemoFixtures.accessoryState, before)
+    }
+
+    func testDemoPreviewServiceCanBeUsedForLockRead() throws {
+        let lock = try XCTUnwrap(DemoFixtures.accessories.first { $0.category == "lock" })
+        let result = try XCTUnwrap(DemoFixtures.control(
+            id: lock.id, characteristic: "lock_target_state", value: "unlocked", dryRun: true))
+        let service = try XCTUnwrap(result["service"] as? [String: String])
+        XCTAssertEqual(service["id"], lock.serviceID)
+        XCTAssertEqual(result["parsed_value"] as? String, "0")
+        let read = try DemoFixtures.getLockState(
+            id: XCTUnwrap(UUID(uuidString: lock.id)), homeID: XCTUnwrap(UUID(uuidString: DemoFixtures.homeID)),
+            serviceID: XCTUnwrap(UUID(uuidString: service["id"] ?? "")))
+        XCTAssertNotNil(read)
     }
 
     func testWebhookSetupPreservesFiltersAndEndpoint() throws {

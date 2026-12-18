@@ -454,10 +454,13 @@ enum CharacteristicMapper {
         if isSecurityState(property) {
             return securityStateValue(stringValue, property: property)
         }
-        let metadata = characteristic.metadata
+        return parseValue(stringValue, format: characteristic.metadata?.format)
+    }
 
+    /// Demo accessories supply a synthetic format but use the live value parser.
+    static func parseValue(_ stringValue: String, format: String?) -> Any? {
         // Boolean types
-        if metadata?.format == HMCharacteristicMetadataFormatBool {
+        if format == HMCharacteristicMetadataFormatBool {
             switch stringValue.lowercased() {
             case "true", "on", "1", "yes": return true
             case "false", "off", "0", "no": return false
@@ -466,11 +469,11 @@ enum CharacteristicMapper {
         }
 
         // Integer types
-        if metadata?.format == HMCharacteristicMetadataFormatInt
-            || metadata?.format == HMCharacteristicMetadataFormatUInt8
-            || metadata?.format == HMCharacteristicMetadataFormatUInt16
-            || metadata?.format == HMCharacteristicMetadataFormatUInt32
-            || metadata?.format == HMCharacteristicMetadataFormatUInt64
+        if format == HMCharacteristicMetadataFormatInt
+            || format == HMCharacteristicMetadataFormatUInt8
+            || format == HMCharacteristicMetadataFormatUInt16
+            || format == HMCharacteristicMetadataFormatUInt32
+            || format == HMCharacteristicMetadataFormatUInt64
         {
             // Handle named values
             switch stringValue.lowercased() {
@@ -489,7 +492,7 @@ enum CharacteristicMapper {
         }
 
         // Float types
-        if metadata?.format == HMCharacteristicMetadataFormatFloat {
+        if format == HMCharacteristicMetadataFormatFloat {
             return Float(stringValue)
         }
 
