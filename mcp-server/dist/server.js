@@ -7344,7 +7344,7 @@ function createSocketClient(socketPaths2, timeoutMs = TIMEOUT_MS, uid = process.
 }
 var socketPaths = [APP_GROUP_SOCKET, LEGACY_SOCKET];
 var sendCommand = createSocketClient(socketPaths);
-var probeMCPTools = () => createSocketClient(socketPaths, 2e3)("mcp_tools");
+var probeMCPTools = () => createSocketClient(socketPaths, 2e3)("mcp_tools", { include_relay_version: true });
 
 // node_modules/zod/v4/core/util.js
 var util_exports = {};
@@ -18412,8 +18412,8 @@ async function startNative() {
     return false;
   }
   try {
-    const tools2 = await probeMCPTools();
-    if (!Array.isArray(tools2) || tools2.length === 0) return false;
+    const relay = await probeMCPTools();
+    if (!Number.isInteger(relay?.relay_version) || relay.relay_version < 1 || !Array.isArray(relay.tools) || relay.tools.length === 0) return false;
   } catch {
     return false;
   }

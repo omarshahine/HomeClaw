@@ -27,9 +27,12 @@ enum ToolHandlers {
         isHTTP: Bool = false
     ) async -> Data {
         guard allToolNames.contains(name) else { return error("Unknown tool: \(name)") }
-        guard let args = (try? JSONSerialization.jsonObject(with: arguments)) as? [String: Any] else {
+        guard var args = (try? JSONSerialization.jsonObject(with: arguments)) as? [String: Any] else {
             return error("Invalid arguments")
         }
+        // Match legacy stdio for omitted selectors, including the parsers
+        // that consume the whole arguments dictionary.
+        if string(args, "home_id") == "" { args.removeValue(forKey: "home_id") }
         guard validateArguments(args, tool: name, isHTTP: isHTTP) else { return error("Invalid arguments") }
 
         do {
@@ -58,7 +61,7 @@ enum ToolHandlers {
                         guard let query = string(args, "query") else { throw HomeKitManager.ControlError.invalidArgument("query is required") }
                         return await hk.searchAccessories(query: query, category: string(args, "category"), homeID: string(args, "home_id"))
                     case "control":
-                        guard let id = string(args, "accessory_id"), let characteristic = string(args, "characteristic"), let value = string(args, "value") else { throw HomeKitManager.ControlError.invalidArgument("accessory_id, characteristic, and value are required") }
+                        guard let id = string(args, "accessory_id"), let characteristic = string(args, "characteristic"), let value = nonEmptyString(args, "value") else { throw HomeKitManager.ControlError.invalidArgument("accessory_id, characteristic, and value are required") }
                         return try await control.controlAccessory(id: id, characteristic: characteristic, value: value, homeID: string(args, "home_id"), serviceType: string(args, "service_type"), serviceName: string(args, "service_name"), serviceID: string(args, "service_id"), serviceIndex: int(args, "service_index"), dryRun: bool(args, "dry_run"), verify: args["verify"] as? Bool ?? true)
                     default: throw HomeKitManager.ControlError.invalidArgument("unknown accessories action")
                     }
@@ -190,6 +193,11 @@ enum ToolHandlers {
 
     private static func string(_ args: [String: Any], _ key: String) -> String? { args[key] as? String }
 
+    private static func nonEmptyString(_ args: [String: Any], _ key: String) -> String? {
+        guard let value = string(args, key), !value.isEmpty else { return nil }
+        return value
+    }
+
     /// Text form of a threshold bound argument.
     ///
     /// The published schema, the socket and the stdio handler all accept a JSON number here.
@@ -230,20 +238,20 @@ enum ToolHandlers {
         guard let action = string(args, "action") else { throw HomeKitManager.ControlError.invalidArgument("action is required") }
         let home = string(args, "home_id"), id = string(args, "id"), dry = bool(args, "dry_run")
         switch action {
-        case "rename": guard let id, let name = string(args, "new_name") else { throw HomeKitManager.ControlError.invalidArgument("id and new_name are required") }; return try await hk.renameAccessory(id: id, newName: name, homeID: home, serviceType: string(args, "service_type"), serviceName: string(args, "service_name"), serviceID: string(args, "service_id"), serviceIndex: int(args, "service_index"), dryRun: dry)
+        case "rename": guard let id, let name = nonEmptyString(args, "new_name") else { throw HomeKitManager.ControlError.invalidArgument("id and new_name are required") }; return try await hk.renameAccessory(id: id, newName: name, homeID: home, serviceType: string(args, "service_type"), serviceName: string(args, "service_name"), serviceID: string(args, "service_id"), serviceIndex: int(args, "service_index"), dryRun: dry)
         case "list_groups": return try await hk.listServiceGroups(homeID: home)
-        case "create_group": guard let name = string(args, "name"), let members = args["members"] as? [String], !members.isEmpty else { throw HomeKitManager.ControlError.invalidArgument("name and a non-empty members array are required") }; return try await hk.createServiceGroup(name: name, members: members, allowMixed: bool(args, "allow_mixed"), homeID: home, dryRun: dry)
+        case "create_group": guard let name = nonEmptyString(args, "name"), let members = args["members"] as? [String], !members.isEmpty else { throw HomeKitManager.ControlError.invalidArgument("name and a non-empty members array are required") }; return try await hk.createServiceGroup(name: name, members: members, allowMixed: bool(args, "allow_mixed"), homeID: home, dryRun: dry)
         case "add_to_group": guard let group = string(args, "group"), let members = args["members"] as? [String], !members.isEmpty else { throw HomeKitManager.ControlError.invalidArgument("group and a non-empty members array are required") }; return try await hk.addToServiceGroup(groupID: group, members: members, allowMixed: bool(args, "allow_mixed"), homeID: home, dryRun: dry)
         case "remove_from_group": guard let group = string(args, "group"), let members = args["members"] as? [String], !members.isEmpty else { throw HomeKitManager.ControlError.invalidArgument("group and a non-empty members array are required") }; return try await hk.removeFromServiceGroup(groupID: group, members: members, homeID: home, dryRun: dry)
-        case "rename_group": guard let group = string(args, "group"), let name = string(args, "new_name") else { throw HomeKitManager.ControlError.invalidArgument("group and new_name are required") }; return try await hk.renameServiceGroup(groupID: group, newName: name, homeID: home, dryRun: dry)
+        case "rename_group": guard let group = string(args, "group"), let name = nonEmptyString(args, "new_name") else { throw HomeKitManager.ControlError.invalidArgument("group and new_name are required") }; return try await hk.renameServiceGroup(groupID: group, newName: name, homeID: home, dryRun: dry)
         case "delete_group": guard let group = string(args, "group") else { throw HomeKitManager.ControlError.invalidArgument("group is required") }; return try await hk.removeServiceGroup(groupID: group, homeID: home, dryRun: dry)
         case "set_display_as": guard let id, let displayAs = string(args, "display_as") else { throw HomeKitManager.ControlError.invalidArgument("id and display_as are required") }; return try await hk.setDisplayAs(id: id, displayAs: displayAs, homeID: home, serviceType: string(args, "service_type"), serviceName: string(args, "service_name"), serviceID: string(args, "service_id"), serviceIndex: int(args, "service_index"), dryRun: dry)
         case "remove_accessory": guard let id else { throw HomeKitManager.ControlError.invalidArgument("id is required") }; return try await hk.removeAccessory(id: id, homeID: home, dryRun: dry)
         case "assign_rooms": guard let assignments = args["assignments"] as? [[String: String]] else { throw HomeKitManager.ControlError.invalidArgument("assignments is required") }; return try await hk.assignRooms(homeName: home, assignments: assignments, dryRun: dry)
-        case "create_room": guard let name = string(args, "name") else { throw HomeKitManager.ControlError.invalidArgument("name is required") }; return try await hk.createRoom(name: name, homeID: home, dryRun: dry)
-        case "rename_room": guard let id, let name = string(args, "new_name") else { throw HomeKitManager.ControlError.invalidArgument("id and new_name are required") }; return try await hk.renameRoom(roomID: id, newName: name, homeID: home, dryRun: dry)
+        case "create_room": guard let name = nonEmptyString(args, "name") else { throw HomeKitManager.ControlError.invalidArgument("name is required") }; return try await hk.createRoom(name: name, homeID: home, dryRun: dry)
+        case "rename_room": guard let id, let name = nonEmptyString(args, "new_name") else { throw HomeKitManager.ControlError.invalidArgument("id and new_name are required") }; return try await hk.renameRoom(roomID: id, newName: name, homeID: home, dryRun: dry)
         case "remove_room": guard let id else { throw HomeKitManager.ControlError.invalidArgument("id is required") }; return try await hk.removeRoom(roomID: id, homeID: home, dryRun: dry)
-        case "create_zone": guard let name = string(args, "name") else { throw HomeKitManager.ControlError.invalidArgument("name is required") }; return try await hk.createZone(name: name, homeID: home, dryRun: dry)
+        case "create_zone": guard let name = nonEmptyString(args, "name") else { throw HomeKitManager.ControlError.invalidArgument("name is required") }; return try await hk.createZone(name: name, homeID: home, dryRun: dry)
         case "remove_zone": guard let id else { throw HomeKitManager.ControlError.invalidArgument("id is required") }; return try await hk.removeZone(zoneID: id, homeID: home, dryRun: dry)
         case "add_room_to_zone": guard let room = string(args, "room"), let zone = string(args, "zone") else { throw HomeKitManager.ControlError.invalidArgument("room and zone are required") }; return try await hk.addRoomToZone(roomID: room, zoneID: zone, homeID: home, dryRun: dry)
         case "remove_room_from_zone": guard let room = string(args, "room"), let zone = string(args, "zone") else { throw HomeKitManager.ControlError.invalidArgument("room and zone are required") }; return try await hk.removeRoomFromZone(roomID: room, zoneID: zone, homeID: home, dryRun: dry)
@@ -402,12 +410,13 @@ enum ToolHandlers {
     static func webhookSetup(
         _ args: [String: Any], existing: HomeClawConfig.WebhookConfig?
     ) throws -> HomeClawConfig.WebhookConfig {
-        // Only an omitted field may inherit the saved destination or credential.
+        // An empty token, like an omitted token, leaves the saved credential in place.
         for key in ["url", "token"] where args[key] != nil && !(args[key] is String) {
             throw HomeKitManager.ControlError.invalidArgument("\(key) must be a string")
         }
+        let suppliedToken = nonEmptyString(args, "token")
         guard var url = string(args, "url") ?? existing?.url, !url.isEmpty,
-              let token = string(args, "token") ?? existing?.token else {
+              let token = suppliedToken ?? existing?.token else {
             throw HomeKitManager.ControlError.invalidArgument("url and token are required")
         }
         if args["url"] != nil {
@@ -416,7 +425,7 @@ enum ToolHandlers {
                 break
             }
         }
-        guard !url.isEmpty, url == existing?.url || args["token"] is String else {
+        guard !url.isEmpty, url == existing?.url || suppliedToken != nil else {
             throw HomeKitManager.ControlError.invalidArgument("Provide a token when changing the webhook URL")
         }
         return .init(enabled: args["enabled"] as? Bool ?? true, url: url, token: token,

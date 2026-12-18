@@ -7,7 +7,7 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
-for (const scenario of ['bundled launcher', 'plugin launcher', 'legacy app', 'legacy CLI']) {
+for (const scenario of ['bundled launcher', 'plugin launcher', 'legacy app', 'unversioned relay', 'legacy CLI']) {
   test(`bundled launcher selects the correct server (${scenario})`, { timeout: 10000 }, async t => {
     const home = await mkdtemp('/tmp/hc-launch-');
     const socketDirectory = join(home, 'Library/Group Containers/group.com.shahine.homeclaw');
@@ -29,10 +29,11 @@ for (const scenario of ['bundled launcher', 'plugin launcher', 'legacy app', 'le
         data += chunk;
         if (!data.includes('\n')) return;
         const request = JSON.parse(data);
-        requests.push(request.command);
+        requests.push(request);
+        const tools = [{ name: 'native_fixture' }];
         const response = scenario === 'legacy app'
           ? { success: false, error: 'Unknown command: mcp_tools' }
-          : { success: true, data: [{ name: 'native_fixture' }] };
+          : { success: true, data: native ? { relay_version: 1, tools } : tools };
         socket.end(JSON.stringify(response));
       });
     });
@@ -88,6 +89,6 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       assert.equal(client.getServerVersion().name, 'homeclaw');
       assert.ok(tools.some(tool => tool.name === 'homekit_status'));
     }
-    assert.deepEqual(requests, scenario === 'legacy CLI' ? [] : ['mcp_tools']);
+    assert.deepEqual(requests, scenario === 'legacy CLI' ? [] : [{ command: 'mcp_tools', args: { include_relay_version: true } }]);
   });
 }

@@ -23,8 +23,9 @@ async function startNative() {
   }
 
   try {
-    const tools = await probeMCPTools();
-    if (!Array.isArray(tools) || tools.length === 0) return false;
+    const relay = await probeMCPTools();
+    if (!Number.isInteger(relay?.relay_version) || relay.relay_version < 1
+        || !Array.isArray(relay.tools) || relay.tools.length === 0) return false;
   } catch {
     // Older apps reject mcp_tools. The Node server can also start before the app.
     return false;
