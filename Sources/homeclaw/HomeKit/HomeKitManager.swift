@@ -654,9 +654,12 @@ final class HomeKitManager: NSObject, Observable {
         await waitForReady()
 
         if Self.isDemoMode {
-            guard var result = DemoFixtures.control(id: id, characteristic: characteristic, value: value) else {
+            let type = CharacteristicMapper.characteristicType(forName: characteristic.lowercased()) ?? characteristic.uppercased()
+            try Self.validateControlWrite(type: type, property: characteristic, writable: true)
+            guard var result = DemoFixtures.control(id: id, characteristic: characteristic, value: value, dryRun: dryRun) else {
                 throw ControlError.accessoryNotFound(id)
             }
+            if dryRun { return result }
             // Demo writes always land, but honor `verify` so an explicitly unverified
             // write doesn't come back claiming it was confirmed by a readback.
             if verify {

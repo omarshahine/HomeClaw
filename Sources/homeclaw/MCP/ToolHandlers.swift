@@ -1069,6 +1069,11 @@ enum ToolHandlers {
             // to prevent.
             let comparison = try addConditionComparison(condition)
             return try await hk.addAutomationCondition(id: id, accessoryID: accessory, conditionRoom: condition["room"] as? String, property: property, value: value, comparison: comparison, serviceSelector: serviceSelector, homeID: home, dryRun: dry)
+        case "migrate_actions":
+            // The stdio opt-in is case sensitive. Never promote "TRUE" or 1 to a write.
+            var migration = args
+            if let text = args["apply"] as? String { migration["apply"] = text == "true" }
+            return try await SocketServer.shared.migrateActions(migration, automationID: string(args, "id"))
         case "edit_threshold":
             return try await hk.editAutomationThreshold(CharacteristicEventAppend.ThresholdRequest(args))
         case "append_event", "retarget_event":
@@ -1129,11 +1134,34 @@ enum ToolHandlers {
         case "status": return HomeClawConfig.shared.toDict()["webhook"] ?? ["enabled": false]
         case "reset": WebhookCircuitBreaker.shared.manualReset(); return ["reset": true]
         case "setup":
-            guard let url = string(args, "url"), let token = string(args, "token") else { throw HomeKitManager.ControlError.invalidArgument("url and token are required") }
-            HomeClawConfig.shared.webhookConfig = HomeClawConfig.WebhookConfig(enabled: args["enabled"] as? Bool ?? true, url: url, token: token, events: nil, webhookEndpoint: "/hooks/homeclaw")
-            return HomeClawConfig.shared.toDict()["webhook"] ?? [:]
-        case "test": return HomeEventLogger.shared.testWebhook()
+            let config = HomeClawConfig.shared
+            config.webhookConfig = try webhookSetup(args, existing: config.webhookConfig)
+            if config.webhookConfig?.enabled == true && WebhookCircuitBreaker.shared.state == .hardOpen {
+                WebhookCircuitBreaker.shared.fullReset()
+            }
+            return config.toDict()["webhook"] ?? [:]
+        case "test": return try await SocketServer.testWebhook()
         default: throw HomeKitManager.ControlError.invalidArgument("unknown webhook action")
         }
+    }
+
+    static func webhookSetup(
+        _ args: [String: Any], existing: HomeClawConfig.WebhookConfig?
+    ) throws -> HomeClawConfig.WebhookConfig {
+        guard var url = string(args, "url") ?? existing?.url, !url.isEmpty,
+              let token = string(args, "token") ?? existing?.token else {
+            throw HomeKitManager.ControlError.invalidArgument("url and token are required")
+        }
+        if args["url"] != nil {
+            for suffix in ["/hooks/wake", "/hooks/agent", "/hooks"] where url.hasSuffix(suffix) {
+                url.removeLast(suffix.count)
+                break
+            }
+        }
+        guard !url.isEmpty, url == existing?.url || args["token"] is String else {
+            throw HomeKitManager.ControlError.invalidArgument("Provide a token when changing the webhook URL")
+        }
+        return .init(enabled: args["enabled"] as? Bool ?? true, url: url, token: token,
+                     events: existing?.events, webhookEndpoint: existing?.webhookEndpoint)
     }
 }

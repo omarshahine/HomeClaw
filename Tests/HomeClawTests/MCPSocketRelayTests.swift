@@ -75,6 +75,46 @@ final class MCPSocketRelayTests: XCTestCase {
         }
     }
 
+    func testMigrationUsesSocketValidation() async throws {
+        let arguments: [String: Any] = [
+            "action": "migrate_actions", "old_accessory": "source", "new_accessories": [" "],
+        ]
+        let relay = try await request("mcp_call", ["name": "homekit_automations", "arguments": arguments])
+        let direct = try await request("migrate_automation_actions", arguments)
+        XCTAssertEqual(relay["success"] as? Bool, false)
+        XCTAssertEqual(try XCTUnwrap(relay["error"] as? String), direct["error"] as? String)
+    }
+
+    func testDemoControlPreviewDoesNotMutateState() throws {
+        let id = try XCTUnwrap(DemoFixtures.accessories.first?.id)
+        let before = DemoFixtures.accessoryState
+        let result = try XCTUnwrap(DemoFixtures.control(id: id, characteristic: "power", value: "preview", dryRun: true))
+        XCTAssertEqual(result["dry_run"] as? Bool, true)
+        XCTAssertEqual(result["new_value"] as? String, "preview")
+        XCTAssertEqual(DemoFixtures.accessoryState, before)
+    }
+
+    func testWebhookSetupPreservesFiltersAndEndpoint() throws {
+        let existing = HomeClawConfig.WebhookConfig(
+            enabled: true, url: "https://example.invalid", token: "fixture",
+            events: ["scene_triggered"], webhookEndpoint: "/custom")
+        let update = try ToolHandlers.webhookSetup(["token": "replacement"], existing: existing)
+        XCTAssertEqual(update.events, existing.events)
+        XCTAssertEqual(update.webhookEndpoint, existing.webhookEndpoint)
+        XCTAssertEqual(update.url, existing.url)
+        XCTAssertEqual(update.token, "replacement")
+        XCTAssertThrowsError(try ToolHandlers.webhookSetup(["url": "https://other.invalid"], existing: existing))
+    }
+
+    func testUnconfiguredWebhookCannotReportDelivery() async {
+        do {
+            _ = try await SocketServer.testWebhook(nil)
+            XCTFail("Expected an unconfigured webhook to fail")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Webhook URL is not configured")
+        }
+    }
+
     func testWriteFailureRetainsMachineReadableCode() async throws {
         let reply = try await control("brightness")
         XCTAssertEqual(reply["success"] as? Bool, false)

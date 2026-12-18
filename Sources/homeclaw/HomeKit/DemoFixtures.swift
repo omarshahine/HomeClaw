@@ -198,9 +198,17 @@ enum DemoFixtures {
     /// Updates `accessoryState[id]` and returns the new summary dict, matching
     /// `controlAccessory`'s real return shape. Invalid ids surface as `nil`.
     @MainActor
-    static func control(id: String, characteristic: String, value: String) -> [String: Any]? {
+    static func control(id: String, characteristic: String, value: String, dryRun: Bool = false) -> [String: Any]? {
         guard let acc = accessories.first(where: { $0.id == id }) else { return nil }
         var current = state(for: id)
+        if dryRun {
+            return [
+                "dry_run": true, "valid": true, "name": acc.name, "id": id,
+                "characteristic": characteristic, "current_value": current[characteristic] ?? "unknown",
+                "new_value": value, "parsed_value": value, "home": homeName,
+                "service": ["id": acc.id, "name": acc.name, "type": acc.category],
+            ]
+        }
         current[characteristic] = value
         accessoryState[id] = current
         var result = acc.summaryDict(roomName: roomName(for: acc.roomID), state: current)
