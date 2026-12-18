@@ -1,12 +1,19 @@
 import Foundation
 
-/// In-process MCP tool descriptors and handlers for the native HTTP transport.
-///
-/// Only HTTP dispatches through here, and it exposes just the subset allowed by
-/// `HTTPToolPolicy.readOnly`. The stdio MCP server does not use this type: it
-/// runs Node's `lib/handlers`, which shell out to `homeclaw-cli`, which talks to
-/// the app over the control socket. The descriptors below mirror
-/// `lib/schemas.js` so both transports advertise the same schemas.
+/// Inject only the HomeKit operation so control requests can be exercised without live devices.
+@MainActor
+protocol MCPAccessoryControl: Sendable {
+    func controlAccessory(
+        id: String, characteristic: String, value: String, homeID: String?,
+        serviceType: String?, serviceName: String?, serviceID: String?, serviceIndex: Int?,
+        dryRun: Bool, verify: Bool
+    ) async throws -> [String: Any]
+}
+
+extension HomeKitManager: MCPAccessoryControl {}
+
+/// Shared by the local socket relay and the read-only HTTP transport.
+/// The existing Node stdio server still sends individual socket commands.
 enum ToolHandlers {
     // Generated from lib/schemas.js; reviewed as plain JSON.
     // Check/regenerate: node scripts/check-mcp-schema-parity.mjs [--write]
@@ -830,7 +837,9 @@ enum ToolHandlers {
         ((try? JSONSerialization.jsonObject(with: allToolsJSON) as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
     }
 
-    @MainActor static func call(name: String, arguments: Data) async -> Data {
+    @MainActor static func call(
+        name: String, arguments: Data, control: any MCPAccessoryControl = HomeKitManager.shared
+    ) async -> Data {
         guard allToolNames.contains(name) else { return error("Unknown tool: \(name)") }
         guard let args = (try? JSONSerialization.jsonObject(with: arguments)) as? [String: Any] else {
             return error("Invalid arguments")
@@ -862,7 +871,7 @@ enum ToolHandlers {
                         return await hk.searchAccessories(query: query, category: string(args, "category"), homeID: string(args, "home_id"))
                     case "control":
                         guard let id = string(args, "accessory_id"), let characteristic = string(args, "characteristic"), let value = string(args, "value") else { throw HomeKitManager.ControlError.invalidArgument("accessory_id, characteristic, and value are required") }
-                        return try await hk.controlAccessory(id: id, characteristic: characteristic, value: value, homeID: string(args, "home_id"), serviceType: string(args, "service_type"), serviceName: string(args, "service_name"), serviceID: string(args, "service_id"), serviceIndex: int(args, "service_index"), dryRun: bool(args, "dry_run"), verify: args["verify"] as? Bool ?? true)
+                        return try await control.controlAccessory(id: id, characteristic: characteristic, value: value, homeID: string(args, "home_id"), serviceType: string(args, "service_type"), serviceName: string(args, "service_name"), serviceID: string(args, "service_id"), serviceIndex: int(args, "service_index"), dryRun: bool(args, "dry_run"), verify: args["verify"] as? Bool ?? true)
                     default: throw HomeKitManager.ControlError.invalidArgument("unknown accessories action")
                     }
                 case "homekit_rooms": return await hk.listRooms(homeID: string(args, "home_id"))
@@ -905,9 +914,7 @@ enum ToolHandlers {
                 default: throw HomeKitManager.ControlError.invalidArgument("unsupported tool")
                 }
             }()
-            // Native HTTP's default policy still denies mutating actions. If a
-            // local host permits this path, count it here (it does not use the
-            // Unix socket and therefore cannot be counted there).
+            // Count the underlying action here. The socket only sees "mcp_call".
             if !HomeKitManager.isDemoMode, let use = GitHubStarUse.nativeMCP(tool: name, action: string(args, "action"), result: result) {
                 GitHubStarPrompt.shared.record(use)
             }

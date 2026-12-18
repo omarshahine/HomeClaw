@@ -1,0 +1,104 @@
+import XCTest
+@testable import HomeClaw
+
+@MainActor
+final class MCPSocketRelayTests: XCTestCase {
+    private func request(
+        _ command: String, _ args: [String: Any] = [:],
+        registry: any MCPToolRegistry = HomeClawMCPToolRegistry.shared
+    ) async throws -> [String: Any] {
+        let data = try JSONSerialization.data(withJSONObject: ["command": command, "args": args])
+        let line = await SocketServer.shared.processRequest(data, registry: registry)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+    }
+
+    func testListReturnsAllCanonicalDescriptors() async throws {
+        let reply = try await request("mcp_tools")
+        let tools = try XCTUnwrap(reply["data"] as? NSArray)
+        XCTAssertEqual(reply["success"] as? Bool, true)
+        XCTAssertEqual(tools.count, 10)
+        XCTAssertEqual(tools, try JSONSerialization.jsonObject(with: ToolHandlers.allToolsJSON) as? NSArray)
+    }
+
+    func testStatusWithoutArgumentsMatchesDirectCall() async throws {
+        let reply = try await request("mcp_call", ["name": "homekit_status"])
+        let direct = await ToolHandlers.call(name: "homekit_status", arguments: Data("{}".utf8))
+        XCTAssertEqual(reply["success"] as? Bool, true)
+        XCTAssertEqual(try XCTUnwrap(reply["data"] as? NSDictionary), try JSONSerialization.jsonObject(with: direct) as? NSDictionary)
+    }
+
+    func testInvalidCallsFailClosed() async throws {
+        let unknown = try await request("mcp_call", ["name": "unknown"])
+        XCTAssertEqual(unknown["success"] as? Bool, false)
+        XCTAssertEqual(unknown["error"] as? String, "Unknown tool: unknown")
+        let malformed = try await request("mcp_call", ["name": "homekit_status", "arguments": []])
+        XCTAssertEqual(malformed["success"] as? Bool, false)
+        let invalid = try await request("mcp_call", ["name": "homekit_accessories", "arguments": ["dry_run": "yes"]])
+        XCTAssertEqual(invalid["error"] as? String, "Invalid arguments")
+    }
+
+    func testNestedUnknownHomeCannotFallBackToPrimary() async throws {
+        let data = Data(#"{"command":"mcp_call","args":{"name":"homekit_status","arguments":{"home_id":"unknown"}}}"#.utf8)
+        // No HomeKit manager starts in the test host. Cancel its readiness wait
+        // so knowsHome checks the host's empty home list immediately.
+        let task = Task { @MainActor in await SocketServer.shared.processRequest(data) }
+        task.cancel()
+        let line = await task.value
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        XCTAssertEqual(reply["success"] as? Bool, false)
+        XCTAssertEqual(reply["error"] as? String, "Home not found: unknown")
+    }
+
+    private func control(_ property: String) async throws -> [String: Any] {
+        let arguments: [String: Any] = [
+            "action": "control", "accessory_id": "fixture", "characteristic": property,
+            "value": "1", "dry_run": true, "verify": false, "service_index": 2,
+        ]
+        return try await request("mcp_call", ["name": "homekit_accessories", "arguments": arguments],
+                                 registry: FixtureRegistry())
+    }
+
+    func testControlDryRunPreservesSelectorsAndFlags() async throws {
+        let reply = try await control("power")
+        XCTAssertEqual(reply["success"] as? Bool, true)
+        let result = try XCTUnwrap(reply["data"] as? [String: Any])
+        XCTAssertEqual(result["dry_run"] as? Bool, true)
+        XCTAssertEqual(result["verify"] as? Bool, false)
+        XCTAssertEqual(result["service_index"] as? Int, 2)
+    }
+
+    func testSecurityStatesRefusedEvenWhenReportedWritable() async throws {
+        for property in ["security_system_current_state", "security_system_target_state"] {
+            let reply = try await control(property)
+            XCTAssertEqual(reply["success"] as? Bool, false)
+            XCTAssertEqual(reply["error"] as? String, "Characteristic not writable: \(property)")
+        }
+    }
+
+    func testWriteFailureRetainsMachineReadableCode() async throws {
+        let reply = try await control("brightness")
+        XCTAssertEqual(reply["success"] as? Bool, false)
+        XCTAssertEqual(reply["error_code"] as? String, "write_failed")
+        XCTAssertEqual(reply["error"] as? String, "Write failed: fixture failure")
+    }
+}
+
+// Exercise the real handler and write guard with synthetic characteristic metadata.
+private struct FixtureRegistry: MCPToolRegistry, MCPAccessoryControl {
+    nonisolated var toolsJSON: Data { ToolHandlers.allToolsJSON }
+
+    func call(name: String, arguments: Data) async -> Data {
+        await ToolHandlers.call(name: name, arguments: arguments, control: self)
+    }
+
+    func controlAccessory(
+        id: String, characteristic: String, value: String, homeID: String?,
+        serviceType: String?, serviceName: String?, serviceID: String?, serviceIndex: Int?,
+        dryRun: Bool, verify: Bool
+    ) async throws -> [String: Any] {
+        let type = try XCTUnwrap(CharacteristicMapper.characteristicType(forName: characteristic))
+        try HomeKitManager.validateControlWrite(type: type, property: characteristic, writable: true)
+        if characteristic == "brightness" { throw AccessoryWriteFailure.failed("fixture failure") }
+        return ["dry_run": dryRun, "verify": verify, "service_index": serviceIndex ?? -1]
+    }
+}

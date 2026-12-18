@@ -749,7 +749,9 @@ final class SocketServer: @unchecked Sendable {
     }
 
     @MainActor
-    private func processRequest(_ data: Data) async -> String {
+    func processRequest(
+        _ data: Data, registry: any MCPToolRegistry = HomeClawMCPToolRegistry.shared
+    ) async -> String {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let command = json["command"] as? String
         else {
@@ -772,6 +774,27 @@ final class SocketServer: @unchecked Sendable {
             let result: Any
 
             switch command {
+            // Local clients get the full registry. HTTPToolPolicy applies only to HTTP.
+            case "mcp_tools":
+                result = try JSONSerialization.jsonObject(with: registry.toolsJSON)
+
+            case "mcp_call":
+                guard let name = args["name"] as? String, !name.isEmpty,
+                      let arguments = (args["arguments"] ?? [:]) as? [String: Any],
+                      let payload = SafeJSON.data(withJSONObject: arguments)
+                else {
+                    return encodeResponse(success: false, error: "Expected a tool name and arguments object")
+                }
+                // The home selector is nested one level deeper than in ordinary commands.
+                if let homeID = arguments["home_id"] as? String, !homeID.isEmpty, !(await hk.knowsHome(homeID)) {
+                    return encodeResponse(success: false, error: "Home not found: \(homeID)")
+                }
+                let response = await registry.call(name: name, arguments: payload)
+                result = try JSONSerialization.jsonObject(with: response)
+                if let failure = result as? [String: Any], let message = failure["error"] as? String {
+                    return encodeResponse(success: false, error: message, errorCode: failure["error_code"] as? String)
+                }
+
             case "status":
                 let cacheInfo: [String: Any] = [
                     "cached_accessories": CharacteristicCache.shared.cachedAccessoryCount,
