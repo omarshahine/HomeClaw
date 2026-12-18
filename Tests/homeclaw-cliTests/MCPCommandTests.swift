@@ -38,6 +38,47 @@ struct MCPCommandTests {
         await server.stop()
     }
 
+    @Test func listsToolsBeforeAppStartsAndCallsAfterItConnects() async throws {
+        let missingPath = "/tmp/\(UUID().uuidString)"
+        let relay = StartingAppRelay(missingPath: missingPath)
+        let server = await MCPCommand.makeServer { try await relay.exchange($0) }
+        let (local, remote) = InMemoryTransport.makePair()
+        try await server.start(transport: remote)
+        let client = Client(name: "fixture", version: "1")
+        _ = try await client.connect(transport: local)
+
+        let list = try await client.listTools()
+        let expected = try JSONDecoder().decode([Tool].self, from: MCPToolDescriptors.allToolsJSON)
+        #expect(list.tools == expected)
+        #expect(list.tools.contains { $0.name == "homekit_status" })
+        let offline = try await client.callTool(name: "homekit_status")
+        #expect(offline.isError)
+        #expect(offline.content.first?.textValue == "HomeClaw is not running. Launch the app first.")
+
+        await relay.start()
+        let online = try await client.callTool(name: "homekit_status")
+        #expect(!online.isError)
+        #expect(online.content.first?.textValue == "ready")
+        await client.disconnect()
+        await server.stop()
+    }
+
+    private actor StartingAppRelay {
+        let missingPath: String
+        private var started = false
+
+        init(missingPath: String) { self.missingPath = missingPath }
+
+        func start() { started = true }
+
+        func exchange(_ request: Data) throws -> Data {
+            guard started else { return try SocketClient.exchange(request, paths: [missingPath]) }
+            let message = try JSONDecoder().decode(Value.self, from: request)
+            #expect(message == ["command": "mcp_call", "args": ["name": "homekit_status", "arguments": [:]]])
+            return Data(#"{"success":true,"data":"ready"}"#.utf8)
+        }
+    }
+
     private func bindSocket(_ path: String) throws -> Int32 {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         try #require(fd >= 0)

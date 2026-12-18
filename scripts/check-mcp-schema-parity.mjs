@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-export const swiftPath = resolve(root, 'Sources/homeclaw/MCP/ToolHandlers.swift');
+export const swiftPath = resolve(root, 'Sources/homeclaw-cli/MCPToolDescriptors.swift');
 export const fixturePath = resolve(root, 'Tests/HomeClawTests/Fixtures/mcp-tools.json');
 const schemaPath = resolve(root, 'lib/schemas.js');
 const literalPattern = /static let allToolsJSON: Data = Data\(#"""\n([\s\S]*?)\n    """#\.utf8\)/;
@@ -16,7 +16,7 @@ export async function checkParity(nodeSchemaPath = schemaPath) {
   const { tools } = await import(pathToFileURL(nodeSchemaPath).href);
   const source = await readFile(swiftPath, 'utf8');
   const literal = source.match(literalPattern);
-  assert.ok(literal, 'ToolHandlers must embed readable raw JSON, not an opaque blob');
+  assert.ok(literal, 'MCPToolDescriptors must embed readable raw JSON, not an opaque blob');
   assert.deepStrictEqual(JSON.parse(literal[1]), tools, 'Swift descriptors drifted from lib/schemas.js');
   assert.deepStrictEqual(JSON.parse(await readFile(fixturePath, 'utf8')), tools,
     'XCTest fixture drifted from lib/schemas.js');

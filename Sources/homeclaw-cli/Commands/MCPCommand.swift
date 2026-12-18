@@ -68,6 +68,10 @@ struct MCPCommand: ParsableCommand {
                     throw CommandFailure(reply.error ?? "Invalid tool list from HomeClaw")
                 }
                 return .init(tools: tools)
+            } catch SocketClient.ClientError.appNotRunning {
+                // Clients may discover tools before the app starts at login.
+                let tools = try JSONDecoder().decode([Tool].self, from: MCPToolDescriptors.allToolsJSON)
+                return .init(tools: tools)
             } catch {
                 throw MCPError.internalError(error.localizedDescription)
             }

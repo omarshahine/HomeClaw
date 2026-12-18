@@ -40,6 +40,7 @@ struct IntegrationsSettingsView: View {
         case checking
         case notInstalled
         case installed
+        case nodeNotFound
     }
 
     private enum ClaudeCodeStatus {
@@ -228,13 +229,14 @@ struct IntegrationsSettingsView: View {
                     .textSelection(.enabled)
             }
 
+            let hasDesktopEntry = claudeDesktopStatus == .installed || claudeDesktopStatus == .nodeNotFound
             HStack {
-                Button(claudeDesktopStatus == .installed ? "Reinstall" : "Install") {
+                Button(hasDesktopEntry ? "Reinstall" : "Install") {
                     installClaudeDesktop()
                 }
                 .disabled(!FileManager.default.isExecutableFile(atPath: Self.bundledCLIPath))
 
-                if claudeDesktopStatus == .installed {
+                if hasDesktopEntry {
                     Button("Remove", role: .destructive) {
                         remove(from: Self.claudeDesktopConfigPath)
                         claudeDesktopStatus = .notInstalled
@@ -246,6 +248,10 @@ struct IntegrationsSettingsView: View {
                 Text("The HomeClaw CLI is missing from the app bundle.")
                     .font(.caption)
                     .foregroundStyle(.orange)
+            } else if claudeDesktopStatus == .nodeNotFound {
+                Text("Reinstall to use the bundled HomeClaw CLI.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         } header: {
             Text("Claude Desktop").font(.headline).foregroundStyle(.primary)
@@ -395,6 +401,9 @@ struct IntegrationsSettingsView: View {
         case .notInstalled:
             Label("Not Installed", systemImage: "circle")
                 .foregroundStyle(.secondary)
+        case .nodeNotFound:
+            Label("Configured Node.js Is Missing", systemImage: "exclamationmark.circle")
+                .foregroundStyle(.orange)
         case .installed:
             Label("Installed", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green)
@@ -449,6 +458,21 @@ struct IntegrationsSettingsView: View {
             servers[Self.serverName] != nil || servers[Self.legacyServerName] != nil
         else {
             return .notInstalled
+        }
+        let entry = (servers[Self.serverName] ?? servers[Self.legacyServerName]) as? [String: Any]
+        if let command = entry?["command"] as? String, (command as NSString).lastPathComponent == "node" {
+            let candidates: [String]
+            if command == "node" {
+                let path = (entry?["env"] as? [String: String])?["PATH"]
+                    ?? ProcessInfo.processInfo.environment["PATH"] ?? ""
+                candidates = path.split(separator: ":").map { "\($0)/node" }
+                    + ["/usr/local/bin/node", "/opt/homebrew/bin/node", "/usr/bin/node"]
+            } else {
+                candidates = [command]
+            }
+            if !candidates.contains(where: FileManager.default.isExecutableFile(atPath:)) {
+                return .nodeNotFound
+            }
         }
         return .installed
     }

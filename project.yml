@@ -58,6 +58,7 @@ targets:
         excludes:
           - "**/_disabled/**"
       - path: Sources/HomeClawFreshness
+      - path: Sources/homeclaw-cli/MCPToolDescriptors.swift
       - path: Resources/HomeClaw.icns
         buildPhase: resources
       - path: Resources/HomeClaw.icon
