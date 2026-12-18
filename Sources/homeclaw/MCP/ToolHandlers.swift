@@ -1148,6 +1148,10 @@ enum ToolHandlers {
     static func webhookSetup(
         _ args: [String: Any], existing: HomeClawConfig.WebhookConfig?
     ) throws -> HomeClawConfig.WebhookConfig {
+        // Only an omitted field may inherit the saved destination or credential.
+        for key in ["url", "token"] where args[key] != nil && !(args[key] is String) {
+            throw HomeKitManager.ControlError.invalidArgument("\(key) must be a string")
+        }
         guard var url = string(args, "url") ?? existing?.url, !url.isEmpty,
               let token = string(args, "token") ?? existing?.token else {
             throw HomeKitManager.ControlError.invalidArgument("url and token are required")

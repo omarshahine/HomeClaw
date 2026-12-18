@@ -46,6 +46,19 @@ final class MCPSocketRelayTests: XCTestCase {
         }
     }
 
+    func testMalformedNestedHomeSelectorsNeverReachRegistry() async throws {
+        let selectors: [[String: Any]] = [
+            ["home": DemoFixtures.homeID], ["home": "other", "home_id": DemoFixtures.homeID],
+            ["home_id": ""], ["home_id": "  "], ["home_id": NSNull()], ["home_id": 1],
+        ]
+        for selector in selectors {
+            let args: [String: Any] = ["name": "homekit_status", "arguments": selector]
+            let reply = try await request("mcp_call", args, registry: UnexpectedCallRegistry())
+            XCTAssertEqual(reply["success"] as? Bool, false)
+            XCTAssertTrue(try XCTUnwrap(reply["error"] as? String).contains("args.arguments.home_id"))
+        }
+    }
+
     func testNestedUnknownHomeCannotFallBackToPrimary() async throws {
         let data = Data(#"{"command":"mcp_call","args":{"name":"homekit_status","arguments":{"home_id":"unknown"}}}"#.utf8)
         // No HomeKit manager starts in the test host. Cancel its readiness wait
@@ -115,10 +128,26 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(DemoFixtures.accessoryState, before)
     }
 
+    func testDemoPreviewRejectsMismatchedServiceSelectors() throws {
+        let lock = try XCTUnwrap(DemoFixtures.accessories.first { $0.category == "lock" })
+        let before = DemoFixtures.accessoryState
+        for (id, index) in [("missing", nil as Int?), (lock.serviceID, 2), (lock.serviceID, 1)] {
+            XCTAssertThrowsError(try DemoFixtures.control(
+                id: lock.id, characteristic: "lock_target_state", value: "unlocked",
+                serviceID: id, serviceIndex: index, dryRun: true
+            )) { error in
+                guard case HomeKitManager.ControlError.serviceNotFound = error else {
+                    return XCTFail("Expected a service mismatch")
+                }
+            }
+        }
+        XCTAssertEqual(DemoFixtures.accessoryState, before)
+    }
+
     func testDemoPreviewServiceCanBeUsedForLockRead() throws {
         let lock = try XCTUnwrap(DemoFixtures.accessories.first { $0.category == "lock" })
         let result = try XCTUnwrap(DemoFixtures.control(
-            id: lock.id, characteristic: "lock_target_state", value: "unlocked", dryRun: true))
+            id: lock.id, characteristic: "lock_target_state", value: "unlocked", serviceID: lock.serviceID, dryRun: true))
         let service = try XCTUnwrap(result["service"] as? [String: String])
         XCTAssertEqual(service["id"], lock.serviceID)
         XCTAssertEqual(result["parsed_value"] as? String, "0")
@@ -140,6 +169,22 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertThrowsError(try ToolHandlers.webhookSetup(["url": "https://other.invalid"], existing: existing))
     }
 
+    func testMalformedWebhookUpdatesCannotReplaceSavedCredentials() {
+        var saved = HomeClawConfig.WebhookConfig(
+            enabled: true, url: "https://example.invalid", token: "fixture", events: nil, webhookEndpoint: nil)
+        for invalid in [NSNull(), 42] as [Any] {
+            for key in ["url", "token"] {
+                var update: [String: Any] = ["token": "replacement"]
+                update[key] = invalid
+                XCTAssertThrowsError(saved = try ToolHandlers.webhookSetup(update, existing: saved)) { error in
+                    XCTAssertTrue(error.localizedDescription.contains("\(key) must be a string"))
+                }
+                XCTAssertEqual(saved.url, "https://example.invalid")
+                XCTAssertEqual(saved.token, "fixture")
+            }
+        }
+    }
+
     func testUnconfiguredWebhookCannotReportDelivery() async {
         do {
             _ = try await SocketServer.testWebhook(nil)
@@ -154,6 +199,15 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(reply["success"] as? Bool, false)
         XCTAssertEqual(reply["error_code"] as? String, "write_failed")
         XCTAssertEqual(reply["error"] as? String, "Write failed: fixture failure")
+    }
+}
+
+private struct UnexpectedCallRegistry: MCPToolRegistry {
+    let toolsJSON = Data("[]".utf8)
+
+    func call(name: String, arguments: Data) async -> Data {
+        XCTFail("Invalid home selector reached the registry")
+        return Data("{}".utf8)
     }
 }
 

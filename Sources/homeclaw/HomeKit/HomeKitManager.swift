@@ -656,7 +656,10 @@ final class HomeKitManager: NSObject, Observable {
         if Self.isDemoMode {
             let type = CharacteristicMapper.characteristicType(forName: characteristic.lowercased()) ?? characteristic.uppercased()
             try Self.validateControlWrite(type: type, property: characteristic, writable: true)
-            guard var result = try DemoFixtures.control(id: id, characteristic: characteristic, value: value, dryRun: dryRun) else {
+            guard var result = try DemoFixtures.control(
+                id: id, characteristic: characteristic, value: value,
+                serviceID: serviceID, serviceIndex: serviceIndex, dryRun: dryRun
+            ) else {
                 throw ControlError.accessoryNotFound(id)
             }
             if dryRun { return result }

@@ -199,10 +199,20 @@ enum DemoFixtures {
     /// Updates `accessoryState[id]` and returns the new summary dict, matching
     /// `controlAccessory`'s real return shape. Invalid ids surface as `nil`.
     @MainActor
-    static func control(id: String, characteristic: String, value: String, dryRun: Bool = false) throws -> [String: Any]? {
+    static func control(
+        id: String, characteristic: String, value: String,
+        serviceID: String? = nil, serviceIndex: Int? = nil, dryRun: Bool = false
+    ) throws -> [String: Any]? {
         guard let acc = accessories.first(where: { $0.id == id }) else { return nil }
         var current = state(for: id)
         if dryRun {
+            // A fixture exposes one service without a HomeKit label index.
+            guard HomeKitManager.serviceMatches(
+                serviceType: acc.category, serviceName: acc.name, serviceUUID: acc.serviceID, labelIndex: nil,
+                type: nil, name: nil, id: serviceID, index: serviceIndex
+            ) else {
+                throw HomeKitManager.ControlError.serviceNotFound("No demo service matches the selectors")
+            }
             let name = CharacteristicMapper.name(for: characteristic.uppercased()).lowercased()
             let key = switch name {
             case "power": "power_state"

@@ -791,9 +791,18 @@ final class SocketServer: @unchecked Sendable {
                 else {
                     return encodeResponse(success: false, error: "Expected a tool name and arguments object")
                 }
-                // The home selector is nested one level deeper than in ordinary commands.
-                if let homeID = arguments["home_id"] as? String, !homeID.isEmpty, !(await hk.knowsHome(homeID)) {
-                    return encodeResponse(success: false, error: "Home not found: \(homeID)")
+                // Tool handlers consume only home_id. Never discard an explicit selector.
+                guard arguments["home"] == nil else {
+                    return encodeResponse(success: false, error: "Use args.arguments.home_id instead of args.arguments.home")
+                }
+                if let selector = arguments["home_id"] {
+                    guard let homeID = selector as? String,
+                          !homeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        return encodeResponse(success: false, error: "args.arguments.home_id must be a non-empty string")
+                    }
+                    guard await hk.knowsHome(homeID) else {
+                        return encodeResponse(success: false, error: "Home not found: \(homeID)")
+                    }
                 }
                 let response = await registry.call(name: name, arguments: payload)
                 result = try JSONSerialization.jsonObject(with: response)
