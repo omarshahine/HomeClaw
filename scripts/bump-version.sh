@@ -81,18 +81,16 @@ FILE="$PROJECT_ROOT/.claude-plugin/marketplace.json"
 sed -i '' "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" "$FILE"
 update_file "$FILE" "Claude marketplace"
 
-# 8. mcp-server/server.js — version in Server constructor
+# 8. mcp-server/server.js, the Node fallback MCP version
 FILE="$PROJECT_ROOT/mcp-server/server.js"
-if [[ -f "$FILE" ]]; then
-    sed -i '' "s/version: '[^']*'/version: '$VERSION'/" "$FILE"
-    update_file "$FILE" "MCP server JS version"
-fi
+sed -i '' "s/version: '[^']*'/version: '$VERSION'/" "$FILE"
+update_file "$FILE" "Node MCP fallback version"
 
 echo ""
 echo "All files updated to v$VERSION"
 echo ""
 echo "Next steps:"
-echo "  npm run build:mcp                        # Rebuild MCP server"
+echo "  npm run build:mcp                        # Rebuild the MCP launcher and fallback"
 echo "  git add -A && git commit -m \"Bump version to $VERSION\""
 echo "  git tag -a v$VERSION -m \"HomeClaw v$VERSION\""
 echo "  git push && git push origin v$VERSION"

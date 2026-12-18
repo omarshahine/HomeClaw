@@ -788,7 +788,13 @@ final class SocketServer: @unchecked Sendable {
             switch command {
             // Local clients get the full registry. HTTPToolPolicy applies only to HTTP.
             case "mcp_tools":
-                result = try JSONSerialization.jsonObject(with: registry.toolsJSON)
+                let tools = try JSONSerialization.jsonObject(with: registry.toolsJSON)
+                if parseBool(args, key: "include_relay_version") {
+                    // Ordinary tools/list keeps its array response for existing CLIs.
+                    result = ["relay_version": 1, "tools": tools] as [String: Any]
+                } else {
+                    result = tools
+                }
 
             case "mcp_call":
                 guard let name = args["name"] as? String, !name.isEmpty,
@@ -803,10 +809,10 @@ final class SocketServer: @unchecked Sendable {
                 }
                 if let selector = arguments["home_id"] {
                     guard let homeID = selector as? String,
-                          !homeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                          homeID.isEmpty || !homeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                         return encodeResponse(success: false, error: "args.arguments.home_id must be a non-empty string")
                     }
-                    guard await hk.knowsHome(homeID) else {
+                    if !homeID.isEmpty, !(await hk.knowsHome(homeID)) {
                         return encodeResponse(success: false, error: "Home not found: \(homeID)")
                     }
                 }

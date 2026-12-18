@@ -1,7 +1,7 @@
 import { build } from 'esbuild';
 
 await build({
-  entryPoints: ['mcp-server/server.js'],
+  entryPoints: ['mcp-server/launcher.js'],
   bundle: true,
   platform: 'node',
   target: 'node20',

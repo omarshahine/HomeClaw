@@ -7255,6 +7255,97 @@ var require_dist = __commonJS({
   }
 });
 
+// mcp-server/launcher.js
+import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+// lib/socket-client.js
+import { createConnection } from "node:net";
+import { lstatSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+var APP_GROUP_SOCKET = join(
+  homedir(),
+  "Library",
+  "Group Containers",
+  "group.com.shahine.homeclaw",
+  "homeclaw.sock"
+);
+var LEGACY_SOCKET = "/tmp/homeclaw.sock";
+var TIMEOUT_MS = 3e4;
+function createSocketClient(socketPaths2, timeoutMs = TIMEOUT_MS, uid = process.getuid()) {
+  return function sendCommand2(command, args = {}) {
+    return new Promise((resolve, reject) => {
+      const request = JSON.stringify({ command, args }) + "\n";
+      const failures = [];
+      function connect(index) {
+        const path = socketPaths2[index];
+        let socket;
+        let connected = false;
+        let data = "";
+        function fail2(err) {
+          socket?.destroy();
+          if (!connected && (err.code === "ENOENT" || err.code === "ECONNREFUSED")) {
+            failures.push(`${path}: ${err.code}`);
+            if (index + 1 < socketPaths2.length) {
+              connect(index + 1);
+            } else {
+              reject(new Error(
+                `Cannot connect to HomeClaw (${failures.join("; ")}). Launch HomeClaw.app first, or restart it if it is already running.`
+              ));
+            }
+          } else {
+            reject(err);
+          }
+        }
+        try {
+          const info = lstatSync(path);
+          if (!info.isSocket() || info.uid !== uid) {
+            reject(new Error(`Refusing untrusted HomeClaw socket at ${path}: expected a socket owned by user ${uid}.`));
+            return;
+          }
+          socket = createConnection(path);
+        } catch (err) {
+          fail2(err);
+          return;
+        }
+        socket.setEncoding("utf8");
+        socket.on("connect", () => {
+          connected = true;
+          socket.write(request);
+        });
+        socket.on("data", (chunk) => {
+          data += chunk;
+        });
+        socket.on("end", () => {
+          socket.destroy();
+          try {
+            const parsed = JSON.parse(data);
+            if (!parsed.success) {
+              const error2 = new Error(parsed.error || "Unknown error from HomeClaw");
+              if (typeof parsed.error_code === "string") error2.homeclawCode = parsed.error_code;
+              reject(error2);
+            } else {
+              resolve(parsed.data);
+            }
+          } catch (e) {
+            reject(new Error(`Failed to parse response: ${e.message}`));
+          }
+        });
+        socket.on("error", fail2);
+        socket.setTimeout(timeoutMs, () => {
+          socket.destroy();
+          reject(new Error("HomeClaw request timed out after " + timeoutMs / 1e3 + "s"));
+        });
+      }
+      connect(0);
+    });
+  };
+}
+var socketPaths = [APP_GROUP_SOCKET, LEGACY_SOCKET];
+var sendCommand = createSocketClient(socketPaths);
+var probeMCPTools = () => createSocketClient(socketPaths, 2e3)("mcp_tools", { include_relay_version: true });
+
 // node_modules/zod/v4/core/util.js
 var util_exports = {};
 __export(util_exports, {
@@ -17570,91 +17661,6 @@ var tools = [
   }
 ];
 
-// lib/socket-client.js
-import { createConnection } from "node:net";
-import { lstatSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-var APP_GROUP_SOCKET = join(
-  homedir(),
-  "Library",
-  "Group Containers",
-  "group.com.shahine.homeclaw",
-  "homeclaw.sock"
-);
-var LEGACY_SOCKET = "/tmp/homeclaw.sock";
-var TIMEOUT_MS = 3e4;
-function createSocketClient(socketPaths, timeoutMs = TIMEOUT_MS, uid = process.getuid()) {
-  return function sendCommand2(command, args = {}) {
-    return new Promise((resolve, reject) => {
-      const request = JSON.stringify({ command, args }) + "\n";
-      const failures = [];
-      function connect(index) {
-        const path = socketPaths[index];
-        let socket;
-        let connected = false;
-        let data = "";
-        function fail2(err) {
-          socket?.destroy();
-          if (!connected && (err.code === "ENOENT" || err.code === "ECONNREFUSED")) {
-            failures.push(`${path}: ${err.code}`);
-            if (index + 1 < socketPaths.length) {
-              connect(index + 1);
-            } else {
-              reject(new Error(
-                `Cannot connect to HomeClaw (${failures.join("; ")}). Launch HomeClaw.app first, or restart it if it is already running.`
-              ));
-            }
-          } else {
-            reject(err);
-          }
-        }
-        try {
-          const info = lstatSync(path);
-          if (!info.isSocket() || info.uid !== uid) {
-            reject(new Error(`Refusing untrusted HomeClaw socket at ${path}: expected a socket owned by user ${uid}.`));
-            return;
-          }
-          socket = createConnection(path);
-        } catch (err) {
-          fail2(err);
-          return;
-        }
-        socket.setEncoding("utf8");
-        socket.on("connect", () => {
-          connected = true;
-          socket.write(request);
-        });
-        socket.on("data", (chunk) => {
-          data += chunk;
-        });
-        socket.on("end", () => {
-          socket.destroy();
-          try {
-            const parsed = JSON.parse(data);
-            if (!parsed.success) {
-              const error2 = new Error(parsed.error || "Unknown error from HomeClaw");
-              if (typeof parsed.error_code === "string") error2.homeclawCode = parsed.error_code;
-              reject(error2);
-            } else {
-              resolve(parsed.data);
-            }
-          } catch (e) {
-            reject(new Error(`Failed to parse response: ${e.message}`));
-          }
-        });
-        socket.on("error", fail2);
-        socket.setTimeout(timeoutMs, () => {
-          socket.destroy();
-          reject(new Error("HomeClaw request timed out after " + timeoutMs / 1e3 + "s"));
-        });
-      }
-      connect(0);
-    });
-  };
-}
-var sendCommand = createSocketClient([APP_GROUP_SOCKET, LEGACY_SOCKET]);
-
 // lib/freshness.js
 function fail(message) {
   throw new Error(`HomeClaw freshness contract violation: ${message}`);
@@ -18386,8 +18392,47 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     };
   }
 });
-async function main() {
+async function startNodeServer() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }
-main().catch(console.error);
+
+// mcp-server/launcher.js
+var bundleSuffix = ".app/Contents/Resources/mcp-server.js";
+var launcherPath = fileURLToPath(import.meta.url);
+var cliPath = launcherPath.endsWith(bundleSuffix) ? fileURLToPath(new URL("../MacOS/homeclaw-cli", import.meta.url)) : "/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli";
+async function startNative() {
+  const help = spawnSync(cliPath, ["mcp", "--help"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 2e3,
+    killSignal: "SIGKILL"
+  });
+  if (help.status !== 0 || !/^USAGE: homeclaw-cli mcp(?:\s|$)/m.test(help.stdout)) {
+    return false;
+  }
+  try {
+    const relay = await probeMCPTools();
+    if (!Number.isInteger(relay?.relay_version) || relay.relay_version < 1 || !Array.isArray(relay.tools) || relay.tools.length === 0) return false;
+  } catch {
+    return false;
+  }
+  const child = spawn(cliPath, ["mcp"], { stdio: "inherit" });
+  return new Promise((resolve) => {
+    child.once("error", () => resolve(false));
+    child.once("spawn", () => {
+      const forwardInterrupt = () => child.kill("SIGINT");
+      const forwardTerminate = () => child.kill("SIGTERM");
+      process.on("SIGINT", forwardInterrupt);
+      process.on("SIGTERM", forwardTerminate);
+      child.once("exit", (code, signal) => {
+        process.off("SIGINT", forwardInterrupt);
+        process.off("SIGTERM", forwardTerminate);
+        if (signal) process.kill(process.pid, signal);
+        else process.exitCode = code;
+      });
+      resolve(true);
+    });
+  });
+}
+if (!await startNative()) await startNodeServer().catch(console.error);

@@ -91,12 +91,12 @@ final class HomeClawConfig: @unchecked Sendable {
         return appSupport.appendingPathComponent("HomeClaw")
     }
 
-    private init() {
-        configDir = Self.configDirectory
+    init(directory: URL? = nil) {
+        configDir = directory ?? Self.configDirectory
         configFile = configDir.appendingPathComponent("config.json")
 
         // Migrate from legacy path if needed
-        if !UIRegressionEnvironment.enabled { Self.migrateIfNeeded(to: configDir) }
+        if directory == nil && !UIRegressionEnvironment.enabled { Self.migrateIfNeeded(to: configDir) }
 
         // Load existing config or start with defaults
         if let data = try? Data(contentsOf: configFile),

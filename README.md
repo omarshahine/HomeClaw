@@ -43,8 +43,8 @@ Apple HomeKit has no public API, no CLI, and no way to integrate with AI assista
 ## Architecture
 
 ```
-Claude Code --> Plugin (.claude-plugin/) --> stdio MCP server (Node.js) --+
-Claude Desktop --> stdio MCP server (Node.js) ----------------------------+
+Claude Code --> Plugin (.claude-plugin/) --> stdio launcher ------------+
+Claude Desktop --> homeclaw-cli mcp ------------------------------------+
 OpenClaw --> Plugin (openclaw/) --> homeclaw-cli --------------------------+
                                                                           v
                                                Unix socket (JSON newline-delimited)
@@ -75,7 +75,7 @@ mcp_servers:
     connect_timeout: 30
 ```
 
-The stdio MCP server remains supported for Claude Desktop, Claude Code, and OpenClaw. Use the existing `npm run build:mcp` and stdio setup when a client cannot use native HTTP.
+Use `homeclaw-cli mcp` for stdio clients such as Claude Desktop. The Claude Code plugin uses a Node.js launcher that starts the Swift CLI when the running app supports it and falls back to the Node.js server for older apps. OpenClaw uses the CLI directly.
 
 ### Native transport development checks
 
@@ -155,7 +155,7 @@ Need a clean local configuration or want to remove the app? See [reset or uninst
 - macOS 26 (Tahoe) or later
 - Xcode 26+ with Swift 6.2
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`
-- Node.js 20+ (for the MCP server wrapper)
+- Node.js 20+ (for building the Claude Code launcher and its fallback)
 - **Apple Developer account** with HomeKit capability enabled
 
 > **Why is a developer account required?** Apple does not provide a public HomeKit API for macOS. The only way to access HomeKit is through `HMHomeManager`, which requires the `com.apple.developer.homekit` entitlement and a provisioning profile that covers your Mac's hardware UDID. Apple restricts this entitlement to development signing and App Store distribution -- it cannot be included in Developer ID (notarized) builds. This means every Mac that runs HomeClaw must be registered as a development device in your Apple Developer portal, and the app must be built with your team's signing identity. There is no way around this; it's an Apple platform restriction, not a HomeClaw limitation.
@@ -188,7 +188,7 @@ On first launch, grant HomeKit access when prompted. The menu bar icon appears -
 
 ## MCP Tools
 
-The stdio MCP server wraps `homeclaw-cli` and exposes these tools:
+The stdio MCP server in `homeclaw-cli mcp` relays requests to HomeClaw over its Unix socket and exposes these tools:
 
 | Tool | Description |
 |------|-------------|
@@ -205,20 +205,20 @@ The stdio MCP server wraps `homeclaw-cli` and exposes these tools:
 
 ### Connecting an MCP Client
 
-Any MCP-compatible client can connect via the **stdio server**, which wraps `homeclaw-cli` and requires no authentication (the HomeClaw app must be running for the socket). Add this to your MCP client config (e.g. `claude_desktop_config.json`):
+Any MCP client that supports stdio can run `homeclaw-cli mcp`. Keep HomeClaw running so the CLI can reach its local socket. Add this to your MCP client config, such as `claude_desktop_config.json`:
 
 ```json
 {
   "mcpServers": {
     "homeclaw": {
-      "command": "node",
-      "args": ["/Applications/HomeClaw.app/Contents/Resources/mcp-server.js"]
+      "command": "/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli",
+      "args": ["mcp"]
     }
   }
 }
 ```
 
-The `mcp-server.js` is bundled inside the app. You can also use the Integrations tab in Settings to install this automatically.
+The CLI is bundled inside the app and runs without Node.js. Settings > Integrations can install or copy this configuration with your app’s actual path. Existing configurations that launch the bundled `mcp-server.js` still work.
 
 ## CLI
 
@@ -1041,7 +1041,7 @@ Menu scenes remain visible when their room has no displayed accessories. In **Se
 
 Install and manage connections to AI assistants. The app detects existing configurations and guides you through setup:
 
-- **Claude Desktop** -- one-click install of the bundled stdio MCP server (requires Node.js)
+- **Claude Desktop** -- one-click setup for the bundled Swift stdio MCP server
 - **Claude Code** -- detects the installed plugin (`homeclaw@homeclaw`)
 - **OpenClaw** -- detects plugin configuration on the remote gateway and provides setup instructions
 
@@ -1519,7 +1519,7 @@ appstore/
   screenshots/             Raw screenshots
   framed/                  Framed screenshots (uploaded)
   RELEASE.md               Release guide
-mcp-server/                Node.js stdio MCP server (wraps homeclaw-cli)
+mcp-server/                Node.js stdio launcher and fallback server
 openclaw/                  OpenClaw plugin (HomeClaw)
   skills/homekit/          HomeKit skill with full characteristic reference
 
@@ -1527,13 +1527,13 @@ App bundle layout (after build):
   Contents/MacOS/HomeClaw              Catalyst app executable
   Contents/MacOS/homeclaw-cli          Bundled CLI binary
   Contents/Resources/macOSBridge.bundle  AppKit menu bar plugin
-  Contents/Resources/mcp-server.js       Node.js stdio MCP server
+  Contents/Resources/mcp-server.js       Node.js stdio launcher and fallback
   Contents/Resources/openclaw/           Bundled OpenClaw plugin files
 ```
 
 ## Debugging
 
-The Node stdio MCP bridge checks the App Group socket at
+Both stdio servers check the App Group socket at
 `~/Library/Group Containers/group.com.shahine.homeclaw/homeclaw.sock` on each
 request, then tries `/tmp/homeclaw.sock` if the preferred socket is missing or
 refuses the connection. Claude Desktop can start before HomeClaw; a later call
@@ -1578,7 +1578,7 @@ sqlite3 ~/Library/Application\ Support/com.apple.TCC/TCC.db \
 - **Mac Catalyst** (UIKit) for HomeKit framework access
 - **AppKit** (via macOSBridge bundle) for native menu bar
 - **[Swift Argument Parser](https://github.com/apple/swift-argument-parser)** for CLI
-- **Node.js** + **[@modelcontextprotocol/sdk](https://github.com/modelcontextprotocol/typescript-sdk)** for stdio MCP server
+- **[Swift MCP SDK](https://github.com/modelcontextprotocol/swift-sdk)** for stdio MCP, with a **[Node.js fallback](https://github.com/modelcontextprotocol/typescript-sdk)** for legacy configurations
 - **XcodeGen** for Xcode project generation
 - **GCD** + Unix domain sockets for CLI/MCP communication
 

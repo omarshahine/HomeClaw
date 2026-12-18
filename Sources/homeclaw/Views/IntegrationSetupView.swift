@@ -10,7 +10,6 @@ struct IntegrationSetupView: View {
     @State private var claudeDesktopInstalled = false
     @State private var claudeCodeInstalled = false
     @State private var openClawInstalled = false
-    @State private var nodeAvailable = false
     @State private var openClawDetected = false
     @State private var feedbackMessage: String?
     @State private var feedbackIsError = false
@@ -45,9 +44,8 @@ struct IntegrationSetupView: View {
         AppConfig.realHomeDirectory + "/.claude/settings.json"
     }
 
-    private static var bundledServerJSPath: String? {
-        let path = Bundle.main.bundlePath + "/Contents/Resources/mcp-server.js"
-        return FileManager.default.fileExists(atPath: path) ? path : nil
+    private static var bundledCLIAvailable: Bool {
+        FileManager.default.isExecutableFile(atPath: bundledCLIPath)
     }
 
     private static var bundledOpenClawPluginPath: String? {
@@ -78,11 +76,11 @@ struct IntegrationSetupView: View {
                 integrationCard(
                     icon: "bubble.left.and.bubble.right.fill",
                     title: "Claude Desktop",
-                    subtitle: nodeAvailable
+                    subtitle: Self.bundledCLIAvailable
                         ? (claudeDesktopInstalled ? "MCP server installed" : "One-click MCP config install")
-                        : "Requires Node.js",
+                        : "HomeClaw CLI missing",
                     isInstalled: claudeDesktopInstalled,
-                    isAvailable: nodeAvailable && Self.bundledServerJSPath != nil
+                    isAvailable: Self.bundledCLIAvailable
                 ) {
                     installClaudeDesktop()
                 }
@@ -186,7 +184,6 @@ struct IntegrationSetupView: View {
 
     private func refreshStatuses() {
         guard !UIRegressionEnvironment.enabled else { return }
-        nodeAvailable = nodeJSPath() != nil
         claudeDesktopInstalled = checkClaudeDesktopInstalled()
         claudeCodeInstalled = checkClaudeCodeInstalled()
         let ocStatus = checkOpenClawStatus()
@@ -232,18 +229,14 @@ struct IntegrationSetupView: View {
     // MARK: - Install Actions
 
     private func installClaudeDesktop() {
-        guard let serverJS = Self.bundledServerJSPath else {
-            showFeedback("MCP server not bundled", isError: true)
-            return
-        }
-        guard let nodePath = nodeJSPath() else {
-            showFeedback("Node.js not found", isError: true)
+        guard Self.bundledCLIAvailable else {
+            showFeedback("The HomeClaw CLI is missing from the app bundle", isError: true)
             return
         }
 
         let entry: [String: Any] = [
-            "command": nodePath,
-            "args": [serverJS],
+            "command": Self.bundledCLIPath,
+            "args": ["mcp"],
         ]
 
         do {
@@ -304,11 +297,6 @@ struct IntegrationSetupView: View {
     }
 
     // MARK: - Helpers
-
-    private func nodeJSPath() -> String? {
-        ["/usr/local/bin/node", "/opt/homebrew/bin/node", "/usr/bin/node"]
-            .first(where: { FileManager.default.fileExists(atPath: $0) })
-    }
 
     private func openClawCLIPath() -> String? {
         ["/usr/local/bin/openclaw", "/opt/homebrew/bin/openclaw"]

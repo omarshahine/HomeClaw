@@ -357,7 +357,7 @@ restore_version_file() {
 }
 
 # REPO-SPECIFIC: pre-archive prep. Regenerate the Xcode project and build the
-# Node.js MCP server that gets bundled into the app.
+# Node.js MCP launcher and fallback that get bundled into the app.
 prepare() {
   command -v xcodegen >/dev/null || die "xcodegen not installed. brew install xcodegen"
   ensure_no_concurrent_build
@@ -368,7 +368,7 @@ prepare() {
   # npm ci, not the existing node_modules: a stale install silently bundles
   # different dependency versions into the shipped mcp-server.js (build 196
   # shipped MCP SDK 1.27.1 against a 1.30.0 lockfile).
-  step "Install locked npm dependencies and build the MCP server"
+  step "Install locked npm dependencies and build the MCP launcher and fallback"
   logged npm-ci npm ci --no-audit --no-fund
   logged build-mcp npm run build:mcp
 
@@ -617,6 +617,11 @@ verify_archive_contents() {
     [[ -d "$app/$rel" ]] || missing+=("$rel")
   done
   [[ ${#missing[@]} -eq 0 ]] || die "archive is missing: ${missing[*]}"
+  local mcp_help
+  mcp_help=$("$app/Contents/MacOS/homeclaw-cli" mcp --help) \
+    || die "The archived CLI failed to print MCP usage."
+  grep -Eq '^USAGE: homeclaw-cli mcp([[:space:]]|$)' <<< "$mcp_help" \
+    || die "The archived CLI is missing the MCP subcommand."
   info "Bundle has HomeClaw, homeclaw-cli, macOSBridge.bundle, mcp-server.js, openclaw/"
 
   # Without it HMHomeManager silently returns zero homes.

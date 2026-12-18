@@ -20,6 +20,14 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(tools, try JSONSerialization.jsonObject(with: ToolHandlers.allToolsJSON) as? NSArray)
     }
 
+    func testRelayVersionIsOptInAndListsTheSameTools() async throws {
+        let plain = try await request("mcp_tools")
+        let versioned = try await request("mcp_tools", ["include_relay_version": true])
+        let payload = try XCTUnwrap(versioned["data"] as? [String: Any])
+        XCTAssertEqual(payload["relay_version"] as? Int, 1)
+        XCTAssertEqual(payload["tools"] as? NSArray, plain["data"] as? NSArray)
+    }
+
     func testStatusWithoutArgumentsMatchesDirectCall() async throws {
         let reply = try await request("mcp_call", ["name": "homekit_status"])
         let direct = await ToolHandlers.call(name: "homekit_status", arguments: Data("{}".utf8))
@@ -98,6 +106,109 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(ToolHandlers.eventLimit(["limit": "8"]), 8)
     }
 
+    func testEventHistoryKeepsExplicitLargeLocalLimits() {
+        let args = ["limit": 1500]
+        XCTAssertTrue(ToolHandlers.validateArguments(args, tool: "homekit_events"))
+        XCTAssertEqual(ToolHandlers.eventLimit(args), ToolHandlers.eventLimit(["limit": "1500"]))
+        XCTAssertEqual(ToolHandlers.eventLimit(args), 1500)
+        XCTAssertFalse(ToolHandlers.validateArguments(args, tool: "homekit_events", isHTTP: true))
+        XCTAssertFalse(ToolHandlers.validateArguments(["limit": 0], tool: "homekit_events"))
+    }
+
+    func testAutomationDryRunMatchesLegacyStringAndBooleanForms() {
+        let tool = "homekit_automations"
+        for action in ["create", "create_time", "create_presence", "delete", "add_condition", "edit"] {
+            for (value, preview) in [(true, true), (false, false), ("true", true), ("false", false)] as [(Any, Bool)] {
+                let args: [String: Any] = ["action": action, "dry_run": value]
+                XCTAssertTrue(ToolHandlers.validateArguments(args, tool: tool))
+                XCTAssertEqual(ToolHandlers.dryRunValue(args, tool: tool), preview)
+            }
+            for invalid in ["TRUE", "yes", "1", 1, 0, NSNull()] as [Any] {
+                XCTAssertFalse(ToolHandlers.validateArguments(["action": action, "dry_run": invalid], tool: tool))
+            }
+        }
+        for action in ["append_event", "retarget_event", "edit_threshold", "migrate_actions"] {
+            XCTAssertFalse(ToolHandlers.validateArguments(["action": action, "dry_run": "false"], tool: tool))
+        }
+        XCTAssertFalse(ToolHandlers.validateArguments(["dry_run": "true"], tool: "homekit_accessories"))
+    }
+
+    func testEmptyAccessoryAllowlistUpdatePreservesStoredIDs() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let config = HomeClawConfig(directory: directory)
+        let allowedID = UUID().uuidString
+        _ = try await ToolHandlers.setConfig([
+            "accessory_filter_mode": "allowlist", "allowed_accessory_ids": [allowedID],
+        ], config: config)
+
+        let reply = try await ToolHandlers.setConfig(["allowed_accessory_ids": [String]()], config: config)
+        XCTAssertEqual(reply["accessory_filter_mode"] as? String, "allowlist")
+        XCTAssertEqual(reply["allowed_accessory_ids"] as? [String], [allowedID])
+        let reloaded = HomeClawConfig(directory: directory)
+        XCTAssertEqual(reloaded.filterMode, "allowlist")
+        XCTAssertEqual(reloaded.allowedIDs, [allowedID])
+    }
+
+    func testAccessoryFilterModeOnlyAppliesValidNonemptyValues() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let config = HomeClawConfig(directory: directory)
+        let allowedID = UUID().uuidString
+        let initial = try await ToolHandlers.setConfig([
+            "accessory_filter_mode": "allowlist", "allowed_accessory_ids": [allowedID],
+        ], config: config)
+        XCTAssertEqual(initial["accessory_filter_mode"] as? String, "allowlist")
+
+        let empty = try await ToolHandlers.setConfig(["accessory_filter_mode": ""], config: config)
+        XCTAssertEqual(empty["accessory_filter_mode"] as? String, "allowlist")
+
+        do {
+            _ = try await ToolHandlers.setConfig([
+                "accessory_filter_mode": "unsupported", "allowed_accessory_ids": [UUID().uuidString],
+            ], config: config)
+            XCTFail("Expected an invalid filter mode to be rejected")
+        } catch HomeKitManager.ControlError.invalidArgument(let message) {
+            XCTAssertTrue(message.contains("accessory_filter_mode"))
+        }
+        let reloaded = HomeClawConfig(directory: directory)
+        XCTAssertEqual(reloaded.filterMode, "allowlist")
+        XCTAssertEqual(reloaded.allowedIDs, [allowedID])
+
+        let all = try await ToolHandlers.setConfig(["accessory_filter_mode": "all"], config: config)
+        XCTAssertEqual(all["accessory_filter_mode"] as? String, "all")
+    }
+
+    func testAutomationEditClearDurationMatchesLegacyBooleanForms() {
+        let tool = "homekit_automations"
+        for (value, shouldClear) in [(true, true), (false, false), ("true", true), ("false", false)] as [(Any, Bool)] {
+            let args: [String: Any] = ["action": "edit", "clear_duration": value]
+            XCTAssertTrue(ToolHandlers.validateArguments(args, tool: tool))
+            XCTAssertEqual(ToolHandlers.clearDurationValue(args, tool: tool), shouldClear)
+        }
+        for invalid in ["TRUE", "yes", "1", 1, 0, NSNull()] as [Any] {
+            XCTAssertFalse(ToolHandlers.validateArguments(["action": "edit", "clear_duration": invalid], tool: tool))
+        }
+        XCTAssertFalse(ToolHandlers.validateArguments(["action": "create_time", "clear_duration": "true"], tool: tool))
+        XCTAssertFalse(ToolHandlers.validateArguments(["action": "edit", "clear_duration": "true"], tool: "homekit_manage"))
+    }
+
+    func testMCPFlagsRequireJSONBooleans() async throws {
+        for (flag, tool) in [
+            ("verify", "homekit_accessories"), ("no_refresh", "homekit_accessories"),
+            ("enabled", "homekit_webhook"), ("allow_mixed", "homekit_manage"),
+            ("clear_duration", "homekit_automations"),
+        ] {
+            for number in [0, 1] {
+                let reply = try await request("mcp_call", ["name": tool, "arguments": [flag: number]])
+                XCTAssertEqual(reply["error"] as? String, "Invalid arguments", "\(flag): \(number)")
+            }
+            for boolean in [true, false] {
+                XCTAssertTrue(ToolHandlers.validateArguments([flag: boolean], tool: tool), flag)
+            }
+        }
+    }
+
     func testInvalidCallsFailClosed() async throws {
         let unknown = try await request("mcp_call", ["name": "unknown"])
         XCTAssertEqual(unknown["success"] as? Bool, false)
@@ -131,7 +242,7 @@ final class MCPSocketRelayTests: XCTestCase {
     func testMalformedNestedHomeSelectorsNeverReachRegistry() async throws {
         let selectors: [[String: Any]] = [
             ["home": DemoFixtures.homeID], ["home": "other", "home_id": DemoFixtures.homeID],
-            ["home_id": ""], ["home_id": "  "], ["home_id": NSNull()], ["home_id": 1],
+            ["home_id": "  "], ["home_id": NSNull()], ["home_id": 1],
         ]
         for selector in selectors {
             let args: [String: Any] = ["name": "homekit_status", "arguments": selector]
@@ -139,6 +250,50 @@ final class MCPSocketRelayTests: XCTestCase {
             XCTAssertEqual(reply["success"] as? Bool, false)
             XCTAssertTrue(try XCTUnwrap(reply["error"] as? String).contains("args.arguments.home_id"))
         }
+    }
+
+    func testEmptyHomeSelectorUsesSameControlScopeAsOmission() async throws {
+        var arguments: [String: Any] = [
+            "action": "control", "accessory_id": "fixture", "characteristic": "power",
+            "value": "1", "dry_run": true,
+        ]
+        let implicit = try await request("mcp_call", ["name": "homekit_accessories", "arguments": arguments],
+                                         registry: FixtureRegistry())
+        arguments["home_id"] = ""
+        let empty = try await request("mcp_call", ["name": "homekit_accessories", "arguments": arguments],
+                                      registry: FixtureRegistry())
+        XCTAssertEqual(implicit["success"] as? Bool, true)
+        XCTAssertEqual(empty["success"] as? Bool, true)
+        let data = try XCTUnwrap(empty["data"] as? NSDictionary)
+        XCTAssertEqual(data, implicit["data"] as? NSDictionary)
+        XCTAssertNil(data["home_id"])
+    }
+
+    func testManageRejectsEmptyRequiredNames() async throws {
+        let actions = [
+            ("create_room", "name"), ("create_zone", "name"), ("create_group", "name"),
+            ("rename", "new_name"), ("rename_room", "new_name"), ("rename_group", "new_name"),
+        ]
+        for (action, field) in actions {
+            let arguments: [String: Any] = [
+                "action": action, field: "", "id": "fixture", "group": "fixture",
+                "members": ["fixture"], "dry_run": true,
+            ]
+            let reply = try await request("mcp_call", ["name": "homekit_manage", "arguments": arguments])
+            XCTAssertEqual(reply["success"] as? Bool, false, action)
+            XCTAssertTrue(try XCTUnwrap(reply["error"] as? String).contains(field), action)
+        }
+    }
+
+    func testControlRejectsEmptyValue() async throws {
+        let arguments: [String: Any] = [
+            "action": "control", "accessory_id": "fixture", "characteristic": "power",
+            "value": "", "dry_run": true,
+        ]
+        let reply = try await request("mcp_call", ["name": "homekit_accessories", "arguments": arguments],
+                                      registry: FixtureRegistry())
+        XCTAssertEqual(reply["success"] as? Bool, false)
+        XCTAssertTrue(try XCTUnwrap(reply["error"] as? String).contains("and value are required"))
     }
 
     func testNestedUnknownHomeCannotFallBackToPrimary() async throws {
@@ -325,6 +480,17 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertThrowsError(try ToolHandlers.webhookSetup(["url": "https://other.invalid"], existing: existing))
     }
 
+    func testEmptyWebhookTokenPreservesStoredCredential() throws {
+        let existing = HomeClawConfig.WebhookConfig(
+            enabled: true, url: "https://example.invalid", token: "fixture", events: nil, webhookEndpoint: nil)
+        let updated = try ToolHandlers.webhookSetup(["token": ""], existing: existing)
+        XCTAssertEqual(updated.token, existing.token)
+        XCTAssertThrowsError(try ToolHandlers.webhookSetup(
+            ["url": "https://example.invalid", "token": ""], existing: nil))
+        XCTAssertThrowsError(try ToolHandlers.webhookSetup(
+            ["url": "https://other.invalid", "token": ""], existing: existing))
+    }
+
     func testMalformedWebhookUpdatesCannotReplaceSavedCredentials() {
         var saved = HomeClawConfig.WebhookConfig(
             enabled: true, url: "https://example.invalid", token: "fixture", events: nil, webhookEndpoint: nil)
@@ -383,6 +549,8 @@ private struct FixtureRegistry: MCPToolRegistry, MCPAccessoryControl {
         let type = try XCTUnwrap(CharacteristicMapper.characteristicType(forName: characteristic))
         try HomeKitManager.validateControlWrite(type: type, property: characteristic, writable: true)
         if characteristic == "brightness" { throw AccessoryWriteFailure.failed("fixture failure") }
-        return ["dry_run": dryRun, "verify": verify, "service_index": serviceIndex ?? -1]
+        var result: [String: Any] = ["dry_run": dryRun, "verify": verify, "service_index": serviceIndex ?? -1]
+        if let homeID { result["home_id"] = homeID }
+        return result
     }
 }

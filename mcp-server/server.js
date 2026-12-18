@@ -84,9 +84,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   }
 });
 
-async function main() {
+export async function startNodeServer() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }
-
-main().catch(console.error);

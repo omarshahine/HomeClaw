@@ -1556,18 +1556,20 @@ private struct AppStoreIntegrationsView: View {
             // Claude Desktop
             Section("Claude Desktop") {
                 Button("Copy MCP Config") {
-                    let serverJS = "/Applications/HomeClaw.app/Contents/Resources/mcp-server.js"
-                    let config = """
-                        {
-                          "mcpServers": {
-                            "homeclaw": {
-                              "command": "node",
-                              "args": ["\(serverJS)"]
-                            }
-                          }
-                        }
-                        """
-                    copyToClipboard(config, label: "Claude Desktop")
+                    let cliPath = Bundle.main.bundlePath + "/Contents/MacOS/homeclaw-cli"
+                    let config = [
+                        "mcpServers": [
+                            "homeclaw": [
+                                "command": cliPath,
+                                "args": ["mcp"],
+                            ] as [String: Any],
+                        ],
+                    ]
+                    if let data = try? JSONSerialization.data(
+                        withJSONObject: config, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+                    ) {
+                        copyToClipboard(String(decoding: data, as: UTF8.self), label: "Claude Desktop")
+                    }
                 }
 
                 Text("Paste into ~/Library/Application Support/Claude/claude_desktop_config.json")
