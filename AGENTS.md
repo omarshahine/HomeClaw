@@ -28,8 +28,8 @@ Existing CI, screenshot, and release scripts remain authoritative for their gate
 ## Architecture
 
 ```
-Claude Code → Plugin (.claude-plugin/) → stdio MCP server (Node.js) ─┐
-Claude Desktop → stdio MCP server (Node.js) ─────────────────────────┤
+Claude Code → Plugin (.claude-plugin/) → stdio launcher ────────────┐
+Claude Desktop → homeclaw-cli mcp ──────────────────────────────────┤
 OpenClaw → Plugin (openclaw/) → homeclaw-cli ────────────────────────┤
                                                                      ▼
                                               /tmp/homeclaw.sock (JSON newline-delimited)
@@ -42,7 +42,7 @@ OpenClaw → Plugin (openclaw/) → homeclaw-cli ──────────�
 
 **Single-process design.** `HMHomeManager` requires a UIKit/Catalyst app with the HomeKit entitlement. By making the entire app Catalyst, HomeKit access is direct (no IPC), signing is unified (single archive), and App Store submission is clean. The macOSBridge plugin bundle provides the native macOS menu bar via `NSStatusItem`.
 
-**Note:** The native Streamable HTTP MCP server is **off by default** and can be enabled in Settings → Integrations. When enabled it binds only to loopback at `http://127.0.0.1:9090/mcp`, is owned by the Catalyst app lifecycle, and exposes `/healthz` for readiness. It uses SwiftNIO directly, with Host/Origin validation and a deny-by-default read-only tool allowlist; no bearer token or shell launch is required. The Node stdio server remains available independently. `MCP/_disabled/` contains an excluded, superseded SDK/token prototype, not the active implementation.
+**Note:** The native Streamable HTTP MCP server is **off by default** and can be enabled in Settings → Integrations. When enabled it binds only to loopback at `http://127.0.0.1:9090/mcp`, is owned by the Catalyst app lifecycle, and exposes `/healthz` for readiness. It uses SwiftNIO directly, with Host/Origin validation and a deny-by-default read-only tool allowlist; no bearer token or shell launch is required. The Node.js stdio fallback remains available through the launcher. `MCP/_disabled/` contains an excluded, superseded SDK/token prototype, not the active implementation.
 
 ## Project Structure
 
@@ -68,7 +68,7 @@ Sources/
 Resources/               # Info.plist, entitlements, app icons
 scripts/build.sh         # Build & install script (debug/release for local use)
 scripts/release.sh       # Release pipeline (asc): archive, TestFlight, App Store; see appstore/RELEASE.md
-mcp-server/              # Node.js stdio MCP server (wraps homeclaw-cli)
+mcp-server/              # Node.js stdio launcher and fallback server
 openclaw/                # HomeClaw — OpenClaw plugin
   openclaw.plugin.json   # Plugin manifest (configurable binDir)
   src/index.ts           # Plugin entry point
@@ -78,7 +78,7 @@ App bundle layout (after build):
   Contents/MacOS/HomeClaw                # Catalyst app executable
   Contents/MacOS/homeclaw-cli            # Bundled CLI binary
   Contents/Resources/macOSBridge.bundle  # AppKit menu bar plugin
-  Contents/Resources/mcp-server.js       # Node.js stdio MCP server
+  Contents/Resources/mcp-server.js       # Node.js stdio launcher and fallback
   Contents/Resources/openclaw/           # Bundled OpenClaw plugin files
 ```
 
@@ -86,7 +86,7 @@ App bundle layout (after build):
 
 Two build systems:
 - **Xcode** (`xcodebuild`): Builds `HomeClaw` (Catalyst), `macOSBridge` (macOS bundle), and `homeclaw-cli` (macOS tool)
-- **npm** (esbuild): Builds `mcp-server` Node.js MCP server
+- **npm** (esbuild): Builds the Node.js MCP launcher and fallback
 
 SPM (`Package.swift`) is retained for CI — it builds `homeclaw-cli` only. The main app is Catalyst-only (Xcode).
 
@@ -96,7 +96,7 @@ The `scripts/build.sh` orchestrates xcodegen + xcodebuild:
 scripts/build.sh --release --install   # Full build + install to /Applications
 scripts/build.sh --debug               # Debug build only
 scripts/build.sh --team-id ABCDE12345  # Use a different Apple Developer team
-npm run build:mcp                      # Build Node.js MCP server only
+npm run build:mcp                      # Build the Node.js MCP launcher and fallback
 ```
 
 **npm workspaces**: Root `package.json` defines workspaces for `openclaw` and `mcp-server`. Run `npm install` from the project root.
@@ -210,7 +210,7 @@ Xcode automatic signing creates the required provisioning profile for the develo
 
 ## MCP Tools
 
-The stdio MCP server (`mcp-server/`) wraps `homeclaw-cli` and exposes tools for home/room/accessory listing, accessory control, scene management, search, home structure management (rename, rooms, zones), and automation management. Tool schemas are defined in `lib/schemas.js` and handlers in `lib/handlers/homekit.js`.
+Configure stdio clients to run `/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli mcp`. The CLI relays MCP tools to the running app over the Unix socket. The Claude Code plugin launcher uses the CLI when both the CLI and running app support it. The Node.js fallback talks directly to the socket and uses schemas from `lib/schemas.js` and handlers from `lib/handlers/homekit.js`.
 
 ## Automations (Button Programming)
 

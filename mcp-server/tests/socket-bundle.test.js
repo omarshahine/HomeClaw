@@ -15,7 +15,9 @@ test('bundled stdio MCP server discovers an app launched after initialization', 
   const bundle = await readFile(new URL('../dist/server.js', import.meta.url), 'utf8');
   // Isolate the legacy fallback too: even a regression must never connect to
   // an installed app or touch a real home during this protocol test.
-  const isolatedBundle = bundle.replaceAll('/tmp/homeclaw.sock', join(home, 'legacy.sock'));
+  const isolatedBundle = bundle
+    .replaceAll('/tmp/homeclaw.sock', join(home, 'legacy.sock'))
+    .replaceAll('/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli', join(home, 'missing-cli'));
   assert.notEqual(isolatedBundle, bundle);
   const client = new Client({ name: 'homeclaw-regression', version: '1.0.0' });
   const requests = [];

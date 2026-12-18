@@ -40,7 +40,6 @@ struct IntegrationsSettingsView: View {
         case checking
         case notInstalled
         case installed
-        case nodeNotFound
     }
 
     private enum ClaudeCodeStatus {
@@ -107,12 +106,6 @@ struct IntegrationsSettingsView: View {
 
     private static var openClawConfigPath: String {
         AppConfig.realHomeDirectory + "/.openclaw/openclaw.json"
-    }
-
-    /// Path to the bundled mcp-server.js inside the app's Resources.
-    private static var bundledServerJSPath: String? {
-        let path = Bundle.main.bundlePath + "/Contents/Resources/mcp-server.js"
-        return FileManager.default.fileExists(atPath: path) ? path : nil
     }
 
     /// Path to the bundled OpenClaw plugin directory inside the app's Resources.
@@ -228,20 +221,18 @@ struct IntegrationsSettingsView: View {
                 desktopStatusLabel
             }
 
-            if let path = Self.bundledServerJSPath {
-                LabeledContent("MCP Server") {
-                    Text(path)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
+            LabeledContent("MCP Server") {
+                Text("\(Self.bundledCLIPath) mcp")
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
             }
 
             HStack {
                 Button(claudeDesktopStatus == .installed ? "Reinstall" : "Install") {
                     installClaudeDesktop()
                 }
-                .disabled(claudeDesktopStatus == .nodeNotFound)
+                .disabled(!FileManager.default.isExecutableFile(atPath: Self.bundledCLIPath))
 
                 if claudeDesktopStatus == .installed {
                     Button("Remove", role: .destructive) {
@@ -251,18 +242,10 @@ struct IntegrationsSettingsView: View {
                 }
             }
 
-            if claudeDesktopStatus == .nodeNotFound {
-                Text("Node.js is required for Claude Desktop integration. Install from nodejs.org.")
+            if !FileManager.default.isExecutableFile(atPath: Self.bundledCLIPath) {
+                Text("The HomeClaw CLI is missing from the app bundle.")
                     .font(.caption)
                     .foregroundStyle(.orange)
-            } else if Self.bundledServerJSPath == nil {
-                Text("MCP server not bundled. Rebuild with: npm run build:mcp && scripts/build.sh")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            } else {
-                Text("Uses the bundled stdio MCP server. Requires Node.js.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         } header: {
             Text("Claude Desktop").font(.headline).foregroundStyle(.primary)
@@ -415,9 +398,6 @@ struct IntegrationsSettingsView: View {
         case .installed:
             Label("Installed", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green)
-        case .nodeNotFound:
-            Label("Node.js Not Found", systemImage: "xmark.circle")
-                .foregroundStyle(.red)
         }
     }
 
@@ -464,8 +444,6 @@ struct IntegrationsSettingsView: View {
     }
 
     private func checkClaudeDesktopStatus() -> DesktopStatus {
-        guard nodeJSPath() != nil else { return .nodeNotFound }
-
         guard let config = readConfig(at: Self.claudeDesktopConfigPath),
             let servers = config["mcpServers"] as? [String: Any],
             servers[Self.serverName] != nil || servers[Self.legacyServerName] != nil
@@ -578,19 +556,14 @@ struct IntegrationsSettingsView: View {
     }
 
     private func installClaudeDesktop() {
-        guard let serverJS = Self.bundledServerJSPath else {
-            showStatus("MCP server not bundled in app — rebuild first", isError: true)
-            return
-        }
-
-        guard let nodePath = nodeJSPath() else {
-            showStatus("Node.js not found — install from nodejs.org", isError: true)
+        guard FileManager.default.isExecutableFile(atPath: Self.bundledCLIPath) else {
+            showStatus("The HomeClaw CLI is missing from the app bundle", isError: true)
             return
         }
 
         let entry: [String: Any] = [
-            "command": nodePath,
-            "args": [serverJS],
+            "command": Self.bundledCLIPath,
+            "args": ["mcp"],
         ]
 
         do {
@@ -749,16 +722,6 @@ struct IntegrationsSettingsView: View {
     }
 
     // MARK: - Helpers
-
-    /// Finds the absolute path to the `node` binary, or nil if not installed.
-    private func nodeJSPath() -> String? {
-        let knownPaths = [
-            "/usr/local/bin/node",
-            "/opt/homebrew/bin/node",
-            "/usr/bin/node",
-        ]
-        return knownPaths.first(where: { FileManager.default.fileExists(atPath: $0) })
-    }
 
     /// Finds the absolute path to the `openclaw` binary, or nil if not installed.
     private func openClawCLIPath() -> String? {
