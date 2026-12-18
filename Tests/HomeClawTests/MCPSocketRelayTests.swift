@@ -125,6 +125,39 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertFalse(ToolHandlers.validateArguments(["dry_run": "true"], tool: "homekit_accessories"))
     }
 
+    func testEmptyAccessoryAllowlistUpdatePreservesStoredIDs() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let config = HomeClawConfig(directory: directory)
+        let allowedID = UUID().uuidString
+        _ = await ToolHandlers.setConfig([
+            "accessory_filter_mode": "allowlist", "allowed_accessory_ids": [allowedID],
+        ], config: config)
+
+        let reply = await ToolHandlers.setConfig(["allowed_accessory_ids": [String]()], config: config)
+        XCTAssertEqual(reply["accessory_filter_mode"] as? String, "allowlist")
+        XCTAssertEqual(reply["allowed_accessory_ids"] as? [String], [allowedID])
+        let reloaded = HomeClawConfig(directory: directory)
+        XCTAssertEqual(reloaded.filterMode, "allowlist")
+        XCTAssertEqual(reloaded.allowedIDs, [allowedID])
+    }
+
+    func testMCPFlagsRequireJSONBooleans() async throws {
+        for (flag, tool) in [
+            ("verify", "homekit_accessories"), ("no_refresh", "homekit_accessories"),
+            ("enabled", "homekit_webhook"), ("allow_mixed", "homekit_manage"),
+            ("clear_duration", "homekit_automations"),
+        ] {
+            for number in [0, 1] {
+                let reply = try await request("mcp_call", ["name": tool, "arguments": [flag: number]])
+                XCTAssertEqual(reply["error"] as? String, "Invalid arguments", "\(flag): \(number)")
+            }
+            for boolean in [true, false] {
+                XCTAssertTrue(ToolHandlers.validateArguments([flag: boolean], tool: tool), flag)
+            }
+        }
+    }
+
     func testInvalidCallsFailClosed() async throws {
         let unknown = try await request("mcp_call", ["name": "unknown"])
         XCTAssertEqual(unknown["success"] as? Bool, false)

@@ -86,13 +86,7 @@ enum ToolHandlers {
                 case "homekit_config":
                     switch string(args, "action") ?? "get" {
                     case "get": return await SocketServer.configSummary()
-                    case "set":
-                        if let home = string(args, "default_home_id") {
-                            HomeClawConfig.shared.defaultHomeID = await HomeKitManager.resolvedDefaultHomeID(home)
-                        }
-                        if let mode = string(args, "accessory_filter_mode") { HomeClawConfig.shared.filterMode = mode }
-                        if let ids = args["allowed_accessory_ids"] as? [String] { HomeClawConfig.shared.setAllowedAccessories(ids) }
-                        return HomeClawConfig.shared.toDict()
+                    case "set": return await setConfig(args, config: .shared)
                     default: throw HomeKitManager.ControlError.invalidArgument("unknown config action")
                     }
                 case "homekit_events":
@@ -132,7 +126,9 @@ enum ToolHandlers {
         }
         if let duration = args["duration_seconds"] as? NSNumber, !(1...86400).contains(duration.intValue) { return false }
         if args["dry_run"] != nil && dryRunValue(args, tool: tool) == nil { return false }
-        for key in ["verify", "no_refresh", "enabled", "allow_mixed", "clear_duration"] where args[key] != nil { guard args[key] is Bool else { return false } }
+        for key in ["verify", "no_refresh", "enabled", "allow_mixed", "clear_duration"] where args[key] != nil {
+            guard jsonBoolean(args[key]) != nil else { return false }
+        }
         for key in ["home_id", "accessory_id", "room", "query", "category", "characteristic", "value", "service_type", "service_name", "service_id", "scene_id", "id", "name", "new_name", "display_as", "group", "time", "since", "type", "action"] where args[key] != nil { guard args[key] is String else { return false } }
         // Threshold bounds accept a numeric string or a JSON number, which is what the socket
         // and the stdio handler accept. Validation and forwarding read them through the same
@@ -148,11 +144,15 @@ enum ToolHandlers {
         for key in ["weekdays", "time_after", "time_before", "members"] where args[key] != nil { guard let values = args[key] as? [Any] else { return false }; if key == "weekdays" { guard values.allSatisfy({ ($0 as? NSNumber).map { String(cString: $0.objCType) != "c" && $0.doubleValue.rounded() == $0.doubleValue && (1...7).contains($0.intValue) } == true }) else { return false } } else { guard values.allSatisfy({ $0 is String }) else { return false } } }
         return true
     }
+
+    private static func jsonBoolean(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+
     static func dryRunValue(_ args: [String: Any], tool: String) -> Bool? {
         let value = args["dry_run"]
-        if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
-            return number.boolValue
-        }
+        if let boolean = jsonBoolean(value) { return boolean }
         // These legacy Node actions recognize the exact string "true" as preview
         // and "false" as apply. Consent-sensitive actions still require booleans.
         guard tool == "homekit_automations",
@@ -355,6 +355,20 @@ enum ToolHandlers {
         case "test": return try await SocketServer.testWebhook()
         default: throw HomeKitManager.ControlError.invalidArgument("unknown webhook action")
         }
+    }
+
+    @MainActor
+    static func setConfig(_ args: [String: Any], config: HomeClawConfig) async -> [String: Any] {
+        if let home = string(args, "default_home_id") {
+            config.defaultHomeID = await HomeKitManager.resolvedDefaultHomeID(home)
+        }
+        if let mode = string(args, "accessory_filter_mode") { config.filterMode = mode }
+        // The legacy stdio handler omits an empty array. Clearing the stored list
+        // here would make allowlist mode show every accessory.
+        if let ids = args["allowed_accessory_ids"] as? [String], !ids.isEmpty {
+            config.setAllowedAccessories(ids)
+        }
+        return config.toDict()
     }
 
     static func eventLimit(_ args: [String: Any]) -> Int {
