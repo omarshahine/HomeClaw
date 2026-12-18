@@ -1,12 +1,19 @@
 import Foundation
 
-/// In-process MCP tool descriptors and handlers for the native HTTP transport.
-///
-/// Only HTTP dispatches through here, and it exposes just the subset allowed by
-/// `HTTPToolPolicy.readOnly`. The stdio MCP server does not use this type: it
-/// runs Node's `lib/handlers`, which shell out to `homeclaw-cli`, which talks to
-/// the app over the control socket. The descriptors below mirror
-/// `lib/schemas.js` so both transports advertise the same schemas.
+/// Inject only the HomeKit operation so control requests can be exercised without live devices.
+@MainActor
+protocol MCPAccessoryControl: Sendable {
+    func controlAccessory(
+        id: String, characteristic: String, value: String, homeID: String?,
+        serviceType: String?, serviceName: String?, serviceID: String?, serviceIndex: Int?,
+        dryRun: Bool, verify: Bool
+    ) async throws -> [String: Any]
+}
+
+extension HomeKitManager: MCPAccessoryControl {}
+
+/// Shared by the local socket relay and the read-only HTTP transport.
+/// The existing Node stdio server still sends individual socket commands.
 enum ToolHandlers {
     // Generated from lib/schemas.js; reviewed as plain JSON.
     // Check/regenerate: node scripts/check-mcp-schema-parity.mjs [--write]
@@ -830,7 +837,9 @@ enum ToolHandlers {
         ((try? JSONSerialization.jsonObject(with: allToolsJSON) as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
     }
 
-    @MainActor static func call(name: String, arguments: Data) async -> Data {
+    @MainActor static func call(
+        name: String, arguments: Data, control: any MCPAccessoryControl = HomeKitManager.shared
+    ) async -> Data {
         guard allToolNames.contains(name) else { return error("Unknown tool: \(name)") }
         guard let args = (try? JSONSerialization.jsonObject(with: arguments)) as? [String: Any] else {
             return error("Invalid arguments")
@@ -862,7 +871,7 @@ enum ToolHandlers {
                         return await hk.searchAccessories(query: query, category: string(args, "category"), homeID: string(args, "home_id"))
                     case "control":
                         guard let id = string(args, "accessory_id"), let characteristic = string(args, "characteristic"), let value = string(args, "value") else { throw HomeKitManager.ControlError.invalidArgument("accessory_id, characteristic, and value are required") }
-                        return try await hk.controlAccessory(id: id, characteristic: characteristic, value: value, homeID: string(args, "home_id"), serviceType: string(args, "service_type"), serviceName: string(args, "service_name"), serviceID: string(args, "service_id"), serviceIndex: int(args, "service_index"), dryRun: bool(args, "dry_run"), verify: args["verify"] as? Bool ?? true)
+                        return try await control.controlAccessory(id: id, characteristic: characteristic, value: value, homeID: string(args, "home_id"), serviceType: string(args, "service_type"), serviceName: string(args, "service_name"), serviceID: string(args, "service_id"), serviceIndex: int(args, "service_index"), dryRun: bool(args, "dry_run"), verify: args["verify"] as? Bool ?? true)
                     default: throw HomeKitManager.ControlError.invalidArgument("unknown accessories action")
                     }
                 case "homekit_rooms": return await hk.listRooms(homeID: string(args, "home_id"))
@@ -890,7 +899,9 @@ enum ToolHandlers {
                     switch string(args, "action") ?? "get" {
                     case "get": return HomeClawConfig.shared.toDict()
                     case "set":
-                        if let home = string(args, "default_home_id") { HomeClawConfig.shared.defaultHomeID = home.isEmpty || home.lowercased() == "none" ? nil : home }
+                        if let home = string(args, "default_home_id") {
+                            HomeClawConfig.shared.defaultHomeID = await HomeKitManager.resolvedDefaultHomeID(home)
+                        }
                         if let mode = string(args, "accessory_filter_mode") { HomeClawConfig.shared.filterMode = mode }
                         if let ids = args["allowed_accessory_ids"] as? [String] { HomeClawConfig.shared.setAllowedAccessories(ids) }
                         return HomeClawConfig.shared.toDict()
@@ -905,9 +916,7 @@ enum ToolHandlers {
                 default: throw HomeKitManager.ControlError.invalidArgument("unsupported tool")
                 }
             }()
-            // Native HTTP's default policy still denies mutating actions. If a
-            // local host permits this path, count it here (it does not use the
-            // Unix socket and therefore cannot be counted there).
+            // Count the underlying action here. The socket only sees "mcp_call".
             if !HomeKitManager.isDemoMode, let use = GitHubStarUse.nativeMCP(tool: name, action: string(args, "action"), result: result) {
                 GitHubStarPrompt.shared.record(use)
             }
@@ -1062,6 +1071,11 @@ enum ToolHandlers {
             // to prevent.
             let comparison = try addConditionComparison(condition)
             return try await hk.addAutomationCondition(id: id, accessoryID: accessory, conditionRoom: condition["room"] as? String, property: property, value: value, comparison: comparison, serviceSelector: serviceSelector, homeID: home, dryRun: dry)
+        case "migrate_actions":
+            // The stdio opt-in is case sensitive. Never promote "TRUE" or 1 to a write.
+            var migration = args
+            if let text = args["apply"] as? String { migration["apply"] = text == "true" }
+            return try await SocketServer.shared.migrateActions(migration, automationID: string(args, "id"))
         case "edit_threshold":
             return try await hk.editAutomationThreshold(CharacteristicEventAppend.ThresholdRequest(args))
         case "append_event", "retarget_event":
@@ -1086,6 +1100,9 @@ enum ToolHandlers {
             let weekdays = (args["weekdays"] as? [Int]) ?? [], timeConditions = try parseTimeConditions(args)
             if action == "create_presence" {
                 guard let event = string(args, "presence_event") else { throw HomeKitManager.ControlError.invalidArgument("presence_event is required") }
+                if let users = args["presence_users"], !(users is String) {
+                    throw SocketError.commandFailed("'presence_users' must be a string: 'home' or 'current'")
+                }
                 let presence: PresenceSpec
                 do { presence = try PresenceSpec.parse(event: event, users: string(args, "presence_users")) } catch let err as PresenceSpec.ParseError { throw HomeKitManager.ControlError.invalidArgument(err.message) }
                 // Same strict parser as the socket command, so a malformed predicate
@@ -1122,11 +1139,38 @@ enum ToolHandlers {
         case "status": return HomeClawConfig.shared.toDict()["webhook"] ?? ["enabled": false]
         case "reset": WebhookCircuitBreaker.shared.manualReset(); return ["reset": true]
         case "setup":
-            guard let url = string(args, "url"), let token = string(args, "token") else { throw HomeKitManager.ControlError.invalidArgument("url and token are required") }
-            HomeClawConfig.shared.webhookConfig = HomeClawConfig.WebhookConfig(enabled: args["enabled"] as? Bool ?? true, url: url, token: token, events: nil, webhookEndpoint: "/hooks/homeclaw")
-            return HomeClawConfig.shared.toDict()["webhook"] ?? [:]
-        case "test": return HomeEventLogger.shared.testWebhook()
+            let config = HomeClawConfig.shared
+            config.webhookConfig = try webhookSetup(args, existing: config.webhookConfig)
+            if config.webhookConfig?.enabled == true && WebhookCircuitBreaker.shared.state == .hardOpen {
+                WebhookCircuitBreaker.shared.fullReset()
+            }
+            return config.toDict()["webhook"] ?? [:]
+        case "test": return try await SocketServer.testWebhook()
         default: throw HomeKitManager.ControlError.invalidArgument("unknown webhook action")
         }
+    }
+
+    static func webhookSetup(
+        _ args: [String: Any], existing: HomeClawConfig.WebhookConfig?
+    ) throws -> HomeClawConfig.WebhookConfig {
+        // Only an omitted field may inherit the saved destination or credential.
+        for key in ["url", "token"] where args[key] != nil && !(args[key] is String) {
+            throw HomeKitManager.ControlError.invalidArgument("\(key) must be a string")
+        }
+        guard var url = string(args, "url") ?? existing?.url, !url.isEmpty,
+              let token = string(args, "token") ?? existing?.token else {
+            throw HomeKitManager.ControlError.invalidArgument("url and token are required")
+        }
+        if args["url"] != nil {
+            for suffix in ["/hooks/wake", "/hooks/agent", "/hooks"] where url.hasSuffix(suffix) {
+                url.removeLast(suffix.count)
+                break
+            }
+        }
+        guard !url.isEmpty, url == existing?.url || args["token"] is String else {
+            throw HomeKitManager.ControlError.invalidArgument("Provide a token when changing the webhook URL")
+        }
+        return .init(enabled: args["enabled"] as? Bool ?? true, url: url, token: token,
+                     events: existing?.events, webhookEndpoint: existing?.webhookEndpoint)
     }
 }

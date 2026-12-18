@@ -1,4 +1,5 @@
 import Foundation
+import HomeKit
 
 /// Synthetic HomeKit-shaped data used when `HomeKitManager.isDemoMode` is true.
 ///
@@ -198,10 +199,49 @@ enum DemoFixtures {
     /// Updates `accessoryState[id]` and returns the new summary dict, matching
     /// `controlAccessory`'s real return shape. Invalid ids surface as `nil`.
     @MainActor
-    static func control(id: String, characteristic: String, value: String) -> [String: Any]? {
+    static func control(
+        id: String, characteristic: String, value: String,
+        serviceType: String? = nil, serviceName: String? = nil,
+        serviceID: String? = nil, serviceIndex: Int? = nil, dryRun: Bool = false
+    ) throws -> [String: Any]? {
         guard let acc = accessories.first(where: { $0.id == id }) else { return nil }
         var current = state(for: id)
-        current[characteristic] = value
+        // A fixture exposes one service without a HomeKit label index.
+        guard HomeKitManager.serviceMatches(
+            serviceType: acc.serviceType, serviceName: acc.serviceName, serviceUUID: acc.serviceID, labelIndex: nil,
+            type: serviceType, name: serviceName, id: serviceID, index: serviceIndex
+        ) else {
+            throw HomeKitManager.ControlError.serviceNotFound("No demo service matches the selectors")
+        }
+        let name = CharacteristicMapper.name(for: characteristic.uppercased()).lowercased()
+        let key = switch name {
+        case "power": "power_state"
+        case "target_heating_cooling": "target_heating_cooling_state"
+        default: name
+        }
+        guard let previous = current[name] ?? current[key] else {
+            throw HomeKitManager.ControlError.characteristicNotFound(characteristic)
+        }
+        let format: String
+        switch key {
+        case "power_state": format = HMCharacteristicMetadataFormatBool
+        case "hue", "target_temperature", "rotation_speed": format = HMCharacteristicMetadataFormatFloat
+        case "brightness", "target_heating_cooling_state", "target_position", "lock_target_state":
+            format = HMCharacteristicMetadataFormatInt
+        default: throw HomeKitManager.ControlError.characteristicNotWritable(characteristic)
+        }
+        guard let parsed = CharacteristicMapper.parseValue(value, format: format) else {
+            throw HomeKitManager.ControlError.invalidValue("Cannot parse '\(value)' for \(characteristic)")
+        }
+        if dryRun {
+            return [
+                "dry_run": true, "valid": true, "name": acc.name, "id": id,
+                "characteristic": characteristic, "current_value": previous,
+                "new_value": value, "parsed_value": "\(parsed)", "home": homeName,
+                "service": acc.serviceDescriptor,
+            ]
+        }
+        current[key] = value
         accessoryState[id] = current
         var result = acc.summaryDict(roomName: roomName(for: acc.roomID), state: current)
         // Match the real control response shape. Demo accessories are single-service,
@@ -211,7 +251,7 @@ enum DemoFixtures {
         // whether verification was asked for.
         result["characteristic"] = characteristic
         result["value"] = value
-        result["service"] = ["id": acc.id, "name": acc.name, "type": acc.category]
+        result["service"] = acc.serviceDescriptor
         return result
     }
 
@@ -1138,6 +1178,12 @@ enum DemoFixtures {
             category == "lock" ? "00000000-0000-4000-8000-000000000222" : "\(id).demo-service"
         }
 
+        var serviceName: String { "Demo Service" }
+        var serviceType: String { category == "lock" ? "lock" : "demo" }
+        var serviceDescriptor: [String: String] {
+            ["id": serviceID, "name": serviceName, "type": serviceType]
+        }
+
         func detailDict(
             roomName: String,
             state: [String: String],
@@ -1169,12 +1215,9 @@ enum DemoFixtures {
                     characteristicID: characteristicID
                 )
             }
-            dict["services"] = [[
-                "id": serviceID,
-                "name": "Demo Service",
-                "type": category == "lock" ? "lock" : "demo",
-                "characteristics": characteristics,
-            ]]
+            var service: [String: Any] = serviceDescriptor
+            service["characteristics"] = characteristics
+            dict["services"] = [service]
             return refresh
                 ? readReport.applyingFreshness(to: dict)
                 : AccessoryReadReport.applyingNoRefresh(to: dict)

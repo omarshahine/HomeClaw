@@ -411,6 +411,20 @@ final class HomeKitManager: NSObject, Observable {
         }
     }
 
+    /// Both configuration transports store the UUID used by the Settings picker.
+    /// Keep set_config's fallback for selectors absent from the current snapshot.
+    static func resolvedDefaultHomeID(
+        _ selector: String, listHomes: @MainActor () async -> [[String: Any]] = { await HomeKitManager.shared.listHomes() }
+    ) async -> String? {
+        guard !selector.isEmpty, selector.lowercased() != "none" else { return nil }
+        let homes = await listHomes()
+        let match = homes.first {
+            ($0["id"] as? String) == selector
+                || ($0["name"] as? String)?.localizedCaseInsensitiveCompare(selector) == .orderedSame
+        }
+        return match?["id"] as? String ?? selector
+    }
+
     // MARK: - Rooms
 
     func listRooms(homeID: String? = nil) async -> [[String: Any]] {
@@ -654,9 +668,16 @@ final class HomeKitManager: NSObject, Observable {
         await waitForReady()
 
         if Self.isDemoMode {
-            guard var result = DemoFixtures.control(id: id, characteristic: characteristic, value: value) else {
+            let type = CharacteristicMapper.characteristicType(forName: characteristic.lowercased()) ?? characteristic.uppercased()
+            try Self.validateControlWrite(type: type, property: characteristic, writable: true)
+            guard var result = try DemoFixtures.control(
+                id: id, characteristic: characteristic, value: value,
+                serviceType: serviceType, serviceName: serviceName,
+                serviceID: serviceID, serviceIndex: serviceIndex, dryRun: dryRun
+            ) else {
                 throw ControlError.accessoryNotFound(id)
             }
+            if dryRun { return result }
             // Demo writes always land, but honor `verify` so an explicitly unverified
             // write doesn't come back claiming it was confirmed by a readback.
             if verify {

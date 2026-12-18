@@ -749,7 +749,9 @@ final class SocketServer: @unchecked Sendable {
     }
 
     @MainActor
-    private func processRequest(_ data: Data) async -> String {
+    func processRequest(
+        _ data: Data, registry: any MCPToolRegistry = HomeClawMCPToolRegistry.shared
+    ) async -> String {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let command = json["command"] as? String
         else {
@@ -758,6 +760,18 @@ final class SocketServer: @unchecked Sendable {
 
         let args = json["args"] as? [String: Any] ?? [:]
         let hk = HomeKitManager.shared
+
+        // Only nested arguments reach the tool. Dropping a misplaced dry_run
+        // or home selector could turn a preview into a write to the wrong home.
+        if command == "mcp_call" {
+            guard json.keys.allSatisfy({ $0 == "command" || $0 == "args" }),
+                  args.keys.allSatisfy({ $0 == "name" || $0 == "arguments" }) else {
+                return encodeResponse(
+                    success: false,
+                    error: "mcp_call accepts only command and args, with only name and arguments in args. Put tool options in args.arguments."
+                )
+            }
+        }
 
         // Reject an explicit home that matches nothing, for every command, before
         // dispatch. `filteredHomes` falls back to the primary home, which would
@@ -772,6 +786,39 @@ final class SocketServer: @unchecked Sendable {
             let result: Any
 
             switch command {
+            // Local clients get the full registry. HTTPToolPolicy applies only to HTTP.
+            case "mcp_tools":
+                result = try JSONSerialization.jsonObject(with: registry.toolsJSON)
+
+            case "mcp_call":
+                guard let name = args["name"] as? String, !name.isEmpty,
+                      let arguments = (args["arguments"] ?? [:]) as? [String: Any],
+                      let payload = SafeJSON.data(withJSONObject: arguments)
+                else {
+                    return encodeResponse(success: false, error: "Expected a tool name and arguments object")
+                }
+                // Tool handlers consume only home_id. Never discard an explicit selector.
+                guard arguments["home"] == nil else {
+                    return encodeResponse(success: false, error: "Use args.arguments.home_id instead of args.arguments.home")
+                }
+                if let selector = arguments["home_id"] {
+                    guard let homeID = selector as? String,
+                          !homeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        return encodeResponse(success: false, error: "args.arguments.home_id must be a non-empty string")
+                    }
+                    guard await hk.knowsHome(homeID) else {
+                        return encodeResponse(success: false, error: "Home not found: \(homeID)")
+                    }
+                }
+                let response = await registry.call(name: name, arguments: payload)
+                result = try JSONSerialization.jsonObject(with: response)
+                // A webhook transport failure is a completed probe with status 0,
+                // ok=false and an error detail, just like the webhook_test command.
+                if let failure = result as? [String: Any], let message = failure["error"] as? String,
+                   !(name == "homekit_webhook" && failure["status"] as? Int == 0) {
+                    return encodeResponse(success: false, error: message, errorCode: failure["error_code"] as? String)
+                }
+
             case "status":
                 let cacheInfo: [String: Any] = [
                     "cached_accessories": CharacteristicCache.shared.cachedAccessoryCount,
@@ -915,23 +962,7 @@ final class SocketServer: @unchecked Sendable {
 
             case "set_config":
                 if let homeID = args["default_home_id"] as? String {
-                    if homeID.isEmpty || homeID.lowercased() == "none" {
-                        HomeClawConfig.shared.defaultHomeID = nil
-                    } else {
-                        // Accept UUID or name — resolve name to UUID
-                        let resolvedID: String
-                        let allHomes = await hk.listHomes()
-                        if let match = allHomes.first(where: {
-                            ($0["id"] as? String) == homeID
-                                || ($0["name"] as? String)?.localizedCaseInsensitiveCompare(homeID)
-                                    == .orderedSame
-                        }), let id = match["id"] as? String {
-                            resolvedID = id
-                        } else {
-                            resolvedID = homeID
-                        }
-                        HomeClawConfig.shared.defaultHomeID = resolvedID
-                    }
+                    HomeClawConfig.shared.defaultHomeID = await HomeKitManager.resolvedDefaultHomeID(homeID)
                 }
                 if let mode = args["accessory_filter_mode"] as? String {
                     HomeClawConfig.shared.filterMode = mode
@@ -985,55 +1016,7 @@ final class SocketServer: @unchecked Sendable {
                 result = HomeClawConfig.shared.toDict()
 
             case "webhook_test":
-                guard let webhook = HomeClawConfig.shared.webhookConfig,
-                      !webhook.url.isEmpty
-                else {
-                    return encodeResponse(success: false, error: "Webhook URL is not configured")
-                }
-                let baseURL = webhook.url.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                guard let testURL = URL(string: baseURL + HomeClawConfig.shared.effectiveEndpoint) else {
-                    return encodeResponse(success: false, error: "Invalid webhook URL: \(baseURL)")
-                }
-                let testPayload: [String: Any] = [
-                    "text": "[HomeClaw] Webhook test event",
-                    "mode": "now",
-                ]
-                guard let body = SafeJSON.data(withJSONObject: testPayload) else {
-                    return encodeResponse(success: false, error: "Failed to serialize test payload")
-                }
-                var testRequest = URLRequest(url: testURL)
-                testRequest.httpMethod = "POST"
-                testRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                if !webhook.token.isEmpty {
-                    testRequest.setValue("Bearer \(webhook.token)", forHTTPHeaderField: "Authorization")
-                }
-                testRequest.httpBody = body
-                testRequest.timeoutInterval = 10
-                do {
-                    let (responseData, response) = try await URLSession.shared.data(for: testRequest)
-                    let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    let responseBody = String(data: responseData.prefix(1024), encoding: .utf8) ?? ""
-                    // Update circuit breaker stats so test results are visible in status
-                    if httpStatus >= 400 {
-                        WebhookCircuitBreaker.shared.recordFailure(httpStatus: httpStatus)
-                    } else {
-                        WebhookCircuitBreaker.shared.recordSuccess(httpStatus: httpStatus)
-                    }
-                    result = [
-                        "url": testURL.absoluteString,
-                        "status": httpStatus,
-                        "ok": httpStatus >= 200 && httpStatus < 400,
-                        "body": responseBody,
-                    ] as [String: Any]
-                } catch {
-                    WebhookCircuitBreaker.shared.recordFailure()
-                    result = [
-                        "url": testURL.absoluteString,
-                        "status": 0,
-                        "ok": false,
-                        "error": error.localizedDescription,
-                    ] as [String: Any]
-                }
+                result = try await Self.testWebhook()
 
             case "webhook_reset":
                 WebhookCircuitBreaker.shared.manualReset()
@@ -1645,32 +1628,7 @@ final class SocketServer: @unchecked Sendable {
                 )
 
             case "migrate_automation_actions":
-                // Plan-only unless `apply` is the JSON boolean true (or "true"):
-                // parseBool's unrecognized-input default is false, so a typo'd
-                // opt-in stays a dry run. Hidden sets are never written either way.
-                guard let oldRaw = args["old_accessory"] as? String,
-                      !oldRaw.trimmingCharacters(in: .whitespaces).isEmpty else {
-                    return encodeResponse(success: false, error: "Missing 'old_accessory' argument")
-                }
-                guard let newRaw = args["new_accessories"] as? [Any], !newRaw.isEmpty else {
-                    return encodeResponse(success: false, error: "'new_accessories' must be a non-empty array of accessory names or UUIDs")
-                }
-                var newAccessories: [String] = []
-                for (index, element) in newRaw.enumerated() {
-                    guard let value = element as? String,
-                          !value.trimmingCharacters(in: .whitespaces).isEmpty else {
-                        return encodeResponse(success: false, error: "'new_accessories'[\(index)] must be a non-empty string")
-                    }
-                    newAccessories.append(value.trimmingCharacters(in: .whitespaces))
-                }
-                let automationID = (args["automation_id"] as? String)?.trimmingCharacters(in: .whitespaces)
-                result = try await hk.migrateAutomationActions(
-                    oldAccessory: oldRaw.trimmingCharacters(in: .whitespaces),
-                    newAccessories: newAccessories,
-                    automationID: (automationID?.isEmpty ?? true) ? nil : automationID,
-                    homeID: args["home_id"] as? String,
-                    apply: parseBool(args, key: "apply")
-                )
+                result = try await migrateActions(args, automationID: args["automation_id"] as? String)
 
             case "enable_automation":
                 guard let id = args["id"] as? String else {
@@ -1926,6 +1884,90 @@ final class SocketServer: @unchecked Sendable {
         }
     }
 
+    @MainActor
+    func migrateActions(_ args: [String: Any], automationID: String?) async throws -> [String: Any] {
+        // Plan-only unless `apply` is the JSON boolean true (or "true"):
+        // parseBool's unrecognized-input default is false, so a typo'd
+        // opt-in stays a dry run. Hidden sets are never written either way.
+        guard let oldRaw = args["old_accessory"] as? String,
+              !oldRaw.trimmingCharacters(in: .whitespaces).isEmpty else {
+            throw SocketError.commandFailed("Missing 'old_accessory' argument")
+        }
+        guard let newRaw = args["new_accessories"] as? [Any], !newRaw.isEmpty else {
+            throw SocketError.commandFailed("'new_accessories' must be a non-empty array of accessory names or UUIDs")
+        }
+        var newAccessories: [String] = []
+        for (index, element) in newRaw.enumerated() {
+            guard let value = element as? String,
+                  !value.trimmingCharacters(in: .whitespaces).isEmpty else {
+                throw SocketError.commandFailed("'new_accessories'[\(index)] must be a non-empty string")
+            }
+            newAccessories.append(value.trimmingCharacters(in: .whitespaces))
+        }
+        let automationID = automationID?.trimmingCharacters(in: .whitespaces)
+        return try await HomeKitManager.shared.migrateAutomationActions(
+            oldAccessory: oldRaw.trimmingCharacters(in: .whitespaces),
+            newAccessories: newAccessories,
+            automationID: (automationID?.isEmpty ?? true) ? nil : automationID,
+            homeID: args["home_id"] as? String,
+            apply: parseBool(args, key: "apply")
+        )
+    }
+
+    @MainActor
+    static func testWebhook(
+        _ configuration: HomeClawConfig.WebhookConfig? = HomeClawConfig.shared.webhookConfig
+    ) async throws -> [String: Any] {
+        guard let webhook = configuration, !webhook.url.isEmpty
+        else {
+            throw SocketError.commandFailed("Webhook URL is not configured")
+        }
+        let baseURL = webhook.url.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let testURL = URL(string: baseURL + (webhook.webhookEndpoint ?? "/hooks/homeclaw")) else {
+            throw SocketError.commandFailed("Invalid webhook URL: \(baseURL)")
+        }
+        let testPayload: [String: Any] = [
+            "text": "[HomeClaw] Webhook test event",
+            "mode": "now",
+        ]
+        guard let body = SafeJSON.data(withJSONObject: testPayload) else {
+            throw SocketError.commandFailed("Failed to serialize test payload")
+        }
+        var testRequest = URLRequest(url: testURL)
+        testRequest.httpMethod = "POST"
+        testRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !webhook.token.isEmpty {
+            testRequest.setValue("Bearer \(webhook.token)", forHTTPHeaderField: "Authorization")
+        }
+        testRequest.httpBody = body
+        testRequest.timeoutInterval = 10
+        do {
+            let (responseData, response) = try await URLSession.shared.data(for: testRequest)
+            let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let responseBody = String(data: responseData.prefix(1024), encoding: .utf8) ?? ""
+            // Update circuit breaker stats so test results are visible in status
+            if httpStatus >= 400 {
+                WebhookCircuitBreaker.shared.recordFailure(httpStatus: httpStatus)
+            } else {
+                WebhookCircuitBreaker.shared.recordSuccess(httpStatus: httpStatus)
+            }
+            return [
+                "url": testURL.absoluteString,
+                "status": httpStatus,
+                "ok": httpStatus >= 200 && httpStatus < 400,
+                "body": responseBody,
+            ] as [String: Any]
+        } catch {
+            WebhookCircuitBreaker.shared.recordFailure()
+            return [
+                "url": testURL.absoluteString,
+                "status": 0,
+                "ok": false,
+                "error": error.localizedDescription,
+            ] as [String: Any]
+        }
+    }
+
     // MARK: - Trigger Serialization
 
     private func triggerToDict(_ t: HomeClawConfig.WebhookTrigger) -> [String: Any] {
@@ -1996,12 +2038,14 @@ private final class ResponseBox: @unchecked Sendable {
 // MARK: - Errors
 
 enum SocketError: Error, LocalizedError {
+    case commandFailed(String)
     case socketCreationFailed
     case bindFailed(Int32)
     case listenFailed(Int32)
 
     var errorDescription: String? {
         switch self {
+        case .commandFailed(let message): message
         case .socketCreationFailed: "Failed to create Unix socket"
         case .bindFailed(let code): "Failed to bind socket (errno: \(code))"
         case .listenFailed(let code): "Failed to listen on socket (errno: \(code))"
