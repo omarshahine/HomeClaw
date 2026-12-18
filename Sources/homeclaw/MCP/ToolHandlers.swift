@@ -86,7 +86,7 @@ enum ToolHandlers {
                 case "homekit_config":
                     switch string(args, "action") ?? "get" {
                     case "get": return await SocketServer.configSummary()
-                    case "set": return await setConfig(args, config: .shared)
+                    case "set": return try await setConfig(args, config: .shared)
                     default: throw HomeKitManager.ControlError.invalidArgument("unknown config action")
                     }
                 case "homekit_events":
@@ -126,7 +126,8 @@ enum ToolHandlers {
         }
         if let duration = args["duration_seconds"] as? NSNumber, !(1...86400).contains(duration.intValue) { return false }
         if args["dry_run"] != nil && dryRunValue(args, tool: tool) == nil { return false }
-        for key in ["verify", "no_refresh", "enabled", "allow_mixed", "clear_duration"] where args[key] != nil {
+        if args["clear_duration"] != nil && clearDurationValue(args, tool: tool) == nil { return false }
+        for key in ["verify", "no_refresh", "enabled", "allow_mixed"] where args[key] != nil {
             guard jsonBoolean(args[key]) != nil else { return false }
         }
         for key in ["home_id", "accessory_id", "room", "query", "category", "characteristic", "value", "service_type", "service_name", "service_id", "scene_id", "id", "name", "new_name", "display_as", "group", "time", "since", "type", "action"] where args[key] != nil { guard args[key] is String else { return false } }
@@ -157,9 +158,20 @@ enum ToolHandlers {
         // and "false" as apply. Consent-sensitive actions still require booleans.
         guard tool == "homekit_automations",
               let action = string(args, "action"),
-              ["create", "create_time", "create_presence", "delete", "add_condition", "edit"].contains(action),
-              let text = value as? String, text == "true" || text == "false"
+              ["create", "create_time", "create_presence", "delete", "add_condition", "edit"].contains(action)
         else { return nil }
+        return legacyBooleanString(value)
+    }
+
+    static func clearDurationValue(_ args: [String: Any], tool: String) -> Bool? {
+        let value = args["clear_duration"]
+        if let boolean = jsonBoolean(value) { return boolean }
+        guard tool == "homekit_automations", string(args, "action") == "edit" else { return nil }
+        return legacyBooleanString(value)
+    }
+
+    private static func legacyBooleanString(_ value: Any?) -> Bool? {
+        guard let text = value as? String, text == "true" || text == "false" else { return nil }
         return text == "true"
     }
 
@@ -297,7 +309,7 @@ enum ToolHandlers {
             // and either time_after or time_before replaces the whole time window.
             let conditions = args["conditions"] == nil ? nil : (try SocketServer.parseAccessoryRowsArg(args["conditions"], fieldName: "conditions") ?? [])
             let windowGiven = args["time_after"] != nil || args["time_before"] != nil
-            return try await hk.editAutomation(id: id, newName: string(args, "new_name"), time: string(args, "time"), weekdays: args["weekdays"] == nil ? nil : ((args["weekdays"] as? [Int]) ?? []), conditions: conditions, timeConditions: windowGiven ? try parseTimeConditions(args) : nil, durationSeconds: int(args, "duration_seconds"), clearDuration: bool(args, "clear_duration"), homeID: home, dryRun: dry)
+            return try await hk.editAutomation(id: id, newName: string(args, "new_name"), time: string(args, "time"), weekdays: args["weekdays"] == nil ? nil : ((args["weekdays"] as? [Int]) ?? []), conditions: conditions, timeConditions: windowGiven ? try parseTimeConditions(args) : nil, durationSeconds: int(args, "duration_seconds"), clearDuration: clearDurationValue(args, tool: "homekit_automations") ?? false, homeID: home, dryRun: dry)
         case "create", "create_time", "create_presence":
             guard let name = string(args, "name") else { throw HomeKitManager.ControlError.invalidArgument("name is required") }
             // Same strict row parser as the socket, so service selectors (#87) and a
@@ -358,11 +370,15 @@ enum ToolHandlers {
     }
 
     @MainActor
-    static func setConfig(_ args: [String: Any], config: HomeClawConfig) async -> [String: Any] {
+    static func setConfig(_ args: [String: Any], config: HomeClawConfig) async throws -> [String: Any] {
+        let mode = string(args, "accessory_filter_mode")
+        if args["accessory_filter_mode"] != nil && mode != "" && mode != "all" && mode != "allowlist" {
+            throw HomeKitManager.ControlError.invalidArgument("accessory_filter_mode must be all or allowlist")
+        }
         if let home = string(args, "default_home_id") {
             config.defaultHomeID = await HomeKitManager.resolvedDefaultHomeID(home)
         }
-        if let mode = string(args, "accessory_filter_mode") { config.filterMode = mode }
+        if let mode, !mode.isEmpty { config.filterMode = mode }
         // The legacy stdio handler omits an empty array. Clearing the stored list
         // here would make allowlist mode show every accessory.
         if let ids = args["allowed_accessory_ids"] as? [String], !ids.isEmpty {

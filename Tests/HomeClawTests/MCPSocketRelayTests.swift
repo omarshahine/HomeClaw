@@ -130,16 +130,59 @@ final class MCPSocketRelayTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let config = HomeClawConfig(directory: directory)
         let allowedID = UUID().uuidString
-        _ = await ToolHandlers.setConfig([
+        _ = try await ToolHandlers.setConfig([
             "accessory_filter_mode": "allowlist", "allowed_accessory_ids": [allowedID],
         ], config: config)
 
-        let reply = await ToolHandlers.setConfig(["allowed_accessory_ids": [String]()], config: config)
+        let reply = try await ToolHandlers.setConfig(["allowed_accessory_ids": [String]()], config: config)
         XCTAssertEqual(reply["accessory_filter_mode"] as? String, "allowlist")
         XCTAssertEqual(reply["allowed_accessory_ids"] as? [String], [allowedID])
         let reloaded = HomeClawConfig(directory: directory)
         XCTAssertEqual(reloaded.filterMode, "allowlist")
         XCTAssertEqual(reloaded.allowedIDs, [allowedID])
+    }
+
+    func testAccessoryFilterModeOnlyAppliesValidNonemptyValues() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let config = HomeClawConfig(directory: directory)
+        let allowedID = UUID().uuidString
+        let initial = try await ToolHandlers.setConfig([
+            "accessory_filter_mode": "allowlist", "allowed_accessory_ids": [allowedID],
+        ], config: config)
+        XCTAssertEqual(initial["accessory_filter_mode"] as? String, "allowlist")
+
+        let empty = try await ToolHandlers.setConfig(["accessory_filter_mode": ""], config: config)
+        XCTAssertEqual(empty["accessory_filter_mode"] as? String, "allowlist")
+
+        do {
+            _ = try await ToolHandlers.setConfig([
+                "accessory_filter_mode": "unsupported", "allowed_accessory_ids": [UUID().uuidString],
+            ], config: config)
+            XCTFail("Expected an invalid filter mode to be rejected")
+        } catch HomeKitManager.ControlError.invalidArgument(let message) {
+            XCTAssertTrue(message.contains("accessory_filter_mode"))
+        }
+        let reloaded = HomeClawConfig(directory: directory)
+        XCTAssertEqual(reloaded.filterMode, "allowlist")
+        XCTAssertEqual(reloaded.allowedIDs, [allowedID])
+
+        let all = try await ToolHandlers.setConfig(["accessory_filter_mode": "all"], config: config)
+        XCTAssertEqual(all["accessory_filter_mode"] as? String, "all")
+    }
+
+    func testAutomationEditClearDurationMatchesLegacyBooleanForms() {
+        let tool = "homekit_automations"
+        for (value, shouldClear) in [(true, true), (false, false), ("true", true), ("false", false)] as [(Any, Bool)] {
+            let args: [String: Any] = ["action": "edit", "clear_duration": value]
+            XCTAssertTrue(ToolHandlers.validateArguments(args, tool: tool))
+            XCTAssertEqual(ToolHandlers.clearDurationValue(args, tool: tool), shouldClear)
+        }
+        for invalid in ["TRUE", "yes", "1", 1, 0, NSNull()] as [Any] {
+            XCTAssertFalse(ToolHandlers.validateArguments(["action": "edit", "clear_duration": invalid], tool: tool))
+        }
+        XCTAssertFalse(ToolHandlers.validateArguments(["action": "create_time", "clear_duration": "true"], tool: tool))
+        XCTAssertFalse(ToolHandlers.validateArguments(["action": "edit", "clear_duration": "true"], tool: "homekit_manage"))
     }
 
     func testMCPFlagsRequireJSONBooleans() async throws {
