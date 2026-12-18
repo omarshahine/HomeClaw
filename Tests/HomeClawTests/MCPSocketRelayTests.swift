@@ -108,6 +108,20 @@ final class MCPSocketRelayTests: XCTestCase {
         }
     }
 
+    func testPresenceCreationRejectsNonStringScopeLikeSocket() async throws {
+        for users in [["current"], 42] as [Any] {
+            let arguments: [String: Any] = [
+                "action": "create_presence", "name": "Test automation", "presence_event": "arrives",
+                "presence_users": users, "dry_run": true,
+            ]
+            let relay = try await request("mcp_call", ["name": "homekit_automations", "arguments": arguments])
+            let direct = try await request("create_presence_automation", arguments)
+            XCTAssertEqual(relay["success"] as? Bool, false)
+            XCTAssertEqual(relay["error"] as? String, "'presence_users' must be a string: 'home' or 'current'")
+            XCTAssertEqual(relay["error"] as? String, direct["error"] as? String)
+        }
+    }
+
     func testMigrationUsesSocketValidation() async throws {
         let arguments: [String: Any] = [
             "action": "migrate_actions", "old_accessory": "source", "new_accessories": [" "],

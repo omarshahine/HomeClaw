@@ -1100,6 +1100,9 @@ enum ToolHandlers {
             let weekdays = (args["weekdays"] as? [Int]) ?? [], timeConditions = try parseTimeConditions(args)
             if action == "create_presence" {
                 guard let event = string(args, "presence_event") else { throw HomeKitManager.ControlError.invalidArgument("presence_event is required") }
+                if let users = args["presence_users"], !(users is String) {
+                    throw SocketError.commandFailed("'presence_users' must be a string: 'home' or 'current'")
+                }
                 let presence: PresenceSpec
                 do { presence = try PresenceSpec.parse(event: event, users: string(args, "presence_users")) } catch let err as PresenceSpec.ParseError { throw HomeKitManager.ControlError.invalidArgument(err.message) }
                 // Same strict parser as the socket command, so a malformed predicate
