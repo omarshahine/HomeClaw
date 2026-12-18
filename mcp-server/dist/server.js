@@ -17554,7 +17554,7 @@ var tools = [
       properties: {
         limit: {
           type: "number",
-          description: "Maximum number of events to return (default: 50)"
+          description: "Maximum number of events to return (default: 100)"
         },
         since: {
           type: "string",

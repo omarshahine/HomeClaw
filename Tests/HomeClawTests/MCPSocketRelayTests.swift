@@ -27,6 +27,77 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(reply["data"] as? NSDictionary), try JSONSerialization.jsonObject(with: direct) as? NSDictionary)
     }
 
+    func testStatusMatchesSocketAndHTTPKeepsLocalDetailsPrivate() async throws {
+        let direct = try await request("status")
+        let relay = try await request("mcp_call", ["name": "homekit_status"])
+        let status = try XCTUnwrap(relay["data"] as? NSDictionary)
+        XCTAssertEqual(status, direct["data"] as? NSDictionary)
+        let cache = try XCTUnwrap(status["cache"] as? NSDictionary)
+        XCTAssertNotNil(cache["cached_accessories"])
+        XCTAssertNotNil(cache["is_stale"])
+        let http = await HomeClawMCPToolRegistry.http.call(name: "homekit_status", arguments: Data("{}".utf8))
+        let limited = try XCTUnwrap(JSONSerialization.jsonObject(with: http) as? NSDictionary)
+        XCTAssertEqual(status["homes"] as? Int, HomeKitManager.shared.homeCount)
+        XCTAssertEqual(status["homes"] as? Int, limited["homes"] as? Int)
+        XCTAssertNil(limited["webhook"])
+        XCTAssertNil(limited["cache"])
+    }
+
+    func testConfigGetMatchesSocketSummary() async throws {
+        // Skip the readiness wait because the test host never starts HomeKit.
+        func summary(_ line: String) async throws -> NSDictionary {
+            let task = Task { @MainActor in await SocketServer.shared.processRequest(Data(line.utf8)) }
+            task.cancel()
+            let data = Data((await task.value).utf8)
+            let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? NSDictionary)
+            return try XCTUnwrap(reply["data"] as? NSDictionary)
+        }
+        let direct = try await summary(#"{"command":"get_config"}"#)
+        let implicit = try await summary(#"{"command":"mcp_call","args":{"name":"homekit_config"}}"#)
+        let explicit = try await summary(#"{"command":"mcp_call","args":{"name":"homekit_config","arguments":{"action":"get"}}}"#)
+        XCTAssertEqual(implicit, direct)
+        XCTAssertEqual(explicit, direct)
+        XCTAssertNotNil(implicit["config"] as? NSDictionary)
+        XCTAssertNotNil(implicit["available_homes"] as? NSArray)
+        XCTAssertNotNil(implicit["total_accessories"] as? Int)
+        XCTAssertNotNil(implicit["filtered_accessories"] as? Int)
+    }
+
+    func testWebhookStatusProjectsSocketCircuitFields() async throws {
+        let breaker = WebhookCircuitBreaker.shared
+        breaker.manualReset()
+        defer { breaker.manualReset() }
+        for _ in 0..<WebhookCircuitBreaker.failureThreshold { breaker.recordFailure() }
+        let relay = try await request("mcp_call", ["name": "homekit_webhook"])
+        let webhook = try XCTUnwrap(relay["data"] as? NSDictionary)
+        XCTAssertEqual(webhook["circuit_state"] as? String, "softOpen")
+        XCTAssertNotNil(webhook["url_configured"] as? Bool)
+        XCTAssertEqual(webhook["soft_trip_count"] as? Int, 1)
+        XCTAssertGreaterThan(try XCTUnwrap(webhook["remaining_seconds"] as? Int), 0)
+        XCTAssertNil(webhook["token"])
+    }
+
+    func testSetupAutomaticallyProbesAndKeepsSetupOnFailure() async throws {
+        let setup = ["webhook": ["enabled": true]]
+        var attempts = 0
+        let reply = await ToolHandlers.setupResult(setup) {
+            attempts += 1
+            return ["ok": true, "status": 200]
+        }
+        XCTAssertEqual(attempts, 1)
+        XCTAssertEqual(reply["setup"] as? NSDictionary, setup as NSDictionary)
+        XCTAssertEqual((reply["test"] as? NSDictionary)?["status"] as? Int, 200)
+        let failed = await ToolHandlers.setupResult(setup) { throw URLError(.timedOut) }
+        XCTAssertEqual(failed["setup"] as? NSDictionary, setup as NSDictionary)
+        XCTAssertNotNil((failed["test"] as? NSDictionary)?["error"])
+    }
+
+    func testEventDefaultMatchesNodeSocketAndExplicitLimitsWin() {
+        XCTAssertEqual(ToolHandlers.eventLimit([:]), 100)
+        XCTAssertEqual(ToolHandlers.eventLimit(["limit": 7]), 7)
+        XCTAssertEqual(ToolHandlers.eventLimit(["limit": "8"]), 8)
+    }
+
     func testInvalidCallsFailClosed() async throws {
         let unknown = try await request("mcp_call", ["name": "unknown"])
         XCTAssertEqual(unknown["success"] as? Bool, false)

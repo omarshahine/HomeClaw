@@ -1,0 +1,48 @@
+// Run with the archived homeclaw-cli as the sole argument. Exercise the real
+// App Group and stdio transports without disturbing a running HomeClaw app.
+import assert from 'node:assert/strict';
+import { randomInt } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { tools } from '../lib/schemas.js';
+
+const command = process.argv[2];
+assert(command, 'Expected a path to homeclaw-cli');
+const id = String(randomInt(2 ** 46));
+const path = join(homedir(), 'Library/Group Containers/group.com.shahine.homeclaw', `mcp-${id}.sock`);
+const status = { ready: true, homes: 0, accessories: 0 };
+const requests = [];
+const listener = createServer(socket => {
+  let input = '';
+  socket.setEncoding('utf8');
+  socket.on('data', chunk => {
+    input += chunk;
+    if (!input.endsWith('\n')) return;
+    const message = JSON.parse(input);
+    requests.push(message);
+    socket.end(JSON.stringify({ success: true, data: message.command === 'mcp_tools' ? tools : status }) + '\n');
+  });
+});
+listener.listen(path);
+await once(listener, 'listening');
+const client = new Client({ name: 'homeclaw-smoke', version: '1' });
+try {
+  await client.connect(new StdioClientTransport({ command, args: ['mcp', '--test-socket-id', id] }));
+  const list = await client.listTools();
+  assert.deepEqual(list.tools, tools);
+  const reply = await client.callTool({ name: 'homekit_status', arguments: {} });
+  assert(!reply.isError);
+  assert.deepEqual(JSON.parse(reply.content[0].text), status);
+  assert.deepEqual(requests, [
+    { command: 'mcp_tools' },
+    { command: 'mcp_call', args: { name: 'homekit_status', arguments: {} } },
+  ]);
+  console.log(`Passed tools/list (${tools.length} descriptors) and tools/call (homekit_status)`);
+} finally {
+  listener.close();
+  await client.close();
+}

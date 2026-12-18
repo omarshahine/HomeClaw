@@ -9,10 +9,13 @@ protocol MCPToolRegistry: Sendable {
 struct HomeClawMCPToolRegistry: MCPToolRegistry {
     static let shared = HomeClawMCPToolRegistry()
 
+    static let http = HomeClawMCPToolRegistry(isHTTP: true)
+    var isHTTP = false
+
     let toolsJSON: Data = ToolHandlers.allToolsJSON
 
     func call(name: String, arguments: Data) async -> Data {
-        await ToolHandlers.call(name: name, arguments: arguments)
+        await ToolHandlers.call(name: name, arguments: arguments, isHTTP: isHTTP)
     }
 }
 

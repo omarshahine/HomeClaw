@@ -11,30 +11,27 @@ struct CommandFailure: Error, LocalizedError {
 
 /// Connects to the HomeClaw app via Unix domain socket.
 enum SocketClient {
-    /// Socket path — uses the App Group container API (works in both sandboxed
-    /// and unsandboxed builds), then falls back to a hardcoded path and /tmp.
-    static let socketPath: String = {
-        // Preferred: use the proper container API (works sandboxed and unsandboxed)
-        if let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.com.shahine.homeclaw"
-        ) {
-            let path = container.appendingPathComponent("homeclaw.sock").path
-            if FileManager.default.fileExists(atPath: path) {
-                return path
-            }
-        }
-
-        // Fallback: hardcoded path for unsandboxed builds where containerURL returns nil
-        if let pw = getpwuid(getuid()) {
-            let home = String(cString: pw.pointee.pw_dir)
-            let path = home + "/Library/Group Containers/group.com.shahine.homeclaw/homeclaw.sock"
-            if FileManager.default.fileExists(atPath: path) {
-                return path
-            }
-        }
-
-        return "/tmp/homeclaw.sock"
+    // getpwuid returns shared storage. Resolve this fallback once even when
+    // multiple MCP requests arrive concurrently, but check existence per call.
+    private static let fallbackPath: String? = {
+        guard let pw = getpwuid(getuid()) else { return nil }
+        return String(cString: pw.pointee.pw_dir) + "/Library/Group Containers/group.com.shahine.homeclaw/homeclaw.sock"
     }()
+
+    static var socketPaths: [String] {
+        let group = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: "group.com.shahine.homeclaw"
+        )?.appendingPathComponent("homeclaw.sock").path
+        var paths: [String] = []
+        if let group { paths.append(group) }
+        if let fallbackPath, fallbackPath != group { paths.append(fallbackPath) }
+        paths.append("/tmp/homeclaw.sock")
+        return paths
+    }
+
+    static var socketPath: String {
+        socketPaths.first { FileManager.default.fileExists(atPath: $0) } ?? "/tmp/homeclaw.sock"
+    }
 
     struct CLIRequest: Codable {
         let command: String
@@ -79,11 +76,45 @@ enum SocketClient {
 
     /// Sends a command with mixed-type args (supports arrays) to the running app.
     static func sendAny(command: String, args: [String: Any]? = nil) throws -> CLIResponse {
-        // Check if socket exists
-        guard FileManager.default.fileExists(atPath: socketPath) else {
-            throw ClientError.appNotRunning
-        }
+        var request: [String: Any] = ["command": command]
+        if let args { request["args"] = args }
+        let data = try exchange(JSONSerialization.data(withJSONObject: request), paths: [socketPath])
+        return try JSONDecoder().decode(CLIResponse.self, from: data)
+    }
 
+    private static func connectionError(_ code: Int32) -> ClientError {
+        switch code {
+        case ENOENT, ECONNREFUSED: return .appNotRunning
+        default: return .connectionFailed(String(cString: strerror(code)))
+        }
+    }
+
+    static func validateSocket(_ path: String, owner: uid_t = getuid()) throws {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { throw connectionError(errno) }
+        guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == owner else {
+            throw ClientError.connectionFailed("Refusing untrusted HomeClaw socket")
+        }
+    }
+
+    /// One request per connection. Never retry a dispatched write.
+    static func exchange(_ request: Data, paths: [String], timeout: Duration? = nil) throws -> Data {
+        let deadline = timeout.map { ContinuousClock.now + $0 }
+        for path in paths {
+            do {
+                return try exchange(request, path: path, deadline: deadline, expectedPeerUID: getuid())
+            } catch ClientError.appNotRunning {
+                // Only ENOENT/ECONNREFUSED before dispatch may select another listener.
+                continue
+            }
+        }
+        throw ClientError.appNotRunning
+    }
+
+    static func exchange(
+        _ request: Data, path: String, deadline: ContinuousClock.Instant?, expectedPeerUID: uid_t
+    ) throws -> Data {
+        try validateSocket(path)
         // Create Unix socket
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else {
@@ -91,12 +122,32 @@ enum SocketClient {
         }
         defer { close(fd) }
 
-        // Connect
+        if deadline != nil, fcntl(fd, F_SETFL, O_NONBLOCK) < 0 {
+            throw ClientError.connectionFailed("Cannot configure socket")
+        }
+
+        // One deadline across connect, partial sends and all response chunks.
+        func wait(_ events: Int32) throws {
+            guard let deadline else { return }
+            var descriptor = pollfd(fd: fd, events: Int16(events), revents: 0)
+            while true {
+                let remaining = (deadline - ContinuousClock.now).components
+                let ms = remaining.seconds * 1000 + remaining.attoseconds / 1_000_000_000_000_000
+                guard ms > 0 else { throw CommandFailure("HomeClaw request timed out") }
+                let result = poll(&descriptor, 1, Int32(clamping: ms))
+                if result > 0 { return }
+                if result < 0 && errno != EINTR { throw ClientError.connectionFailed("Socket poll failed") }
+            }
+        }
+
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
+        guard path.utf8.count < MemoryLayout.size(ofValue: addr.sun_path) else {
+            throw ClientError.connectionFailed("Socket path too long")
+        }
         withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
-            socketPath.withCString { cstr in
-                _ = memcpy(ptr, cstr, min(socketPath.utf8.count, MemoryLayout.size(ofValue: ptr.pointee) - 1))
+            path.withCString { cstr in
+                _ = memcpy(ptr, cstr, path.utf8.count)
             }
         }
 
@@ -106,18 +157,36 @@ enum SocketClient {
             }
         }
 
-        guard connectResult == 0 else {
-            throw ClientError.appNotRunning
+        if connectResult != 0 {
+            guard errno == EINPROGRESS else { throw connectionError(errno) }
+            try wait(POLLOUT)
+            var error: Int32 = 0
+            var size = socklen_t(MemoryLayout.size(ofValue: error))
+            guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 else {
+                throw ClientError.connectionFailed("Cannot check socket connection")
+            }
+            guard error == 0 else { throw connectionError(error) }
         }
 
-        // Send request using JSONSerialization for mixed-type args
-        var request: [String: Any] = ["command": command]
-        if let args { request["args"] = args }
-        var requestData = try JSONSerialization.data(withJSONObject: request)
-        requestData.append(contentsOf: "\n".utf8)
+        // The path can be rebound after lstat. Authenticate the connected
+        // listener before sending any arguments, including webhook credentials.
+        var peerUID: uid_t = 0
+        var peerGID: gid_t = 0
+        guard getpeereid(fd, &peerUID, &peerGID) == 0, peerUID == expectedPeerUID else {
+            throw ClientError.connectionFailed("Refusing untrusted HomeClaw socket peer")
+        }
 
-        _ = requestData.withUnsafeBytes { buffer in
-            Darwin.send(fd, buffer.baseAddress!, buffer.count, 0)
+        var requestData = request
+        requestData.append(UInt8(ascii: "\n"))
+        try requestData.withUnsafeBytes { buffer in
+            var offset = 0
+            while offset < buffer.count {
+                try wait(POLLOUT)
+                let n = Darwin.send(fd, buffer.baseAddress! + offset, buffer.count - offset, 0)
+                if n < 0 && (errno == EINTR || errno == EAGAIN) { continue }
+                guard n > 0 else { throw ClientError.connectionFailed("Socket write failed") }
+                offset += n
+            }
         }
 
         // Read response — loop until we see a trailing newline delimiter.
@@ -127,18 +196,16 @@ enum SocketClient {
         var buffer = [UInt8](repeating: 0, count: bufferSize)
 
         while true {
+            try wait(POLLIN)
             let bytesRead = recv(fd, &buffer, bufferSize, 0)
-            if bytesRead <= 0 { break }
+            if bytesRead < 0 && (errno == EINTR || errno == EAGAIN) { continue }
+            guard bytesRead > 0 else { throw ClientError.invalidResponse }
             responseData.append(contentsOf: buffer[..<bytesRead])
             // The response is newline-terminated; check if we've received the end
             if responseData.last == UInt8(ascii: "\n") { break }
         }
 
-        guard !responseData.isEmpty else {
-            throw ClientError.invalidResponse
-        }
-
-        return try JSONDecoder().decode(CLIResponse.self, from: responseData)
+        return responseData
     }
 }
 

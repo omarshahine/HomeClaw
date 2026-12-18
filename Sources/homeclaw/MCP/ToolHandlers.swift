@@ -810,7 +810,7 @@ enum ToolHandlers {
           "properties": {
             "limit": {
               "type": "number",
-              "description": "Maximum number of events to return (default: 50)"
+              "description": "Maximum number of events to return (default: 100)"
             },
             "since": {
               "type": "string",
@@ -838,7 +838,8 @@ enum ToolHandlers {
     }
 
     @MainActor static func call(
-        name: String, arguments: Data, control: any MCPAccessoryControl = HomeKitManager.shared
+        name: String, arguments: Data, control: any MCPAccessoryControl = HomeKitManager.shared,
+        isHTTP: Bool = false
     ) async -> Data {
         guard allToolNames.contains(name) else { return error("Unknown tool: \(name)") }
         guard let args = (try? JSONSerialization.jsonObject(with: arguments)) as? [String: Any] else {
@@ -851,6 +852,8 @@ enum ToolHandlers {
                 let hk = HomeKitManager.shared
                 switch name {
                 case "homekit_status":
+                    // Keep local configuration and webhook URLs off HTTP.
+                    if !isHTTP { return SocketServer.status() }
                     return ["ready": hk.isReady, "homes": hk.homeCount, "accessories": hk.totalAccessoryCount]
                 case "homekit_accessories":
                     switch string(args, "action") ?? "list" {
@@ -897,7 +900,7 @@ enum ToolHandlers {
                 case "homekit_manage": return try await manage(args, hk: hk)
                 case "homekit_config":
                     switch string(args, "action") ?? "get" {
-                    case "get": return HomeClawConfig.shared.toDict()
+                    case "get": return await SocketServer.configSummary()
                     case "set":
                         if let home = string(args, "default_home_id") {
                             HomeClawConfig.shared.defaultHomeID = await HomeKitManager.resolvedDefaultHomeID(home)
@@ -910,7 +913,7 @@ enum ToolHandlers {
                 case "homekit_events":
                     let since = (string(args, "since")).flatMap { ISO8601DateFormatter().date(from: $0) }
                     let type = string(args, "type").flatMap(HomeEventLogger.EventType.init(rawValue:))
-                    return ["events": HomeEventLogger.shared.readEvents(since: since, limit: int(args, "limit") ?? 50, type: type)]
+                    return ["events": HomeEventLogger.shared.readEvents(since: since, limit: eventLimit(args), type: type)]
                 case "homekit_webhook": return try await webhook(args)
                 case "homekit_automations": return try await automations(args, hk: hk)
                 default: throw HomeKitManager.ControlError.invalidArgument("unsupported tool")
@@ -1136,18 +1139,30 @@ enum ToolHandlers {
 
     @MainActor private static func webhook(_ args: [String: Any]) async throws -> Any {
         switch string(args, "action") ?? "status" {
-        case "status": return HomeClawConfig.shared.toDict()["webhook"] ?? ["enabled": false]
-        case "reset": WebhookCircuitBreaker.shared.manualReset(); return ["reset": true]
+        case "status": return SocketServer.webhookStatus()
+        case "reset": return SocketServer.resetWebhook()
         case "setup":
             let config = HomeClawConfig.shared
             config.webhookConfig = try webhookSetup(args, existing: config.webhookConfig)
             if config.webhookConfig?.enabled == true && WebhookCircuitBreaker.shared.state == .hardOpen {
                 WebhookCircuitBreaker.shared.fullReset()
             }
-            return config.toDict()["webhook"] ?? [:]
+            return await setupResult(config.toDict()) { try await SocketServer.testWebhook() }
         case "test": return try await SocketServer.testWebhook()
         default: throw HomeKitManager.ControlError.invalidArgument("unknown webhook action")
         }
+    }
+
+    static func eventLimit(_ args: [String: Any]) -> Int {
+        int(args, "limit") ?? (args["limit"] as? String).flatMap(Int.init) ?? 100
+    }
+
+    @MainActor
+    static func setupResult(
+        _ setup: [String: Any], probe: @MainActor () async throws -> [String: Any]
+    ) async -> [String: Any] {
+        let test = (try? await probe()) ?? ["error": "Test failed — HomeClaw may not be running"]
+        return ["setup": setup, "test": test]
     }
 
     static func webhookSetup(
