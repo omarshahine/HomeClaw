@@ -102,7 +102,7 @@ enum SocketClient {
         let deadline = timeout.map { ContinuousClock.now + $0 }
         for path in paths {
             do {
-                return try exchange(request, path: path, deadline: deadline)
+                return try exchange(request, path: path, deadline: deadline, expectedPeerUID: getuid())
             } catch ClientError.appNotRunning {
                 // Only ENOENT/ECONNREFUSED before dispatch may select another listener.
                 continue
@@ -111,7 +111,9 @@ enum SocketClient {
         throw ClientError.appNotRunning
     }
 
-    private static func exchange(_ request: Data, path: String, deadline: ContinuousClock.Instant?) throws -> Data {
+    static func exchange(
+        _ request: Data, path: String, deadline: ContinuousClock.Instant?, expectedPeerUID: uid_t
+    ) throws -> Data {
         try validateSocket(path)
         // Create Unix socket
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -164,6 +166,14 @@ enum SocketClient {
                 throw ClientError.connectionFailed("Cannot check socket connection")
             }
             guard error == 0 else { throw connectionError(error) }
+        }
+
+        // The path can be rebound after lstat. Authenticate the connected
+        // listener before sending any arguments, including webhook credentials.
+        var peerUID: uid_t = 0
+        var peerGID: gid_t = 0
+        guard getpeereid(fd, &peerUID, &peerGID) == 0, peerUID == expectedPeerUID else {
+            throw ClientError.connectionFailed("Refusing untrusted HomeClaw socket peer")
         }
 
         var requestData = request

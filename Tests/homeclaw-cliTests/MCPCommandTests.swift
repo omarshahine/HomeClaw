@@ -76,6 +76,27 @@ struct MCPCommandTests {
         }
     }
 
+    @Test func mismatchedPeerReceivesNoRequestBytes() throws {
+        let path = "/tmp/\(UUID().uuidString)"
+        let listener = try bindSocket(path)
+        defer { close(listener); unlink(path) }
+        try #require(listen(listener, 1) == 0)
+        try SocketClient.validateSocket(path)
+
+        // Keep the path trusted but require a different identity on the connection.
+        #expect(throws: SocketClient.ClientError.self) {
+            _ = try SocketClient.exchange(
+                Data("{}".utf8), path: path, deadline: .now + .seconds(1), expectedPeerUID: getuid() &+ 1
+            )
+        }
+        try #require(fcntl(listener, F_SETFL, O_NONBLOCK) == 0)
+        let client = accept(listener, nil, nil)
+        try #require(client >= 0)
+        defer { close(client) }
+        var byte: UInt8 = 0
+        #expect(recv(client, &byte, 1, MSG_DONTWAIT) == 0)
+    }
+
     @Test func staleSocketFallsBackBeforeDispatch() throws {
         let path = "/tmp/\(UUID().uuidString)"
         let stale = path + ".stale"
