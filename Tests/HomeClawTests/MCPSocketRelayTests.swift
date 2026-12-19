@@ -5,10 +5,11 @@ import XCTest
 final class MCPSocketRelayTests: XCTestCase {
     private func request(
         _ command: String, _ args: [String: Any] = [:],
-        registry: any MCPToolRegistry = HomeClawMCPToolRegistry.shared
+        registry: any MCPToolRegistry = HomeClawMCPToolRegistry.shared,
+        control: (any MCPAccessoryControl)? = nil
     ) async throws -> [String: Any] {
         let data = try JSONSerialization.data(withJSONObject: ["command": command, "args": args])
-        let line = await SocketServer.shared.processRequest(data, registry: registry)
+        let line = await SocketServer.shared.processRequest(data, registry: registry, control: control)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
     }
 
@@ -416,6 +417,20 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(result["dry_run"] as? Bool, true)
         XCTAssertEqual(result["parsed_value"] as? String, "false")
         XCTAssertEqual(result["current_value"] as? String, before[id]?["power_state"])
+        XCTAssertEqual(DemoFixtures.accessoryState, before)
+    }
+
+    func testDirectPreviewControlForcesDryRunEvenWithFalseFlag() async throws {
+        let id = try XCTUnwrap(DemoFixtures.accessories.first { DemoFixtures.accessoryState[$0.id]?["brightness"] != nil }?.id)
+        let before = DemoFixtures.accessoryState
+        defer { DemoFixtures.accessoryState = before }
+        let value = before[id]?["power_state"] == "On" ? "off" : "on"
+        let reply = try await request("preview_control", [
+            "id": id, "characteristic": "power", "value": value, "dry_run": false,
+        ], control: FixtureRegistry(useDemoState: true))
+        XCTAssertEqual(reply["success"] as? Bool, true)
+        let result = try XCTUnwrap(reply["data"] as? [String: Any])
+        XCTAssertEqual(result["dry_run"] as? Bool, true)
         XCTAssertEqual(DemoFixtures.accessoryState, before)
     }
 

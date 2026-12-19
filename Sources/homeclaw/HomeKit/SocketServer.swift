@@ -750,7 +750,8 @@ final class SocketServer: @unchecked Sendable {
 
     @MainActor
     func processRequest(
-        _ data: Data, registry: any MCPToolRegistry = HomeClawMCPToolRegistry.shared
+        _ data: Data, registry: any MCPToolRegistry = HomeClawMCPToolRegistry.shared,
+        control: (any MCPAccessoryControl)? = nil
     ) async -> String {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let command = json["command"] as? String
@@ -871,7 +872,7 @@ final class SocketServer: @unchecked Sendable {
                 else {
                     return encodeResponse(success: false, error: "Missing id, characteristic, or value")
                 }
-                result = try await hk.controlAccessory(
+                result = try await (control ?? hk).controlAccessory(
                     id: id, characteristic: characteristic, value: value,
                     homeID: args["home_id"] as? String,
                     serviceType: args["service_type"] as? String,

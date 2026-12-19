@@ -87,9 +87,21 @@ struct MCPCommand: ParsableCommand {
         }
         await server.setHandler(for: CallTool.self) { params, _ in
             do {
+                let arguments = params.arguments ?? [:]
+                // Older relay apps can ignore dry_run for migrations.
+                if params.name == "homekit_automations", arguments["action"] == .string("migrate_actions"),
+                   let dryRun = arguments["dry_run"] {
+                    guard dryRun == .bool(true) || dryRun == .bool(false) else {
+                        throw CommandFailure("dry_run must be a boolean")
+                    }
+                    let apply = arguments["apply"]
+                    if dryRun == .bool(true), apply == .bool(true) || apply == .string("true") {
+                        throw CommandFailure("apply and dry_run cannot both be true")
+                    }
+                }
                 let request: Value = [
                     "command": "mcp_call",
-                    "args": ["name": .string(params.name), "arguments": .object(params.arguments ?? [:])],
+                    "args": ["name": .string(params.name), "arguments": .object(arguments)],
                 ]
                 let data = try await exchange(JSONEncoder().encode(request))
                 let reply = try JSONDecoder().decode(Reply<Value>.self, from: data)

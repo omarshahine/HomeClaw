@@ -5,6 +5,41 @@ import Testing
 
 @Suite("Swift MCP stdio relay")
 struct MCPCommandTests {
+    @Test func rejectsMigrationFlagConflictsBeforeRelay() async throws {
+        let server = await MCPCommand.makeServer { data in
+            let message = try JSONDecoder().decode(Value.self, from: data)
+            let envelope = message.objectValue?["args"]?.objectValue
+            let arguments = envelope?["arguments"]?.objectValue
+            #expect(arguments?["apply"] == .bool(true))
+            #expect(arguments?["dry_run"] == .bool(false))
+            return Data(#"{"success":true,"data":"forwarded"}"#.utf8)
+        }
+        let (local, remote) = InMemoryTransport.makePair()
+        try await server.start(transport: remote)
+        let client = Client(name: "fixture", version: "1")
+        _ = try await client.connect(transport: local)
+
+        for apply: Value in [.bool(true), .string("true")] {
+            let result = try await client.callTool(
+                name: "homekit_automations", arguments: ["action": "migrate_actions", "apply": apply, "dry_run": true]
+            )
+            #expect(result.isError)
+            #expect(result.content.first?.textValue == "apply and dry_run cannot both be true")
+        }
+        let malformed = try await client.callTool(
+            name: "homekit_automations", arguments: ["action": "migrate_actions", "apply": true, "dry_run": "true"]
+        )
+        #expect(malformed.isError)
+        #expect(malformed.content.first?.textValue == "dry_run must be a boolean")
+        let allowed = try await client.callTool(
+            name: "homekit_automations", arguments: ["action": "migrate_actions", "apply": true, "dry_run": false]
+        )
+        #expect(!allowed.isError)
+        #expect(allowed.content.first?.textValue == "forwarded")
+        await client.disconnect()
+        await server.stop()
+    }
+
     @Test func listCallAndCodedError() async throws {
         let server = await MCPCommand.makeServer { data in
             let message = try JSONDecoder().decode(Value.self, from: data)
