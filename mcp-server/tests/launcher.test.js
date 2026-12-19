@@ -7,7 +7,7 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
-for (const scenario of ['bundled launcher', 'plugin launcher', 'legacy app', 'unversioned relay', 'legacy CLI']) {
+for (const scenario of ['bundled launcher', 'plugin launcher', 'legacy app', 'unversioned relay', 'legacy CLI', 'unguarded relay pair']) {
   test(`bundled launcher selects the correct server (${scenario})`, { timeout: 10000 }, async t => {
     const home = await mkdtemp('/tmp/hc-launch-');
     const socketDirectory = join(home, 'Library/Group Containers/group.com.shahine.homeclaw');
@@ -15,6 +15,7 @@ for (const scenario of ['bundled launcher', 'plugin launcher', 'legacy app', 'un
     const cliPath = join(home, 'Test App.app/Contents/MacOS/homeclaw-cli');
     const bundled = scenario === 'bundled launcher';
     const native = bundled || scenario === 'plugin launcher';
+    const guardedCLI = scenario !== 'legacy CLI' && scenario !== 'unguarded relay pair';
     const launcherPath = bundled
       ? join(home, 'Test App.app/Contents/Resources/mcp-server.js')
       : join(home, 'launcher.mjs');
@@ -33,7 +34,7 @@ for (const scenario of ['bundled launcher', 'plugin launcher', 'legacy app', 'un
         const tools = [{ name: 'native_fixture' }];
         const response = scenario === 'legacy app'
           ? { success: false, error: 'Unknown command: mcp_tools' }
-          : { success: true, data: native ? { relay_version: 1, tools } : tools };
+          : { success: true, data: native || scenario === 'unguarded relay pair' ? { relay_version: 1, tools } : tools };
         socket.end(JSON.stringify(response));
       });
     });
@@ -63,6 +64,11 @@ if (process.argv[3] === '--help') {
   console.log('USAGE: homeclaw-cli${scenario === 'legacy CLI' ? '' : ' mcp'}');
   process.exit(0);
 }
+if (process.argv[3] === '--relay-capabilities') {
+  if (!${guardedCLI}) process.exit(2);
+  console.log('migration-preview-guard');
+  process.exit(0);
+}
 readline.createInterface({ input: process.stdin }).on('line', line => {
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
@@ -89,6 +95,17 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       assert.equal(client.getServerVersion().name, 'homeclaw');
       assert.ok(tools.some(tool => tool.name === 'homekit_status'));
     }
-    assert.deepEqual(requests, scenario === 'legacy CLI' ? [] : [{ command: 'mcp_tools', args: { include_relay_version: true } }]);
+    if (scenario === 'unguarded relay pair') {
+      const reply = await client.callTool({
+        name: 'homekit_automations',
+        arguments: {
+          action: 'migrate_actions', old_accessory: 'Fixture', new_accessories: ['Replacement'],
+          apply: true, dry_run: true,
+        },
+      });
+      assert.equal(reply.isError, true);
+      assert.match(reply.content[0].text, /apply and dry_run cannot both be true/);
+    }
+    assert.deepEqual(requests, guardedCLI ? [{ command: 'mcp_tools', args: { include_relay_version: true } }] : []);
   });
 }

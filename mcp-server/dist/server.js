@@ -18416,13 +18416,13 @@ var bundleSuffix = ".app/Contents/Resources/mcp-server.js";
 var launcherPath = fileURLToPath(import.meta.url);
 var cliPath = launcherPath.endsWith(bundleSuffix) ? fileURLToPath(new URL("../MacOS/homeclaw-cli", import.meta.url)) : "/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli";
 async function startNative() {
-  const help = spawnSync(cliPath, ["mcp", "--help"], {
+  const capabilities = spawnSync(cliPath, ["mcp", "--relay-capabilities"], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
     timeout: 2e3,
     killSignal: "SIGKILL"
   });
-  if (help.status !== 0 || !/^USAGE: homeclaw-cli mcp(?:\s|$)/m.test(help.stdout)) {
+  if (capabilities.status !== 0 || !capabilities.stdout.split(/\s+/).includes("migration-preview-guard")) {
     return false;
   }
   try {

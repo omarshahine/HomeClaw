@@ -267,6 +267,43 @@ struct MCPCommandTests {
         #expect(Data(bytes.prefix(count)) == request + Data([10]))
     }
 
+    @Test(.timeLimit(.minutes(1))) func cancellationAfterSocketDispatchLetsTheOriginalReplyFinish() async throws {
+        let path = "/tmp/\(UUID().uuidString)"
+        let listener = try bindSocket(path)
+        defer { close(listener); unlink(path) }
+        try #require(listen(listener, 1) == 0)
+        let request = Data(#"{"command":"mcp_call"}"#.utf8)
+        let response = Data("{\"success\":true,\"data\":\"fixture\"}\n".utf8)
+        let exchange = Task { try await MCPCommand.exchange(request, paths: [path]) }
+        defer { exchange.cancel() }
+
+        var pending = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+        try #require(poll(&pending, 1, 3000) == 1)
+        let peer = accept(listener, nil, nil)
+        try #require(peer >= 0)
+        defer { close(peer) }
+        var noSignal: Int32 = 1
+        try #require(setsockopt(peer, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size)) == 0)
+
+        var received = Data()
+        var buffer = [UInt8](repeating: 0, count: 128)
+        while received.count < request.count + 1 {
+            var readable = pollfd(fd: peer, events: Int16(POLLIN), revents: 0)
+            try #require(poll(&readable, 1, 3000) == 1)
+            let count = recv(peer, &buffer, buffer.count, MSG_DONTWAIT)
+            try #require(count > 0)
+            received.append(contentsOf: buffer.prefix(count))
+        }
+        #expect(received == request + Data([10]))
+
+        exchange.cancel()
+        let sent = response.withUnsafeBytes { send(peer, $0.baseAddress, $0.count, 0) }
+        try #require(sent == response.count)
+        #expect(try await exchange.value == response)
+        #expect(recv(peer, &buffer, buffer.count, MSG_DONTWAIT) == 0)
+        #expect(poll(&pending, 1, 0) == 0)
+    }
+
     private final class TestBundleMarker {}
 
     @Test func spawnedCLIHandlesHandshakeAndEOF() throws {

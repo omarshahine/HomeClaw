@@ -10,8 +10,13 @@ struct MCPCommand: ParsableCommand {
     // Exercise the signed CLI against an isolated App Group listener without
     // replacing the running app's socket or accepting arbitrary filesystem paths.
     @Option(help: .hidden) var testSocketID: UInt64?
+    @Flag(help: .hidden) var relayCapabilities = false
 
     func run() throws {
+        if relayCapabilities {
+            print("migration-preview-guard")
+            return
+        }
         let socketID = testSocketID
         Task.detached {
             do {
