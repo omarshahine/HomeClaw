@@ -5,10 +5,11 @@ import XCTest
 final class MCPSocketRelayTests: XCTestCase {
     private func request(
         _ command: String, _ args: [String: Any] = [:],
-        registry: any MCPToolRegistry = HomeClawMCPToolRegistry.shared
+        registry: any MCPToolRegistry = HomeClawMCPToolRegistry.shared,
+        control: (any MCPAccessoryControl)? = nil
     ) async throws -> [String: Any] {
         let data = try JSONSerialization.data(withJSONObject: ["command": command, "args": args])
-        let line = await SocketServer.shared.processRequest(data, registry: registry)
+        let line = await SocketServer.shared.processRequest(data, registry: registry, control: control)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
     }
 
@@ -18,6 +19,16 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(reply["success"] as? Bool, true)
         XCTAssertEqual(tools.count, 10)
         XCTAssertEqual(tools, try JSONSerialization.jsonObject(with: ToolHandlers.allToolsJSON) as? NSArray)
+    }
+
+    func testDiscoveryAdvertisesBooleanAccessoryPreview() async throws {
+        let reply = try await request("mcp_tools")
+        let tools = try XCTUnwrap(reply["data"] as? [[String: Any]])
+        let accessories = try XCTUnwrap(tools.first { $0["name"] as? String == "homekit_accessories" })
+        let schema = try XCTUnwrap(accessories["inputSchema"] as? [String: Any])
+        let properties = try XCTUnwrap(schema["properties"] as? [String: Any])
+        let preview = try XCTUnwrap(properties["dry_run"] as? [String: Any])
+        XCTAssertEqual(preview["type"] as? String, "boolean")
     }
 
     func testRelayVersionIsOptInAndListsTheSameTools() async throws {
@@ -358,6 +369,21 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(relay["error"] as? String), direct["error"] as? String)
     }
 
+    func testMigrationRejectsConflictingFlagsBeforeDispatch() async throws {
+        for apply in [true, "true"] as [Any] {
+            let arguments: [String: Any] = [
+                "action": "migrate_actions", "old_accessory": "source", "new_accessories": ["replacement"],
+                "apply": apply, "dry_run": true,
+            ]
+            let relay = try await request("mcp_call", ["name": "homekit_automations", "arguments": arguments])
+            let direct = try await request("migrate_automation_actions", arguments)
+            for reply in [relay, direct] {
+                XCTAssertEqual(reply["success"] as? Bool, false)
+                XCTAssertEqual(reply["error"] as? String, "apply and dry_run cannot both be true")
+            }
+        }
+    }
+
     func testDefaultHomeSelectionResolvesNameAndUUID() async {
         let primary = UUID().uuidString
         let secondary = UUID().uuidString
@@ -380,13 +406,31 @@ final class MCPSocketRelayTests: XCTestCase {
         }
     }
 
-    func testDemoControlPreviewDoesNotMutateState() throws {
+    func testDemoControlPreviewDoesNotMutateState() async throws {
         let id = try XCTUnwrap(DemoFixtures.accessories.first { DemoFixtures.accessoryState[$0.id]?["brightness"] != nil }?.id)
         let before = DemoFixtures.accessoryState
-        let result = try XCTUnwrap(DemoFixtures.control(id: id, characteristic: "power", value: "off", dryRun: true))
+        let reply = try await request("mcp_call", ["name": "homekit_accessories", "arguments": [
+            "action": "control", "accessory_id": id, "characteristic": "power", "value": "off", "dry_run": true,
+        ]], registry: FixtureRegistry(useDemoState: true))
+        XCTAssertEqual(reply["success"] as? Bool, true)
+        let result = try XCTUnwrap(reply["data"] as? [String: Any])
         XCTAssertEqual(result["dry_run"] as? Bool, true)
         XCTAssertEqual(result["parsed_value"] as? String, "false")
         XCTAssertEqual(result["current_value"] as? String, before[id]?["power_state"])
+        XCTAssertEqual(DemoFixtures.accessoryState, before)
+    }
+
+    func testDirectPreviewControlForcesDryRunEvenWithFalseFlag() async throws {
+        let id = try XCTUnwrap(DemoFixtures.accessories.first { DemoFixtures.accessoryState[$0.id]?["brightness"] != nil }?.id)
+        let before = DemoFixtures.accessoryState
+        defer { DemoFixtures.accessoryState = before }
+        let value = before[id]?["power_state"] == "On" ? "off" : "on"
+        let reply = try await request("preview_control", [
+            "id": id, "characteristic": "power", "value": value, "dry_run": false,
+        ], control: FixtureRegistry(useDemoState: true))
+        XCTAssertEqual(reply["success"] as? Bool, true)
+        let result = try XCTUnwrap(reply["data"] as? [String: Any])
+        XCTAssertEqual(result["dry_run"] as? Bool, true)
         XCTAssertEqual(DemoFixtures.accessoryState, before)
     }
 
@@ -535,6 +579,7 @@ private struct UnexpectedCallRegistry: MCPToolRegistry {
 
 // Exercise the real handler and write guard with synthetic characteristic metadata.
 private struct FixtureRegistry: MCPToolRegistry, MCPAccessoryControl {
+    var useDemoState = false
     nonisolated var toolsJSON: Data { ToolHandlers.allToolsJSON }
 
     func call(name: String, arguments: Data) async -> Data {
@@ -548,6 +593,9 @@ private struct FixtureRegistry: MCPToolRegistry, MCPAccessoryControl {
     ) async throws -> [String: Any] {
         let type = try XCTUnwrap(CharacteristicMapper.characteristicType(forName: characteristic))
         try HomeKitManager.validateControlWrite(type: type, property: characteristic, writable: true)
+        if useDemoState {
+            return try XCTUnwrap(DemoFixtures.control(id: id, characteristic: characteristic, value: value, dryRun: dryRun))
+        }
         if characteristic == "brightness" { throw AccessoryWriteFailure.failed("fixture failure") }
         var result: [String: Any] = ["dry_run": dryRun, "verify": verify, "service_index": serviceIndex ?? -1]
         if let homeID { result["home_id"] = homeID }

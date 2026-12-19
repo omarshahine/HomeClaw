@@ -10,15 +10,16 @@ const cliPath = launcherPath.endsWith(bundleSuffix)
   : '/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli';
 
 async function startNative() {
-  // A general help page from an older CLI is insufficient. Check that it
-  // recognizes the subcommand, without consuming the client's stdin.
-  const help = spawnSync(cliPath, ['mcp', '--help'], {
+  // A relay that can list tools may still forward conflicting migration flags.
+  // Probe the CLI guard before handing the client's stdin to a native process.
+  const capabilities = spawnSync(cliPath, ['mcp', '--relay-capabilities'], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
     timeout: 2000,
     killSignal: 'SIGKILL',
   });
-  if (help.status !== 0 || !/^USAGE: homeclaw-cli mcp(?:\s|$)/m.test(help.stdout)) {
+  if (capabilities.status !== 0
+      || !capabilities.stdout.split(/\s+/).includes('migration-preview-guard')) {
     return false;
   }
 

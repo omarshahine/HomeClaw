@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// A runtime failure reported by HomeClaw (not found, unreachable, HomeKit error).
 /// Unlike `ValidationError`, ArgumentParser prints only the message for this, with no
@@ -97,12 +98,36 @@ enum SocketClient {
         }
     }
 
+    final class ExchangeCancellation: Sendable {
+        private let cancelled = Mutex(false)
+
+        func cancel() {
+            cancelled.withLock { $0 = true }
+        }
+
+        fileprivate func check() throws {
+            if cancelled.withLock({ $0 }) { throw CancellationError() }
+        }
+
+        // Serialize cancellation with the first nonblocking send.
+        fileprivate func beforeDispatch(_ send: () -> Int) throws -> Int {
+            try cancelled.withLock {
+                if $0 { throw CancellationError() }
+                return send()
+            }
+        }
+    }
+
     /// One request per connection. Never retry a dispatched write.
-    static func exchange(_ request: Data, paths: [String], timeout: Duration? = nil) throws -> Data {
-        let deadline = timeout.map { ContinuousClock.now + $0 }
+    static func exchange(
+        _ request: Data, paths: [String], timeout: Duration? = nil, cancellation: ExchangeCancellation? = nil
+    ) throws -> Data {
+        let deadline = (timeout ?? (cancellation == nil ? nil : .seconds(30))).map { ContinuousClock.now + $0 }
         for path in paths {
+            try cancellation?.check()
             do {
-                return try exchange(request, path: path, deadline: deadline, expectedPeerUID: getuid())
+                return try exchange(request, path: path, deadline: deadline, expectedPeerUID: getuid(),
+                                    cancellation: cancellation)
             } catch ClientError.appNotRunning {
                 // Only ENOENT/ECONNREFUSED before dispatch may select another listener.
                 continue
@@ -112,7 +137,8 @@ enum SocketClient {
     }
 
     static func exchange(
-        _ request: Data, path: String, deadline: ContinuousClock.Instant?, expectedPeerUID: uid_t
+        _ request: Data, path: String, deadline: ContinuousClock.Instant?, expectedPeerUID: uid_t,
+        cancellation: ExchangeCancellation? = nil
     ) throws -> Data {
         try validateSocket(path)
         // Create Unix socket
@@ -127,14 +153,17 @@ enum SocketClient {
         }
 
         // One deadline across connect, partial sends and all response chunks.
-        func wait(_ events: Int32) throws {
+        func wait(_ events: Int32, cancellation: ExchangeCancellation? = nil) throws {
             guard let deadline else { return }
             var descriptor = pollfd(fd: fd, events: Int16(events), revents: 0)
             while true {
+                try cancellation?.check()
                 let remaining = (deadline - ContinuousClock.now).components
                 let ms = remaining.seconds * 1000 + remaining.attoseconds / 1_000_000_000_000_000
                 guard ms > 0 else { throw CommandFailure("HomeClaw request timed out") }
-                let result = poll(&descriptor, 1, Int32(clamping: ms))
+                // Bound the poll interval while a request can still be cancelled.
+                let timeout = cancellation == nil ? ms : min(ms, 25)
+                let result = poll(&descriptor, 1, Int32(clamping: timeout))
                 if result > 0 { return }
                 if result < 0 && errno != EINTR { throw ClientError.connectionFailed("Socket poll failed") }
             }
@@ -159,7 +188,7 @@ enum SocketClient {
 
         if connectResult != 0 {
             guard errno == EINPROGRESS else { throw connectionError(errno) }
-            try wait(POLLOUT)
+            try wait(POLLOUT, cancellation: cancellation)
             var error: Int32 = 0
             var size = socklen_t(MemoryLayout.size(ofValue: error))
             guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 else {
@@ -181,8 +210,14 @@ enum SocketClient {
         try requestData.withUnsafeBytes { buffer in
             var offset = 0
             while offset < buffer.count {
-                try wait(POLLOUT)
-                let n = Darwin.send(fd, buffer.baseAddress! + offset, buffer.count - offset, 0)
+                try wait(POLLOUT, cancellation: offset == 0 ? cancellation : nil)
+                let send = { Darwin.send(fd, buffer.baseAddress! + offset, buffer.count - offset, 0) }
+                // Once dispatch starts, finish the frame and wait for its outcome.
+                let n = if offset == 0, let cancellation {
+                    try cancellation.beforeDispatch(send)
+                } else {
+                    send()
+                }
                 if n < 0 && (errno == EINTR || errno == EAGAIN) { continue }
                 guard n > 0 else { throw ClientError.connectionFailed("Socket write failed") }
                 offset += n

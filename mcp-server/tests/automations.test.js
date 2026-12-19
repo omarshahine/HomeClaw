@@ -8,6 +8,26 @@ function fakeSend() {
   return { calls, send };
 }
 
+test('migrate_actions rejects conflicting flags before sending and keeps apply opt-in', async () => {
+  const { calls, send } = fakeSend();
+  const proposal = { action: 'migrate_actions', old_accessory: 'Source', new_accessories: ['Replacement'] };
+  for (const apply of [true, 'true']) {
+    await assert.rejects(handleAutomations({ ...proposal, apply, dry_run: true }, send), /cannot both be true/);
+  }
+  await assert.rejects(handleAutomations({ ...proposal, apply: true, dry_run: 'true' }, send), /must be a boolean/);
+  assert.equal(calls.length, 0);
+
+  await handleAutomations(proposal, send);
+  await handleAutomations({ ...proposal, dry_run: true }, send);
+  await handleAutomations({ ...proposal, apply: true, dry_run: false }, send);
+  const selectors = { old_accessory: 'Source', new_accessories: ['Replacement'] };
+  assert.deepEqual(calls, [
+    ['migrate_automation_actions', selectors],
+    ['migrate_automation_actions', { ...selectors, dry_run: true }],
+    ['migrate_automation_actions', { ...selectors, apply: 'true', dry_run: false }],
+  ]);
+});
+
 const base = { action: 'add_condition', id: 'Porch', condition: { accessory: 'Covelight', property: 'power', value: 'true' } };
 
 // #87: every selector key that is present reaches the socket, explicit null

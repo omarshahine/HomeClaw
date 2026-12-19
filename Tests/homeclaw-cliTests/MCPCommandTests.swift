@@ -1,10 +1,46 @@
 import Foundation
 import MCP
+import Synchronization
 import Testing
 @testable import homeclaw_cli
 
 @Suite("Swift MCP stdio relay")
 struct MCPCommandTests {
+    @Test func rejectsMigrationFlagConflictsBeforeRelay() async throws {
+        let server = await MCPCommand.makeServer { data in
+            let message = try JSONDecoder().decode(Value.self, from: data)
+            let envelope = message.objectValue?["args"]?.objectValue
+            let arguments = envelope?["arguments"]?.objectValue
+            #expect(arguments?["apply"] == .bool(true))
+            #expect(arguments?["dry_run"] == .bool(false))
+            return Data(#"{"success":true,"data":"forwarded"}"#.utf8)
+        }
+        let (local, remote) = InMemoryTransport.makePair()
+        try await server.start(transport: remote)
+        let client = Client(name: "fixture", version: "1")
+        _ = try await client.connect(transport: local)
+
+        for apply: Value in [.bool(true), .string("true")] {
+            let result = try await client.callTool(
+                name: "homekit_automations", arguments: ["action": "migrate_actions", "apply": apply, "dry_run": true]
+            )
+            #expect(result.isError)
+            #expect(result.content.first?.textValue == "apply and dry_run cannot both be true")
+        }
+        let malformed = try await client.callTool(
+            name: "homekit_automations", arguments: ["action": "migrate_actions", "apply": true, "dry_run": "true"]
+        )
+        #expect(malformed.isError)
+        #expect(malformed.content.first?.textValue == "dry_run must be a boolean")
+        let allowed = try await client.callTool(
+            name: "homekit_automations", arguments: ["action": "migrate_actions", "apply": true, "dry_run": false]
+        )
+        #expect(!allowed.isError)
+        #expect(allowed.content.first?.textValue == "forwarded")
+        await client.disconnect()
+        await server.stop()
+    }
+
     @Test func listCallAndCodedError() async throws {
         let server = await MCPCommand.makeServer { data in
             let message = try JSONDecoder().decode(Value.self, from: data)
@@ -138,6 +174,75 @@ struct MCPCommandTests {
         #expect(recv(client, &byte, 1, MSG_DONTWAIT) == 0)
     }
 
+    @Test func cancelledMCPExchangeSendsNoRequestBytes() async throws {
+        let path = "/tmp/\(UUID().uuidString)"
+        let listener = try bindSocket(path)
+        defer { close(listener); unlink(path) }
+        try #require(listen(listener, 1) == 0)
+
+        let exchange = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await MCPCommand.exchange(Data(#"{"command":"mcp_call"}"#.utf8), paths: [path])
+        }
+        await #expect(throws: CancellationError.self) { try await exchange.value }
+
+        try #require(fcntl(listener, F_SETFL, O_NONBLOCK) == 0)
+        let client = accept(listener, nil, nil)
+        if client >= 0 {
+            defer { close(client) }
+            var byte: UInt8 = 0
+            #expect(recv(client, &byte, 1, MSG_DONTWAIT) == 0)
+        } else {
+            #expect(errno == EAGAIN || errno == EWOULDBLOCK)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingAfterRelayDispatchDoesNotSendAgain() async throws {
+        let (received, signalReceived) = AsyncStream<Void>.makeStream()
+        let (cancelled, signalCancelled) = AsyncStream<Void>.makeStream()
+        let (replies, releaseReply) = AsyncStream<Void>.makeStream()
+        defer { releaseReply.finish() }
+        let replyReady = Task {
+            var iterator = replies.makeAsyncIterator()
+            _ = await iterator.next()
+        }
+        let sends = Mutex(0)
+        let server = await MCPCommand.makeServer { data in
+            let message = try JSONDecoder().decode(Value.self, from: data)
+            if message == ["command": "mcp_tools"] {
+                return Data(#"{"success":true,"data":[]}"#.utf8)
+            }
+            #expect(message.objectValue?["command"] == .string("mcp_call"))
+            sends.withLock { $0 += 1 }
+            await withTaskCancellationHandler {
+                signalReceived.yield(())
+                // Like a dispatched socket exchange, this still gets a reply.
+                await replyReady.value
+            } onCancel: {
+                signalCancelled.yield(())
+            }
+            return Data(#"{"success":true,"data":"late reply"}"#.utf8)
+        }
+        let (local, remote) = InMemoryTransport.makePair()
+        try await server.start(transport: remote)
+        let client = Client(name: "fixture", version: "1")
+        _ = try await client.connect(transport: local)
+
+        let call = Task { try await client.callTool(name: "homekit_accessories", arguments: ["action": "control"]) }
+        var receivedIterator = received.makeAsyncIterator()
+        _ = await receivedIterator.next()
+        call.cancel()
+        await #expect(throws: CancellationError.self) { try await call.value }
+
+        var cancelledIterator = cancelled.makeAsyncIterator()
+        _ = await cancelledIterator.next()
+        releaseReply.finish()
+        #expect(try await client.listTools().tools.isEmpty)
+        await client.disconnect()
+        await server.stop()
+        #expect(sends.withLock { $0 } == 1)
+    }
+
     @Test func staleSocketFallsBackBeforeDispatch() throws {
         let path = "/tmp/\(UUID().uuidString)"
         let stale = path + ".stale"
@@ -160,6 +265,43 @@ struct MCPCommandTests {
         let count = recv(client, &bytes, bytes.count, MSG_DONTWAIT)
         try #require(count > 0)
         #expect(Data(bytes.prefix(count)) == request + Data([10]))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellationAfterSocketDispatchLetsTheOriginalReplyFinish() async throws {
+        let path = "/tmp/\(UUID().uuidString)"
+        let listener = try bindSocket(path)
+        defer { close(listener); unlink(path) }
+        try #require(listen(listener, 1) == 0)
+        let request = Data(#"{"command":"mcp_call"}"#.utf8)
+        let response = Data("{\"success\":true,\"data\":\"fixture\"}\n".utf8)
+        let exchange = Task { try await MCPCommand.exchange(request, paths: [path]) }
+        defer { exchange.cancel() }
+
+        var pending = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+        try #require(poll(&pending, 1, 3000) == 1)
+        let peer = accept(listener, nil, nil)
+        try #require(peer >= 0)
+        defer { close(peer) }
+        var noSignal: Int32 = 1
+        try #require(setsockopt(peer, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size)) == 0)
+
+        var received = Data()
+        var buffer = [UInt8](repeating: 0, count: 128)
+        while received.count < request.count + 1 {
+            var readable = pollfd(fd: peer, events: Int16(POLLIN), revents: 0)
+            try #require(poll(&readable, 1, 3000) == 1)
+            let count = recv(peer, &buffer, buffer.count, MSG_DONTWAIT)
+            try #require(count > 0)
+            received.append(contentsOf: buffer.prefix(count))
+        }
+        #expect(received == request + Data([10]))
+
+        exchange.cancel()
+        let sent = response.withUnsafeBytes { send(peer, $0.baseAddress, $0.count, 0) }
+        try #require(sent == response.count)
+        #expect(try await exchange.value == response)
+        #expect(recv(peer, &buffer, buffer.count, MSG_DONTWAIT) == 0)
+        #expect(poll(&pending, 1, 0) == 0)
     }
 
     private final class TestBundleMarker {}

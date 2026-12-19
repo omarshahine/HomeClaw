@@ -750,7 +750,8 @@ final class SocketServer: @unchecked Sendable {
 
     @MainActor
     func processRequest(
-        _ data: Data, registry: any MCPToolRegistry = HomeClawMCPToolRegistry.shared
+        _ data: Data, registry: any MCPToolRegistry = HomeClawMCPToolRegistry.shared,
+        control: (any MCPAccessoryControl)? = nil
     ) async -> String {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let command = json["command"] as? String
@@ -864,21 +865,21 @@ final class SocketServer: @unchecked Sendable {
                 }
                 result = accessory
 
-            case "control":
+            case "control", "preview_control":
                 guard let id = args["id"] as? String,
                       let characteristic = args["characteristic"] as? String,
                       let value = args["value"] as? String
                 else {
                     return encodeResponse(success: false, error: "Missing id, characteristic, or value")
                 }
-                result = try await hk.controlAccessory(
+                result = try await (control ?? hk).controlAccessory(
                     id: id, characteristic: characteristic, value: value,
                     homeID: args["home_id"] as? String,
                     serviceType: args["service_type"] as? String,
                     serviceName: args["service_name"] as? String,
                     serviceID: args["service_id"] as? String,
                     serviceIndex: try parseInt(args, key: "service_index"),
-                    dryRun: parseBool(args, key: "dry_run"),
+                    dryRun: command == "preview_control" || parseBool(args, key: "dry_run"),
                     verify: parseBool(args, key: "verify", default: true)
                 )
 
@@ -1843,6 +1844,15 @@ final class SocketServer: @unchecked Sendable {
         // Plan-only unless `apply` is the JSON boolean true (or "true"):
         // parseBool's unrecognized-input default is false, so a typo'd
         // opt-in stays a dry run. Hidden sets are never written either way.
+        let apply = parseBool(args, key: "apply")
+        if let raw = args["dry_run"] {
+            guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                throw SocketError.commandFailed("'dry_run' must be a boolean")
+            }
+            if apply && number.boolValue {
+                throw SocketError.commandFailed("apply and dry_run cannot both be true")
+            }
+        }
         guard let oldRaw = args["old_accessory"] as? String,
               !oldRaw.trimmingCharacters(in: .whitespaces).isEmpty else {
             throw SocketError.commandFailed("Missing 'old_accessory' argument")
@@ -1864,7 +1874,7 @@ final class SocketServer: @unchecked Sendable {
             newAccessories: newAccessories,
             automationID: (automationID?.isEmpty ?? true) ? nil : automationID,
             homeID: args["home_id"] as? String,
-            apply: parseBool(args, key: "apply")
+            apply: apply
         )
     }
 

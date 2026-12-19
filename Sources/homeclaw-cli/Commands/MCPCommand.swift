@@ -10,8 +10,13 @@ struct MCPCommand: ParsableCommand {
     // Exercise the signed CLI against an isolated App Group listener without
     // replacing the running app's socket or accepting arbitrary filesystem paths.
     @Option(help: .hidden) var testSocketID: UInt64?
+    @Flag(help: .hidden) var relayCapabilities = false
 
     func run() throws {
+        if relayCapabilities {
+            print("migration-preview-guard")
+            return
+        }
         let socketID = testSocketID
         Task.detached {
             do {
@@ -36,19 +41,28 @@ struct MCPCommand: ParsableCommand {
         }
 
         let server = await Self.makeServer { request in
+            try await exchange(request, paths: testPath.map { [$0] } ?? SocketClient.socketPaths)
+        }
+        try await server.start(transport: StdioTransport())
+        try await server.waitUntilFinished()
+    }
+
+    static func exchange(_ request: Data, paths: [String]) async throws -> Data {
+        let cancellation = SocketClient.ExchangeCancellation()
+        return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 // Keep blocking socket I/O off the SDK's cooperative executor.
                 DispatchQueue.global(qos: .userInitiated).async {
                     continuation.resume(with: Result {
                         try SocketClient.exchange(
-                            request, paths: testPath.map { [$0] } ?? SocketClient.socketPaths, timeout: .seconds(30)
+                            request, paths: paths, timeout: .seconds(30), cancellation: cancellation
                         )
                     })
                 }
             }
+        } onCancel: {
+            cancellation.cancel()
         }
-        try await server.start(transport: StdioTransport())
-        try await server.waitUntilFinished()
     }
 
     private struct Reply<T: Decodable>: Decodable {
@@ -78,9 +92,21 @@ struct MCPCommand: ParsableCommand {
         }
         await server.setHandler(for: CallTool.self) { params, _ in
             do {
+                let arguments = params.arguments ?? [:]
+                // Older relay apps can ignore dry_run for migrations.
+                if params.name == "homekit_automations", arguments["action"] == .string("migrate_actions"),
+                   let dryRun = arguments["dry_run"] {
+                    guard dryRun == .bool(true) || dryRun == .bool(false) else {
+                        throw CommandFailure("dry_run must be a boolean")
+                    }
+                    let apply = arguments["apply"]
+                    if dryRun == .bool(true), apply == .bool(true) || apply == .string("true") {
+                        throw CommandFailure("apply and dry_run cannot both be true")
+                    }
+                }
                 let request: Value = [
                     "command": "mcp_call",
-                    "args": ["name": .string(params.name), "arguments": .object(params.arguments ?? [:])],
+                    "args": ["name": .string(params.name), "arguments": .object(arguments)],
                 ]
                 let data = try await exchange(JSONEncoder().encode(request))
                 let reply = try JSONDecoder().decode(Reply<Value>.self, from: data)
