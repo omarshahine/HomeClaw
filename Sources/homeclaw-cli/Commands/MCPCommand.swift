@@ -36,19 +36,28 @@ struct MCPCommand: ParsableCommand {
         }
 
         let server = await Self.makeServer { request in
+            try await exchange(request, paths: testPath.map { [$0] } ?? SocketClient.socketPaths)
+        }
+        try await server.start(transport: StdioTransport())
+        try await server.waitUntilFinished()
+    }
+
+    static func exchange(_ request: Data, paths: [String]) async throws -> Data {
+        let cancellation = SocketClient.ExchangeCancellation()
+        return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 // Keep blocking socket I/O off the SDK's cooperative executor.
                 DispatchQueue.global(qos: .userInitiated).async {
                     continuation.resume(with: Result {
                         try SocketClient.exchange(
-                            request, paths: testPath.map { [$0] } ?? SocketClient.socketPaths, timeout: .seconds(30)
+                            request, paths: paths, timeout: .seconds(30), cancellation: cancellation
                         )
                     })
                 }
             }
+        } onCancel: {
+            cancellation.cancel()
         }
-        try await server.start(transport: StdioTransport())
-        try await server.waitUntilFinished()
     }
 
     private struct Reply<T: Decodable>: Decodable {

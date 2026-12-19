@@ -20,6 +20,16 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(tools, try JSONSerialization.jsonObject(with: ToolHandlers.allToolsJSON) as? NSArray)
     }
 
+    func testDiscoveryAdvertisesBooleanAccessoryPreview() async throws {
+        let reply = try await request("mcp_tools")
+        let tools = try XCTUnwrap(reply["data"] as? [[String: Any]])
+        let accessories = try XCTUnwrap(tools.first { $0["name"] as? String == "homekit_accessories" })
+        let schema = try XCTUnwrap(accessories["inputSchema"] as? [String: Any])
+        let properties = try XCTUnwrap(schema["properties"] as? [String: Any])
+        let preview = try XCTUnwrap(properties["dry_run"] as? [String: Any])
+        XCTAssertEqual(preview["type"] as? String, "boolean")
+    }
+
     func testRelayVersionIsOptInAndListsTheSameTools() async throws {
         let plain = try await request("mcp_tools")
         let versioned = try await request("mcp_tools", ["include_relay_version": true])
@@ -358,6 +368,21 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(relay["error"] as? String), direct["error"] as? String)
     }
 
+    func testMigrationRejectsConflictingFlagsBeforeDispatch() async throws {
+        for apply in [true, "true"] as [Any] {
+            let arguments: [String: Any] = [
+                "action": "migrate_actions", "old_accessory": "source", "new_accessories": ["replacement"],
+                "apply": apply, "dry_run": true,
+            ]
+            let relay = try await request("mcp_call", ["name": "homekit_automations", "arguments": arguments])
+            let direct = try await request("migrate_automation_actions", arguments)
+            for reply in [relay, direct] {
+                XCTAssertEqual(reply["success"] as? Bool, false)
+                XCTAssertEqual(reply["error"] as? String, "apply and dry_run cannot both be true")
+            }
+        }
+    }
+
     func testDefaultHomeSelectionResolvesNameAndUUID() async {
         let primary = UUID().uuidString
         let secondary = UUID().uuidString
@@ -380,10 +405,14 @@ final class MCPSocketRelayTests: XCTestCase {
         }
     }
 
-    func testDemoControlPreviewDoesNotMutateState() throws {
+    func testDemoControlPreviewDoesNotMutateState() async throws {
         let id = try XCTUnwrap(DemoFixtures.accessories.first { DemoFixtures.accessoryState[$0.id]?["brightness"] != nil }?.id)
         let before = DemoFixtures.accessoryState
-        let result = try XCTUnwrap(DemoFixtures.control(id: id, characteristic: "power", value: "off", dryRun: true))
+        let reply = try await request("mcp_call", ["name": "homekit_accessories", "arguments": [
+            "action": "control", "accessory_id": id, "characteristic": "power", "value": "off", "dry_run": true,
+        ]], registry: FixtureRegistry(useDemoState: true))
+        XCTAssertEqual(reply["success"] as? Bool, true)
+        let result = try XCTUnwrap(reply["data"] as? [String: Any])
         XCTAssertEqual(result["dry_run"] as? Bool, true)
         XCTAssertEqual(result["parsed_value"] as? String, "false")
         XCTAssertEqual(result["current_value"] as? String, before[id]?["power_state"])
@@ -535,6 +564,7 @@ private struct UnexpectedCallRegistry: MCPToolRegistry {
 
 // Exercise the real handler and write guard with synthetic characteristic metadata.
 private struct FixtureRegistry: MCPToolRegistry, MCPAccessoryControl {
+    var useDemoState = false
     nonisolated var toolsJSON: Data { ToolHandlers.allToolsJSON }
 
     func call(name: String, arguments: Data) async -> Data {
@@ -548,6 +578,9 @@ private struct FixtureRegistry: MCPToolRegistry, MCPAccessoryControl {
     ) async throws -> [String: Any] {
         let type = try XCTUnwrap(CharacteristicMapper.characteristicType(forName: characteristic))
         try HomeKitManager.validateControlWrite(type: type, property: characteristic, writable: true)
+        if useDemoState {
+            return try XCTUnwrap(DemoFixtures.control(id: id, characteristic: characteristic, value: value, dryRun: dryRun))
+        }
         if characteristic == "brightness" { throw AccessoryWriteFailure.failed("fixture failure") }
         var result: [String: Any] = ["dry_run": dryRun, "verify": verify, "service_index": serviceIndex ?? -1]
         if let homeID { result["home_id"] = homeID }

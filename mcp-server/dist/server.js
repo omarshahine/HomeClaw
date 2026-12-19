@@ -17194,6 +17194,10 @@ var tools = [
           type: "string",
           description: "Value to set e.g. true, 75, locked (control action)"
         },
+        dry_run: {
+          type: "boolean",
+          description: "Preview the characteristic change without writing (control action). Default false."
+        },
         service_type: {
           type: "string",
           description: "Service TYPE UUID to narrow the target when the characteristic exists on multiple services (control action). Note: every channel of a multi-gang switch shares one service type, so this alone cannot pick a channel \u2014 use service_name or service_index for that."
@@ -17591,7 +17595,7 @@ var tools = [
         },
         dry_run: {
           type: "boolean",
-          description: "Preview changes without applying (create/create_time/create_presence/delete/add_condition/edit actions)"
+          description: "Preview changes without applying (create/create_time/create_presence/delete/add_condition/edit/migrate_actions). For migrate_actions, cannot be true when apply is true."
         },
         old_accessory: {
           type: "string",
@@ -17737,6 +17741,9 @@ async function handleAccessories(args, send = sendCommand) {
       if (!args.accessory_id) throw new Error("accessory_id is required for control action");
       if (!args.characteristic) throw new Error("characteristic is required for control action");
       if (!args.value) throw new Error("value is required for control action");
+      if (args.dry_run !== void 0 && typeof args.dry_run !== "boolean") {
+        throw new Error("dry_run must be a boolean");
+      }
       const socketArgs = {
         id: args.accessory_id,
         characteristic: args.characteristic,
@@ -17748,7 +17755,8 @@ async function handleAccessories(args, send = sendCommand) {
       if (args.service_id) socketArgs.service_id = args.service_id;
       if (args.verify === false) socketArgs.verify = "false";
       if (args.service_index != null) socketArgs.service_index = String(args.service_index);
-      return send("control", socketArgs);
+      if (args.dry_run !== void 0) socketArgs.dry_run = args.dry_run;
+      return send(args.dry_run === true ? "preview_control" : "control", socketArgs);
     }
     default:
       throw new Error(`Unknown accessories action: ${action}`);
@@ -18114,14 +18122,20 @@ async function handleAutomations(args, send = sendCommand) {
       if (!Array.isArray(args.new_accessories) || args.new_accessories.length === 0 || args.new_accessories.some((a) => typeof a !== "string" || a.trim() === "")) {
         throw new Error("new_accessories is required for migrate_actions (non-empty array of non-empty strings)");
       }
+      if (args.dry_run !== void 0 && typeof args.dry_run !== "boolean") {
+        throw new Error("dry_run must be a boolean");
+      }
+      const apply = args.apply === true || args.apply === "true";
+      if (apply && args.dry_run) throw new Error("apply and dry_run cannot both be true");
       const socketArgs = {
         old_accessory: args.old_accessory.trim(),
         new_accessories: args.new_accessories.map((a) => a.trim())
       };
       if (args.id) socketArgs.automation_id = args.id;
       if (args.home_id) socketArgs.home_id = args.home_id;
-      if (args.apply === true || args.apply === "true") socketArgs.apply = "true";
-      return sendCommand("migrate_automation_actions", socketArgs);
+      if (apply) socketArgs.apply = "true";
+      if (args.dry_run !== void 0) socketArgs.dry_run = args.dry_run;
+      return send("migrate_automation_actions", socketArgs);
     }
     default:
       throw new Error(`Unknown automations action: ${action}`);

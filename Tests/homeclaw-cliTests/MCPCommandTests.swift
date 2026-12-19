@@ -138,6 +138,29 @@ struct MCPCommandTests {
         #expect(recv(client, &byte, 1, MSG_DONTWAIT) == 0)
     }
 
+    @Test func cancelledMCPExchangeSendsNoRequestBytes() async throws {
+        let path = "/tmp/\(UUID().uuidString)"
+        let listener = try bindSocket(path)
+        defer { close(listener); unlink(path) }
+        try #require(listen(listener, 1) == 0)
+
+        let exchange = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await MCPCommand.exchange(Data(#"{"command":"mcp_call"}"#.utf8), paths: [path])
+        }
+        await #expect(throws: CancellationError.self) { try await exchange.value }
+
+        try #require(fcntl(listener, F_SETFL, O_NONBLOCK) == 0)
+        let client = accept(listener, nil, nil)
+        if client >= 0 {
+            defer { close(client) }
+            var byte: UInt8 = 0
+            #expect(recv(client, &byte, 1, MSG_DONTWAIT) == 0)
+        } else {
+            #expect(errno == EAGAIN || errno == EWOULDBLOCK)
+        }
+    }
+
     @Test func staleSocketFallsBackBeforeDispatch() throws {
         let path = "/tmp/\(UUID().uuidString)"
         let stale = path + ".stale"

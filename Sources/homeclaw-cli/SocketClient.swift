@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// A runtime failure reported by HomeClaw (not found, unreachable, HomeKit error).
 /// Unlike `ValidationError`, ArgumentParser prints only the message for this, with no
@@ -97,12 +98,31 @@ enum SocketClient {
         }
     }
 
+    final class ExchangeCancellation: Sendable {
+        private let cancelled = Mutex(false)
+
+        func cancel() {
+            cancelled.withLock { $0 = true }
+        }
+
+        // Serialize cancellation with the first nonblocking send.
+        fileprivate func beforeDispatch(_ send: () -> Int) throws -> Int {
+            try cancelled.withLock {
+                if $0 { throw CancellationError() }
+                return send()
+            }
+        }
+    }
+
     /// One request per connection. Never retry a dispatched write.
-    static func exchange(_ request: Data, paths: [String], timeout: Duration? = nil) throws -> Data {
-        let deadline = timeout.map { ContinuousClock.now + $0 }
+    static func exchange(
+        _ request: Data, paths: [String], timeout: Duration? = nil, cancellation: ExchangeCancellation? = nil
+    ) throws -> Data {
+        let deadline = (timeout ?? (cancellation == nil ? nil : .seconds(30))).map { ContinuousClock.now + $0 }
         for path in paths {
             do {
-                return try exchange(request, path: path, deadline: deadline, expectedPeerUID: getuid())
+                return try exchange(request, path: path, deadline: deadline, expectedPeerUID: getuid(),
+                                    cancellation: cancellation)
             } catch ClientError.appNotRunning {
                 // Only ENOENT/ECONNREFUSED before dispatch may select another listener.
                 continue
@@ -112,7 +132,8 @@ enum SocketClient {
     }
 
     static func exchange(
-        _ request: Data, path: String, deadline: ContinuousClock.Instant?, expectedPeerUID: uid_t
+        _ request: Data, path: String, deadline: ContinuousClock.Instant?, expectedPeerUID: uid_t,
+        cancellation: ExchangeCancellation? = nil
     ) throws -> Data {
         try validateSocket(path)
         // Create Unix socket
@@ -182,7 +203,13 @@ enum SocketClient {
             var offset = 0
             while offset < buffer.count {
                 try wait(POLLOUT)
-                let n = Darwin.send(fd, buffer.baseAddress! + offset, buffer.count - offset, 0)
+                let send = { Darwin.send(fd, buffer.baseAddress! + offset, buffer.count - offset, 0) }
+                // Once dispatch starts, finish the frame and wait for its outcome.
+                let n = if offset == 0, let cancellation {
+                    try cancellation.beforeDispatch(send)
+                } else {
+                    send()
+                }
                 if n < 0 && (errno == EINTR || errno == EAGAIN) { continue }
                 guard n > 0 else { throw ClientError.connectionFailed("Socket write failed") }
                 offset += n

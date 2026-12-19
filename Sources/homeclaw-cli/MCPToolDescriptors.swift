@@ -59,6 +59,10 @@ enum MCPToolDescriptors {
               "type": "string",
               "description": "Value to set e.g. true, 75, locked (control action)"
             },
+            "dry_run": {
+              "type": "boolean",
+              "description": "Preview the characteristic change without writing (control action). Default false."
+            },
             "service_type": {
               "type": "string",
               "description": "Service TYPE UUID to narrow the target when the characteristic exists on multiple services (control action). Note: every channel of a multi-gang switch shares one service type, so this alone cannot pick a channel — use service_name or service_index for that."
@@ -734,7 +738,7 @@ enum MCPToolDescriptors {
             },
             "dry_run": {
               "type": "boolean",
-              "description": "Preview changes without applying (create/create_time/create_presence/delete/add_condition/edit actions)"
+              "description": "Preview changes without applying (create/create_time/create_presence/delete/add_condition/edit/migrate_actions). For migrate_actions, cannot be true when apply is true."
             },
             "old_accessory": {
               "type": "string",
