@@ -1,5 +1,6 @@
 import Foundation
 import MCP
+import Synchronization
 import Testing
 @testable import homeclaw_cli
 
@@ -194,6 +195,52 @@ struct MCPCommandTests {
         } else {
             #expect(errno == EAGAIN || errno == EWOULDBLOCK)
         }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingAfterRelayDispatchDoesNotSendAgain() async throws {
+        let (received, signalReceived) = AsyncStream<Void>.makeStream()
+        let (cancelled, signalCancelled) = AsyncStream<Void>.makeStream()
+        let (replies, releaseReply) = AsyncStream<Void>.makeStream()
+        defer { releaseReply.finish() }
+        let replyReady = Task {
+            var iterator = replies.makeAsyncIterator()
+            _ = await iterator.next()
+        }
+        let sends = Mutex(0)
+        let server = await MCPCommand.makeServer { data in
+            let message = try JSONDecoder().decode(Value.self, from: data)
+            if message == ["command": "mcp_tools"] {
+                return Data(#"{"success":true,"data":[]}"#.utf8)
+            }
+            #expect(message.objectValue?["command"] == .string("mcp_call"))
+            sends.withLock { $0 += 1 }
+            await withTaskCancellationHandler {
+                signalReceived.yield(())
+                // Like a dispatched socket exchange, this still gets a reply.
+                await replyReady.value
+            } onCancel: {
+                signalCancelled.yield(())
+            }
+            return Data(#"{"success":true,"data":"late reply"}"#.utf8)
+        }
+        let (local, remote) = InMemoryTransport.makePair()
+        try await server.start(transport: remote)
+        let client = Client(name: "fixture", version: "1")
+        _ = try await client.connect(transport: local)
+
+        let call = Task { try await client.callTool(name: "homekit_accessories", arguments: ["action": "control"]) }
+        var receivedIterator = received.makeAsyncIterator()
+        _ = await receivedIterator.next()
+        call.cancel()
+        await #expect(throws: CancellationError.self) { try await call.value }
+
+        var cancelledIterator = cancelled.makeAsyncIterator()
+        _ = await cancelledIterator.next()
+        releaseReply.finish()
+        #expect(try await client.listTools().tools.isEmpty)
+        await client.disconnect()
+        await server.stop()
+        #expect(sends.withLock { $0 } == 1)
     }
 
     @Test func staleSocketFallsBackBeforeDispatch() throws {
