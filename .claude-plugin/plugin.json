@@ -1,6 +1,6 @@
 {
   "name": "homeclaw",
-  "version": "1.0.19",
+  "version": "1.0.20",
   "description": "HomeKit smart home control via MCP - control lights, locks, thermostats, and scenes",
   "author": {
     "name": "Omar Shahine"
