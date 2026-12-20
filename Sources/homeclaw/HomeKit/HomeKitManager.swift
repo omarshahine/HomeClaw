@@ -3138,6 +3138,9 @@ final class HomeKitManager: NSObject, Observable {
                 type: characteristic.characteristicType, property: property,
                 writable: sceneName == nil || characteristic.properties.contains(HMCharacteristicPropertyWritable),
                 format: characteristic.metadata?.format, validValues: characteristic.metadata?.validValues,
+                minimum: characteristic.metadata?.minimumValue?.doubleValue,
+                maximum: characteristic.metadata?.maximumValue?.doubleValue,
+                step: characteristic.metadata?.stepValue?.doubleValue,
                 rowLabel: rowLabel, accessoryName: accessory.name
             )
 
@@ -3150,7 +3153,9 @@ final class HomeKitManager: NSObject, Observable {
 
     static func resolveActionValue(
         _ raw: String, existing: NSCopying?, type: String, property: String,
-        writable: Bool, format: String?, validValues: [NSNumber]?, rowLabel: String, accessoryName: String
+        writable: Bool, format: String?, validValues: [NSNumber]?,
+        minimum: Double? = nil, maximum: Double? = nil, step: Double? = nil,
+        rowLabel: String, accessoryName: String
     ) throws -> NSCopying {
         // get_scene may render an opaque value that cannot be parsed. Keep the
         // original typed value when an exact round trip requires no write.
@@ -3159,7 +3164,8 @@ final class HomeKitManager: NSObject, Observable {
         try validateRowAccess(type: type, property: context, forWrite: true)
         guard writable else { throw ControlError.characteristicNotWritable(context) }
         guard let value = parseActionValue(
-            raw, property: CharacteristicMapper.name(for: type), format: format, validValues: validValues
+            raw, property: CharacteristicMapper.name(for: type), format: format, validValues: validValues,
+            minimum: minimum, maximum: maximum, step: step
         ) else {
             throw ControlError.writeFailed("\(rowLabel): cannot parse value '\(raw)' for \(property) on \(accessoryName)")
         }
@@ -4736,6 +4742,9 @@ final class HomeKitManager: NSObject, Observable {
         let writable: Bool
         let format: String?
         let validValues: [NSNumber]?
+        var minimum: Double? = nil
+        var maximum: Double? = nil
+        var step: Double? = nil
     }
 
     /// Preflight every row before returning any actions to the scene writer.
@@ -4757,7 +4766,8 @@ final class HomeKitManager: NSObject, Observable {
             }
             guard let value = parseActionValue(
                 raw, property: characteristic,
-                format: target.format, validValues: target.validValues
+                format: target.format, validValues: target.validValues,
+                minimum: target.minimum, maximum: target.maximum, step: target.step
             ) else {
                 if CharacteristicMapper.hvacModes[target.type] != nil {
                     throw ControlError.writeFailed(
@@ -4817,7 +4827,10 @@ final class HomeKitManager: NSObject, Observable {
                 target: (accessory: accessory, characteristic: characteristic),
                 accessoryName: accessory.name, type: characteristic.characteristicType,
                 writable: characteristic.properties.contains(HMCharacteristicPropertyWritable),
-                format: characteristic.metadata?.format, validValues: characteristic.metadata?.validValues
+                format: characteristic.metadata?.format, validValues: characteristic.metadata?.validValues,
+                minimum: characteristic.metadata?.minimumValue?.doubleValue,
+                maximum: characteristic.metadata?.maximumValue?.doubleValue,
+                step: characteristic.metadata?.stepValue?.doubleValue
             )
         }
         let resolvedActions = actionsWithTargets.map { action in
@@ -5451,7 +5464,8 @@ final class HomeKitManager: NSObject, Observable {
     /// Handles: ON/OFF, percentages (85%), temperatures (45.5deg), mireds (400mireds),
     /// lock states (Locked/Unlocked), and bare numbers.
     static func parseActionValue(
-        _ raw: String, property: String, format: String? = nil, validValues: [NSNumber]? = nil
+        _ raw: String, property: String, format: String? = nil, validValues: [NSNumber]? = nil,
+        minimum: Double? = nil, maximum: Double? = nil, step: Double? = nil
     ) -> (NSCopying & NSObjectProtocol)? {
         let propertyName = CharacteristicMapper.name(for: property.uppercased()).lowercased()
         // Security systems are observable only, including scene and automation actions.
@@ -5462,14 +5476,22 @@ final class HomeKitManager: NSObject, Observable {
             let value: NSNumber
             if let integer = Int(token) {
                 value = NSNumber(value: integer)
-            } else if let number = Double(token), number.isFinite {
-                value = NSNumber(value: number)
+            } else if let number = Double(token), let integer = Int(exactly: number) {
+                value = NSNumber(value: integer)
             } else if let mode = CharacteristicMapper.namedHVACMode(token, characteristicType: type) {
                 value = NSNumber(value: mode)
             } else {
                 return nil
             }
-            guard validValues?.contains(value) != false else { return nil }
+            let number = value.doubleValue
+            guard validValues?.contains(value) != false,
+                  minimum.map({ number >= $0 }) != false,
+                  maximum.map({ number <= $0 }) != false else { return nil }
+            if let step, step > 0 {
+                // Step offsets are measured from the advertised minimum, or zero without one.
+                let offset = (number - (minimum ?? 0)) / step
+                guard abs(offset - offset.rounded()) <= 1e-9 else { return nil }
+            }
             return value
         }
         if format == HMCharacteristicMetadataFormatString { return raw as NSString }

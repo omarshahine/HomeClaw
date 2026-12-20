@@ -195,6 +195,25 @@ final class HeaterCoolerMappingTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testHVACActionRangeAndStepApplyToNamesAndNumbers() {
+        let property = "target_heating_cooling"
+        for raw in ["auto", "3", "3.0"] {
+            XCTAssertNil(HomeKitManager.parseActionValue(raw, property: property, maximum: 2), raw)
+            XCTAssertEqual(HomeKitManager.parseActionValue(
+                raw, property: property, minimum: 1, maximum: 3, step: 2
+            ) as? NSNumber, 3, raw)
+        }
+        for raw in ["off", "0", "0.0"] {
+            XCTAssertNil(HomeKitManager.parseActionValue(raw, property: property, minimum: 1), raw)
+        }
+        for raw in ["cool", "2", "2.0"] {
+            XCTAssertNil(HomeKitManager.parseActionValue(raw, property: property, minimum: 1, step: 2), raw)
+            XCTAssertEqual(HomeKitManager.parseActionValue(raw, property: property, step: 2) as? NSNumber, 2, raw)
+        }
+        XCTAssertNil(HomeKitManager.parseActionValue("1.5", property: property))
+    }
+
     private func parseState(_ input: String, type: String) -> Int? {
         CharacteristicMapper.parseValue(
             input, format: HMCharacteristicMetadataFormatUInt8, characteristicType: type

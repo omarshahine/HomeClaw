@@ -38,13 +38,14 @@ final class SceneUpdateTests: XCTestCase {
         let valid = ["accessory": "Thermostat", "property": "target_heating_cooling", "value": "heat"]
         let invalid = ["accessory": "Heater", "property": "target_heater_cooler_state", "value": "off"]
 
-        func prepare(_ rows: [[String: String]]) throws -> [String] {
+        func prepare(_ rows: [[String: String]], maximum: Double? = nil) throws -> [String] {
             try HomeKitManager.prepareSceneImport(rows) { row, _, property, _ -> HomeKitManager.SceneImportTarget<String>? in
                 let accessory = try XCTUnwrap(row["accessory"])
                 return HomeKitManager.SceneImportTarget(
                     target: accessory, accessoryName: accessory,
                     type: try XCTUnwrap(CharacteristicMapper.characteristicType(forName: property)),
-                    writable: true, format: HMCharacteristicMetadataFormatUInt8, validValues: nil
+                    writable: true, format: HMCharacteristicMetadataFormatUInt8, validValues: nil,
+                    maximum: maximum
                 )
             }.actions.map(\.target)
         }
@@ -53,6 +54,14 @@ final class SceneUpdateTests: XCTestCase {
         XCTAssertThrowsError(try prepare([valid, invalid])) { error in
             XCTAssertTrue(error.localizedDescription.contains("Action 2"))
             XCTAssertTrue(error.localizedDescription.contains("unsupported HVAC value 'off'"))
+        }
+
+        for mode in ["auto", "3.0"] {
+            let outOfRange = ["accessory": "Second Thermostat", "property": "target_heating_cooling", "value": mode]
+            XCTAssertThrowsError(try prepare([valid, outOfRange], maximum: 2)) { error in
+                XCTAssertTrue(error.localizedDescription.contains("Action 2"))
+                XCTAssertTrue(error.localizedDescription.contains("unsupported HVAC value '\(mode)'"))
+            }
         }
     }
 
