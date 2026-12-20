@@ -46,6 +46,26 @@ final class ConditionOperandValidationTests: XCTestCase {
             .lessThan, parsed: parsed, property: "current_temperature", format: HMCharacteristicMetadataFormatFloat))
     }
 
+    @MainActor
+    func testHVACConditionAcceptsFractionalThresholdWithoutRelaxingActionWrites() throws {
+        let type = HMCharacteristicTypeCurrentHeaterCoolerState
+        let property = CharacteristicMapper.name(for: type)
+        let format = HMCharacteristicMetadataFormatUInt8
+        func operand(_ raw: String) -> (NSCopying & NSObjectProtocol)? {
+            HomeKitManager.parseConditionValue(
+                raw, property: property, characteristicType: type, format: format, comparison: .greaterThan
+            )
+        }
+
+        let threshold = try XCTUnwrap(operand("1.5") as? NSNumber)
+        XCTAssertEqual(threshold.doubleValue, 1.5)
+        XCTAssertNil(HomeKitManager.conditionOperandRejection(
+            .greaterThan, parsed: threshold, property: property, format: format))
+        XCTAssertNil(HomeKitManager.parseActionValue("1.5", property: property, format: format))
+        XCTAssertEqual(operand("heating") as? NSNumber, 2)
+        XCTAssertNil(operand("auto"))
+    }
+
     // MARK: - Characteristic format checks (F3)
 
     func testOrderedComparisonOnBoolCharacteristicIsRejected() throws {

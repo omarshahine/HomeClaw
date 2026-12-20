@@ -5449,15 +5449,30 @@ final class HomeKitManager: NSObject, Observable {
         characteristic: HMCharacteristic,
         comparison: ConditionComparison
     ) -> (NSCopying & NSObjectProtocol)? {
-        let canonicalProperty = CharacteristicMapper.name(for: characteristic.characteristicType)
+        Self.parseConditionValue(
+            raw, property: property, characteristicType: characteristic.characteristicType,
+            format: characteristic.metadata?.format, comparison: comparison
+        )
+    }
+
+    static func parseConditionValue(
+        _ raw: String, property: String, characteristicType: String,
+        format: String?, comparison: ConditionComparison
+    ) -> (NSCopying & NSObjectProtocol)? {
+        let canonicalProperty = CharacteristicMapper.name(for: characteristicType)
         if CharacteristicMapper.isSecurityState(canonicalProperty) {
             return CharacteristicMapper.securityStateValue(raw, property: canonicalProperty)
         }
-        if let number = Self.orderedNumericConditionOperand(
-            raw, format: characteristic.metadata?.format, comparison: comparison) {
+        if let number = orderedNumericConditionOperand(raw, format: format, comparison: comparison) {
             return number
         }
-        return Self.parseActionValue(raw, property: property)
+        if CharacteristicMapper.hvacModes[characteristicType] != nil {
+            // Numeric operands compare against a mode; they need not represent a mode themselves.
+            let token = raw.trimmingCharacters(in: .whitespaces)
+            if let integer = Int(token) { return NSNumber(value: integer) }
+            if let number = Double(token) { return NSNumber(value: number) }
+        }
+        return parseActionValue(raw, property: property)
     }
 
     /// Parse a human-readable action value back to an NSCopying-conforming type.
