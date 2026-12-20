@@ -243,6 +243,23 @@ final class MCPSocketRelayTests: XCTestCase {
         }
     }
 
+    func testRawControlRejectsNonStringHomeSelectorsBeforeDispatch() async throws {
+        let control = RecordingControl()
+        let invalidSelectors: [Any] = [NSNull(), 12]
+
+        for key in ["home_id", "home"] {
+            for invalid in invalidSelectors {
+                let response = try await request("control", [
+                    "id": "fixture", "characteristic": "power", "value": "on", key: invalid,
+                ], control: control)
+                XCTAssertEqual(response["success"] as? Bool, false)
+                XCTAssertEqual(response["error"] as? String, "'\(key)' must be a home UUID or name")
+            }
+        }
+        XCTAssertEqual(control.previews, 0)
+        XCTAssertEqual(control.writes, 0)
+    }
+
     func testRawControlValidatesDryRunBeforeDispatch() async throws {
         let args = ["id": "fixture", "characteristic": "power", "value": "on"]
         let control = RecordingControl()

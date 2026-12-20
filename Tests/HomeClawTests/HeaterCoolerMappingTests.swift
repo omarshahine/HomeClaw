@@ -20,6 +20,15 @@ final class HeaterCoolerMappingTests: XCTestCase {
         XCTAssertFalse(CharacteristicMapper.isWritable(HMCharacteristicTypeCurrentHeaterCoolerState))
     }
 
+    func testAnyChangeTemperatureEventEncodesNullAndKeepsDisplayPlaceholder() throws {
+        let type = HMCharacteristicTypeCurrentTemperature
+        let value = AccessoryModel.automationEventValue(nil, charType: type)
+        let encoded = try JSONSerialization.data(withJSONObject: ["trigger_value": value])
+        let event = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertTrue(event["trigger_value"] is NSNull)
+        XCTAssertEqual(CharacteristicMapper.formatValue(nil, for: type), "--")
+    }
+
     func testAutomationTemperaturesRoundTripInNativeUnitsWithFahrenheitDisplay() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

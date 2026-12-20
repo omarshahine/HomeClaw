@@ -602,7 +602,8 @@ enum AccessoryModel {
     /// Keep structured temperature fields in HomeKit's native Celsius units so
     /// automation edits can reuse them without display conversion or rounding.
     static func automationEventValue(_ value: Any?, charType: String) -> Any {
-        if CharacteristicMapper.isCelsiusTemperature(charType), let number = value as? NSNumber {
+        if CharacteristicMapper.isCelsiusTemperature(charType) {
+            guard let number = value as? NSNumber else { return NSNull() }
             return number
         }
         return CharacteristicMapper.formatValue(value, for: charType)
