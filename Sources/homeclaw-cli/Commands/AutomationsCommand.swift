@@ -207,7 +207,7 @@ struct GetAutomation: ParsableCommand {
             if let idx = event["service_index"] as? Int { line += " (button \(idx))" }
             return line
         case ("characteristic", _):
-            let value = event["trigger_value"].map { "\($0)" } ?? "?"
+            let value = (event["trigger_value_display"] as? String) ?? event["trigger_value"].map { "\($0)" } ?? "?"
             return "  \(accessory ?? "?"): \(characteristic) = \(value)"
         case ("threshold", _):
             return "  \(accessory ?? "?"): \(characteristic) \(event["summary"] as? String ?? "")"

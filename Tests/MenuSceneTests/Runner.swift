@@ -76,6 +76,22 @@ import Foundation
         let home = HMHome(rooms: [target, other], scenes: wanted + [zeroBuiltin, builtinControl])
         home.accessories = [targetLamp, otherLamp, unscoped]
         let manager = FixtureManager(home: home)
+        let alternateScene = HMActionSet(401, wanted[0].name, accessories: [])
+        let alternateHome = HMHome(rooms: [], scenes: [alternateScene], id: 2, name: "Annex", isPrimary: false)
+        let multiHomeManager = FixtureManager(home: home, additionalHomes: [alternateHome])
+        for fixture in [manager, multiHomeManager] {
+            do {
+                _ = try await fixture.triggerScene(id: wanted[0].name, homeID: "Unknown")
+                throw Failure(message: "Unknown explicit home executed a scene")
+            } catch FixtureManager.ControlError.homeNotFound("Unknown") {}
+        }
+        try require(home.executions.isEmpty && alternateHome.executions.isEmpty, "Unknown home reached a fake executor")
+        _ = try await multiHomeManager.triggerScene(id: wanted[0].name, homeID: "annex")
+        try require(alternateHome.executions == [alternateScene.uniqueIdentifier], "Named home did not execute its scene")
+        _ = try await multiHomeManager.triggerScene(id: wanted[0].name)
+        try require(home.executions == [wanted[0].uniqueIdentifier], "Omitted selector did not use the primary home")
+        home.executions = []
+
         let controller = MacOSController(), bridge = TrapBridge()
         controller.iOSBridge = bridge
         let wantedIDs = Set(wanted.map { $0.uniqueIdentifier.uuidString })

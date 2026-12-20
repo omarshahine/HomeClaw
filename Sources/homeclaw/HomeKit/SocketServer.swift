@@ -1,5 +1,14 @@
 import Foundation
 
+@MainActor
+protocol SocketHomeRouting {
+    func resolveSocketHome(_ selector: String) async throws -> String
+    func triggerScene(id: String, homeID: String?, fromMenu: Bool) async throws -> [String: Any]
+    func deleteScene(name: String, homeName: String?, dryRun: Bool) async throws -> [String: Any]
+}
+
+extension HomeKitManager: SocketHomeRouting {}
+
 /// Unix domain socket server for HomeKit IPC.
 /// Accepts JSON commands from the CLI and MCP server, routes to HomeKitManager.
 ///
@@ -54,34 +63,24 @@ final class SocketServer: @unchecked Sendable {
         throw HomeKitManager.ControlError.invalidArgument("\(key) must be a whole number")
     }
 
-    /// Parse a boolean wire arg, distinguishing absent from present-but-unparseable.
-    ///
-    /// Accepts:
-    ///   - true / false (as JSON booleans, bridged to NSCFBoolean on iOS/macOS)
-    ///   - "true" / "false" (case-insensitive strings)
-    ///
-    /// Rejects (returns `defaultValue`):
-    ///   - integers like `1` / `0` (would otherwise silently bool-coerce via `as? Bool`)
-    ///   - typo'd strings like `"yes"`, `"1"`, `"on"` (only the literal "true" string is truthy)
-    ///
-    /// The default-on-unrecognized direction is deliberately the SAFE one for the
-    /// most-affected caller (`dry_run`) — typo'd opt-ins become no-ops rather than
-    /// silently real-applying. The dangerous direction would be treating an
-    /// unparseable input as `true`; this implementation never does that.
+    /// Accept JSON booleans and the legacy case-insensitive boolean strings.
+    private func booleanValue(_ raw: Any) -> Bool? {
+        if let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
+            return number.boolValue
+        }
+        if let text = raw as? String {
+            switch text.lowercased() {
+            case "true": return true
+            case "false": return false
+            default: break
+            }
+        }
+        return nil
+    }
+
     private func parseBool(_ args: [String: Any], key: String, default defaultValue: Bool = false) -> Bool {
         guard let raw = args[key] else { return defaultValue }
-        // Accept NSCFBoolean (the runtime class JSON booleans bridge to). Checking
-        // CFGetTypeID against CFBooleanGetTypeID rejects NSNumber-bool-coerced
-        // integers (`1`, `0`) which would otherwise pass `as? Bool` silently.
-        if let nsNum = raw as? NSNumber, CFGetTypeID(nsNum) == CFBooleanGetTypeID() {
-            return nsNum.boolValue
-        }
-        // Accept explicit "true"/"false" strings (case-insensitive). Any other
-        // string (e.g. "yes", "1", "on") returns the default — never silently true.
-        if let s = raw as? String {
-            return s.lowercased() == "true"
-        }
-        return defaultValue
+        return booleanValue(raw) ?? (raw is String ? false : defaultValue)
     }
 
     /// Thrown by `parseWeekdaysArg` when `weekdays` is present but malformed.
@@ -751,7 +750,7 @@ final class SocketServer: @unchecked Sendable {
     @MainActor
     func processRequest(
         _ data: Data, registry: any MCPToolRegistry = HomeClawMCPToolRegistry.shared,
-        control: (any MCPAccessoryControl)? = nil
+        control: (any MCPAccessoryControl)? = nil, homeRouting: (any SocketHomeRouting)? = nil
     ) async -> String {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let command = json["command"] as? String
@@ -759,8 +758,7 @@ final class SocketServer: @unchecked Sendable {
             return encodeResponse(success: false, error: "Invalid JSON request")
         }
 
-        let args = json["args"] as? [String: Any] ?? [:]
-        let hk = HomeKitManager.shared
+        var args = json["args"] as? [String: Any] ?? [:]
 
         // Only nested arguments reach the tool. Dropping a misplaced dry_run
         // or home selector could turn a preview into a write to the wrong home.
@@ -774,16 +772,49 @@ final class SocketServer: @unchecked Sendable {
             }
         }
 
-        // Reject an explicit home that matches nothing, for every command, before
-        // dispatch. `filteredHomes` falls back to the primary home, which would
-        // otherwise turn `set … --home <typo>` into a write against the wrong home.
-        for key in ["home_id", "home"] {
-            if let homeID = args[key] as? String, !homeID.isEmpty, !(await hk.knowsHome(homeID)) {
-                return encodeResponse(success: false, error: "Home not found: \(homeID)")
+        if json["dry_run"] != nil {
+            return encodeResponse(success: false, error: "Put 'dry_run' in args.")
+        }
+
+        let dryRun: Bool
+        if let raw = args["dry_run"] {
+            guard let parsed = booleanValue(raw) else {
+                return encodeResponse(success: false, error: "'dry_run' must be a boolean")
             }
+            dryRun = parsed
+        } else {
+            dryRun = false
+        }
+
+        let hk = HomeKitManager.shared
+        let homeRouting = homeRouting ?? hk
+        if json["home_id"] != nil || json["home"] != nil {
+            return encodeResponse(success: false, error: "Put home selectors in args.")
         }
 
         do {
+            // Both raw aliases describe the same scope. Normalize them before
+            // dispatch so legacy handlers and parsers see the identical UUID.
+            var resolvedHomeID: String?
+            for key in ["home_id", "home"] {
+                guard let raw = args[key] else { continue }
+                guard let selector = raw as? String else {
+                    return encodeResponse(success: false, error: "'\(key)' must be a home UUID or name")
+                }
+                guard !selector.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    return encodeResponse(success: false, error: "'\(key)' must not be blank")
+                }
+                let homeID = try await homeRouting.resolveSocketHome(selector)
+                if let resolvedHomeID, resolvedHomeID != homeID {
+                    return encodeResponse(success: false, error: "'home' and 'home_id' must identify the same home")
+                }
+                resolvedHomeID = homeID
+            }
+            if let resolvedHomeID {
+                args["home_id"] = resolvedHomeID
+                args["home"] = resolvedHomeID
+            }
+
             let result: Any
 
             switch command {
@@ -799,8 +830,7 @@ final class SocketServer: @unchecked Sendable {
 
             case "mcp_call":
                 guard let name = args["name"] as? String, !name.isEmpty,
-                      let arguments = (args["arguments"] ?? [:]) as? [String: Any],
-                      let payload = SafeJSON.data(withJSONObject: arguments)
+                      var arguments = (args["arguments"] ?? [:]) as? [String: Any]
                 else {
                     return encodeResponse(success: false, error: "Expected a tool name and arguments object")
                 }
@@ -810,12 +840,13 @@ final class SocketServer: @unchecked Sendable {
                 }
                 if let selector = arguments["home_id"] {
                     guard let homeID = selector as? String,
-                          homeID.isEmpty || !homeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                          !homeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                         return encodeResponse(success: false, error: "args.arguments.home_id must be a non-empty string")
                     }
-                    if !homeID.isEmpty, !(await hk.knowsHome(homeID)) {
-                        return encodeResponse(success: false, error: "Home not found: \(homeID)")
-                    }
+                    arguments["home_id"] = try await homeRouting.resolveSocketHome(homeID)
+                }
+                guard let payload = SafeJSON.data(withJSONObject: arguments) else {
+                    return encodeResponse(success: false, error: "Expected a tool name and arguments object")
                 }
                 let response = await registry.call(name: name, arguments: payload)
                 result = try JSONSerialization.jsonObject(with: response)
@@ -879,7 +910,7 @@ final class SocketServer: @unchecked Sendable {
                     serviceName: args["service_name"] as? String,
                     serviceID: args["service_id"] as? String,
                     serviceIndex: try parseInt(args, key: "service_index"),
-                    dryRun: command == "preview_control" || parseBool(args, key: "dry_run"),
+                    dryRun: command == "preview_control" || dryRun,
                     verify: parseBool(args, key: "verify", default: true)
                 )
 
@@ -899,7 +930,7 @@ final class SocketServer: @unchecked Sendable {
                 guard let id = args["id"] as? String else {
                     return encodeResponse(success: false, error: "Missing 'id' argument")
                 }
-                result = try await hk.triggerScene(id: id, homeID: args["home_id"] as? String)
+                result = try await homeRouting.triggerScene(id: id, homeID: resolvedHomeID, fromMenu: false)
 
             case "refresh_cache":
                 result = await hk.refreshCache()
@@ -1071,10 +1102,10 @@ final class SocketServer: @unchecked Sendable {
                 guard let name = args["name"] as? String ?? args["id"] as? String else {
                     return encodeResponse(success: false, error: "Missing 'name' or 'id' argument")
                 }
-                result = try await hk.deleteScene(
+                result = try await homeRouting.deleteScene(
                     name: name,
                     homeName: args["home"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "rename_scene":
@@ -1092,7 +1123,7 @@ final class SocketServer: @unchecked Sendable {
                     id: id,
                     newName: newName,
                     homeID: args["home_id"] as? String ?? args["home"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "assign_rooms":
@@ -1102,7 +1133,7 @@ final class SocketServer: @unchecked Sendable {
                 result = try await hk.assignRooms(
                     homeName: args["home"] as? String,
                     assignments: assignments,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "rename":
@@ -1120,7 +1151,7 @@ final class SocketServer: @unchecked Sendable {
                     serviceName: args["service_name"] as? String,
                     serviceID: args["service_id"] as? String,
                     serviceIndex: try parseInt(args, key: "service_index"),
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "list_groups":
@@ -1138,7 +1169,7 @@ final class SocketServer: @unchecked Sendable {
                     members: members,
                     allowMixed: parseBool(args, key: "allow_mixed"),
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "add_to_group", "remove_from_group":
@@ -1154,14 +1185,14 @@ final class SocketServer: @unchecked Sendable {
                         members: members,
                         allowMixed: parseBool(args, key: "allow_mixed"),
                         homeID: args["home_id"] as? String,
-                        dryRun: parseBool(args, key: "dry_run")
+                        dryRun: dryRun
                     )
                 } else {
                     result = try await hk.removeFromServiceGroup(
                         groupID: group,
                         members: members,
                         homeID: args["home_id"] as? String,
-                        dryRun: parseBool(args, key: "dry_run")
+                        dryRun: dryRun
                     )
                 }
 
@@ -1176,7 +1207,7 @@ final class SocketServer: @unchecked Sendable {
                     groupID: group,
                     newName: newName,
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "delete_group":
@@ -1186,7 +1217,7 @@ final class SocketServer: @unchecked Sendable {
                 result = try await hk.removeServiceGroup(
                     groupID: group,
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "set_display_as":
@@ -1204,7 +1235,7 @@ final class SocketServer: @unchecked Sendable {
                     serviceName: args["service_name"] as? String,
                     serviceID: args["service_id"] as? String,
                     serviceIndex: try parseInt(args, key: "service_index"),
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "create_room":
@@ -1214,7 +1245,7 @@ final class SocketServer: @unchecked Sendable {
                 result = try await hk.createRoom(
                     name: name,
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "rename_room":
@@ -1228,7 +1259,7 @@ final class SocketServer: @unchecked Sendable {
                     roomID: roomID,
                     newName: newName,
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "remove_room":
@@ -1238,7 +1269,7 @@ final class SocketServer: @unchecked Sendable {
                 result = try await hk.removeRoom(
                     roomID: roomID,
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "remove_accessory":
@@ -1248,7 +1279,7 @@ final class SocketServer: @unchecked Sendable {
                 result = try await hk.removeAccessory(
                     id: id,
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "create_zone":
@@ -1258,7 +1289,7 @@ final class SocketServer: @unchecked Sendable {
                 result = try await hk.createZone(
                     name: name,
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "remove_zone":
@@ -1268,7 +1299,7 @@ final class SocketServer: @unchecked Sendable {
                 result = try await hk.removeZone(
                     zoneID: zoneID,
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "add_room_to_zone":
@@ -1282,7 +1313,7 @@ final class SocketServer: @unchecked Sendable {
                     roomID: roomID,
                     zoneID: zoneID,
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "remove_room_from_zone":
@@ -1296,7 +1327,7 @@ final class SocketServer: @unchecked Sendable {
                     roomID: roomID,
                     zoneID: zoneID,
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "import_scene":
@@ -1316,23 +1347,12 @@ final class SocketServer: @unchecked Sendable {
                     name: name,
                     homeName: args["home"] as? String,
                     actions: actions,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case let command where Self.sceneUpdateReplacement(for: command) != nil:
                 guard let nameOrID = (args["id"] as? String) ?? (args["name"] as? String) else {
                     return encodeResponse(success: false, error: "Missing 'name' or 'id' argument")
-                }
-                if args["home"] != nil && !(args["home"] is String) {
-                    return encodeResponse(success: false, error: "'home' must be a home UUID or name")
-                }
-                let dryRun = parseBool(args, key: "dry_run")
-                if let raw = args["dry_run"] {
-                    let boolean = (raw as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } ?? false
-                    let booleanText = (raw as? String).map { ["true", "false"].contains($0.lowercased()) } ?? false
-                    guard boolean || booleanText else {
-                        return encodeResponse(success: false, error: "'dry_run' must be a boolean")
-                    }
                 }
                 let actions: [[String: String]]
                 do {
@@ -1495,7 +1515,7 @@ final class SocketServer: @unchecked Sendable {
                     timeConditions: timeConditions,
                     durationSeconds: durationSeconds,
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "create_time_automation":
@@ -1534,7 +1554,7 @@ final class SocketServer: @unchecked Sendable {
                     sceneID: parsed.sceneID,
                     actions: parsed.actions,
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "create_presence_automation":
@@ -1570,7 +1590,7 @@ final class SocketServer: @unchecked Sendable {
                     sceneID: parsed.sceneID,
                     actions: parsed.actions,
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "delete_automation":
@@ -1580,7 +1600,7 @@ final class SocketServer: @unchecked Sendable {
                 result = try await hk.deleteAutomation(
                     id: id,
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "update_automation":
@@ -1597,7 +1617,7 @@ final class SocketServer: @unchecked Sendable {
                     addSceneIDs: addList,
                     removeSceneIDs: removeList,
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "migrate_automation_actions":
@@ -1708,7 +1728,7 @@ final class SocketServer: @unchecked Sendable {
                     durationSeconds: durationSeconds,
                     clearDuration: parseBool(args, key: "clear_duration"),
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "add_automation_condition":
@@ -1818,7 +1838,7 @@ final class SocketServer: @unchecked Sendable {
                     comparison: comparison,
                     serviceSelector: serviceSelector,
                     homeID: args["home_id"] as? String,
-                    dryRun: parseBool(args, key: "dry_run")
+                    dryRun: dryRun
                 )
 
             case "webhook_log":

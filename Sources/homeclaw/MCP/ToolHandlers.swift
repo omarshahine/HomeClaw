@@ -26,12 +26,12 @@ enum ToolHandlers {
         isHTTP: Bool = false
     ) async -> Data {
         guard allToolNames.contains(name) else { return error("Unknown tool: \(name)") }
-        guard var args = (try? JSONSerialization.jsonObject(with: arguments)) as? [String: Any] else {
+        guard let args = (try? JSONSerialization.jsonObject(with: arguments)) as? [String: Any] else {
             return error("Invalid arguments")
         }
-        // Match legacy stdio for omitted selectors, including the parsers
-        // that consume the whole arguments dictionary.
-        if string(args, "home_id") == "" { args.removeValue(forKey: "home_id") }
+        if let homeID = string(args, "home_id"), homeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return error("home_id must not be blank")
+        }
         guard validateArguments(args, tool: name, isHTTP: isHTTP) else { return error("Invalid arguments") }
 
         do {

@@ -496,7 +496,7 @@ enum AccessoryModel {
                     "accessory_id": accessory.uniqueIdentifier.uuidString,
                     "accessory_name": accessory.name,
                     "characteristic": charName,
-                    "trigger_value": formattedValue,
+                    "trigger_value": automationEventValue(event.triggerValue, charType: charType),
                 ] as [String: Any]
             }
         }
@@ -518,10 +518,10 @@ enum AccessoryModel {
                 "characteristic": charName,
             ]
             if let minValue = range.minValue {
-                thresholdInfo["min"] = CharacteristicMapper.formatValue(minValue, for: charType)
+                thresholdInfo["min"] = automationEventValue(minValue, charType: charType)
             }
             if let maxValue = range.maxValue {
-                thresholdInfo["max"] = CharacteristicMapper.formatValue(maxValue, for: charType)
+                thresholdInfo["max"] = automationEventValue(maxValue, charType: charType)
             }
             if let idx = serviceIndexForCharacteristic(thresholdEvent.characteristic) {
                 thresholdInfo["service_index"] = idx
@@ -599,6 +599,16 @@ enum AccessoryModel {
         return "\(seconds)s"
     }
 
+    /// Keep structured temperature fields in HomeKit's native Celsius units so
+    /// automation edits can reuse them without display conversion or rounding.
+    static func automationEventValue(_ value: Any?, charType: String) -> Any {
+        if CharacteristicMapper.isCelsiusTemperature(charType) {
+            guard let number = value as? NSNumber else { return NSNull() }
+            return number
+        }
+        return CharacteristicMapper.formatValue(value, for: charType)
+    }
+
     /// Human-readable summary of a threshold range (HMCharacteristicThresholdRangeEvent).
     /// HomeKit encodes one-sided thresholds ("≤ 15 lux") with a single bound and bounded
     /// ranges with both. Values are formatted through CharacteristicMapper for the type;
@@ -671,8 +681,10 @@ enum AccessoryModel {
                         eventDict["press_type"] = pressTypeName(pressValue)
                     }
                 } else {
-                    let formattedValue = CharacteristicMapper.formatValue(charEvent.triggerValue, for: charType)
-                    eventDict["trigger_value"] = formattedValue
+                    eventDict["trigger_value"] = automationEventValue(charEvent.triggerValue, charType: charType)
+                    if CharacteristicMapper.isCelsiusTemperature(charType) {
+                        eventDict["trigger_value_display"] = CharacteristicMapper.formatValue(charEvent.triggerValue, for: charType)
+                    }
                 }
                 if let idx = serviceIndexForCharacteristic(characteristic) {
                     eventDict["service_index"] = idx
@@ -704,10 +716,10 @@ enum AccessoryModel {
                     eventDict["service_type"] = CharacteristicMapper.serviceCategory(for: service.serviceType) ?? service.serviceType
                 }
                 if let minValue = range.minValue {
-                    eventDict["min"] = CharacteristicMapper.formatValue(minValue, for: charType)
+                    eventDict["min"] = automationEventValue(minValue, charType: charType)
                 }
                 if let maxValue = range.maxValue {
-                    eventDict["max"] = CharacteristicMapper.formatValue(maxValue, for: charType)
+                    eventDict["max"] = automationEventValue(maxValue, charType: charType)
                 }
                 if let idx = serviceIndexForCharacteristic(characteristic) {
                     eventDict["service_index"] = idx
