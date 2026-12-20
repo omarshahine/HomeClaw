@@ -166,7 +166,7 @@
               },
               "value": {
                 "type": "string",
-                "description": "Target value. String characteristics preserve the exact text."
+                "description": "Target value. String characteristics preserve the exact text. For HVAC actions, target_heating_cooling accepts off (0), heat (1), cool (2), or auto (3). target_heater_cooler_state accepts auto (0), heat (1), or cool (2). To turn off a heater cooler, set active to 0."
               }
             }
           }
@@ -480,7 +480,7 @@
               },
               "value": {
                 "type": "string",
-                "description": "Target value as string (e.g., \"true\", \"50\", \"344\")"
+                "description": "Target value as a string. For HVAC actions, target_heating_cooling accepts off (0), heat (1), cool (2), or auto (3). target_heater_cooler_state accepts auto (0), heat (1), or cool (2). To turn off a heater cooler, set active to 0."
               },
               "room": {
                 "type": "string",

@@ -3999,13 +3999,13 @@ final class HomeKitManager: NSObject, Observable {
             return state.stringValue
         }
         if CharacteristicMapper.isHeaterCoolerState(characteristicType) {
-            if let state = CharacteristicMapper.heaterCoolerStateValue(value, characteristicType: characteristicType) {
+            if let state = CharacteristicMapper.hvacStateValue(value, characteristicType: characteristicType) {
                 return String(state)
             }
             // Preserve integral spellings already accepted by event editing, such as "2.0".
             if let number = CharacteristicEventAppend.value(value, format: HMCharacteristicMetadataFormatUInt8,
                                                            minimum: nil, maximum: nil, valid: nil),
-               let state = CharacteristicMapper.heaterCoolerStateValue(number.stringValue, characteristicType: characteristicType) {
+               let state = CharacteristicMapper.hvacStateValue(number.stringValue, characteristicType: characteristicType) {
                 return String(state)
             }
             throw ControlError.invalidArgument("Invalid heater-cooler state for \(property)")
@@ -4780,9 +4780,13 @@ final class HomeKitManager: NSObject, Observable {
             if let selectorWarning { warnings.append(selectorWarning) }
 
             guard let parsedValue = Self.parseActionValue(
-                valueStr, property: property, format: characteristic.metadata?.format,
-                validValues: characteristic.metadata?.validValues
+                valueStr, property: CharacteristicMapper.name(for: characteristic.characteristicType),
+                format: characteristic.metadata?.format, validValues: characteristic.metadata?.validValues
             ) else {
+                if CharacteristicMapper.hvacModes[characteristic.characteristicType] != nil {
+                    throw ControlError.writeFailed(
+                        "Action \(offset + 1): unsupported HVAC value '\(valueStr)' for \(property) on \(accessory.name)")
+                }
                 warnings.append("Cannot parse value '\(valueStr)' for \(property) on \(accessory.name)")
                 continue
             }
@@ -5422,6 +5426,17 @@ final class HomeKitManager: NSObject, Observable {
         let propertyName = CharacteristicMapper.name(for: property.uppercased()).lowercased()
         // Security systems are observable only, including scene and automation actions.
         guard !CharacteristicMapper.isSecurityState(propertyName) else { return nil }
+        if let type = CharacteristicMapper.characteristicType(forName: propertyName),
+           CharacteristicMapper.hvacModes[type] != nil {
+            let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Stored actions use numeric strings, including values outside the named enum.
+            if let integer = Int(token) { return NSNumber(value: integer) }
+            if let number = Double(token), number.isFinite { return NSNumber(value: number) }
+            guard let mode = CharacteristicMapper.namedHVACMode(token, characteristicType: type) else { return nil }
+            let value = NSNumber(value: mode)
+            guard validValues?.contains(value) != false else { return nil }
+            return value
+        }
         if format == HMCharacteristicMetadataFormatString { return raw as NSString }
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
 
