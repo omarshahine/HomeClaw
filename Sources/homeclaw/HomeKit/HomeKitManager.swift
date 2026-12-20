@@ -4733,6 +4733,7 @@ final class HomeKitManager: NSObject, Observable {
         let target: Target
         let accessoryName: String
         let type: String
+        let writable: Bool
         let format: String?
         let validValues: [NSNumber]?
     }
@@ -4750,8 +4751,12 @@ final class HomeKitManager: NSObject, Observable {
                 continue
             }
             guard let target = try resolve(action, offset, property, &warnings) else { continue }
+            let characteristic = CharacteristicMapper.name(for: target.type)
+            guard target.writable else {
+                throw ControlError.characteristicNotWritable("Action \(offset + 1): \(characteristic) on \(target.accessoryName)")
+            }
             guard let value = parseActionValue(
-                raw, property: CharacteristicMapper.name(for: target.type),
+                raw, property: characteristic,
                 format: target.format, validValues: target.validValues
             ) else {
                 if CharacteristicMapper.hvacModes[target.type] != nil {
@@ -4811,6 +4816,7 @@ final class HomeKitManager: NSObject, Observable {
             return SceneImportTarget(
                 target: (accessory: accessory, characteristic: characteristic),
                 accessoryName: accessory.name, type: characteristic.characteristicType,
+                writable: characteristic.properties.contains(HMCharacteristicPropertyWritable),
                 format: characteristic.metadata?.format, validValues: characteristic.metadata?.validValues
             )
         }

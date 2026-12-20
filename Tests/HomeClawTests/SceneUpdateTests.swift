@@ -44,7 +44,7 @@ final class SceneUpdateTests: XCTestCase {
                 return HomeKitManager.SceneImportTarget(
                     target: accessory, accessoryName: accessory,
                     type: try XCTUnwrap(CharacteristicMapper.characteristicType(forName: property)),
-                    format: HMCharacteristicMetadataFormatUInt8, validValues: nil
+                    writable: true, format: HMCharacteristicMetadataFormatUInt8, validValues: nil
                 )
             }.actions.map(\.target)
         }
@@ -53,6 +53,28 @@ final class SceneUpdateTests: XCTestCase {
         XCTAssertThrowsError(try prepare([valid, invalid])) { error in
             XCTAssertTrue(error.localizedDescription.contains("Action 2"))
             XCTAssertTrue(error.localizedDescription.contains("unsupported HVAC value 'off'"))
+        }
+    }
+
+    @MainActor
+    func testSceneImportRejectsReadOnlyHVACCharacteristicForNamesAndNumbers() {
+        let valid = ["accessory": "Heater", "property": "target_heater_cooler_state", "value": "heat"]
+        for value in ["heating", "2"] {
+            let readOnly = ["accessory": "Heater", "property": HMCharacteristicTypeCurrentHeaterCoolerState,
+                            "value": value]
+            XCTAssertThrowsError(try HomeKitManager.prepareSceneImport([valid, readOnly]) {
+                _, offset, _, _ -> HomeKitManager.SceneImportTarget<String>? in
+                HomeKitManager.SceneImportTarget(
+                    target: "Heater", accessoryName: "Heater",
+                    type: offset == 0 ? HMCharacteristicTypeTargetHeaterCoolerState : HMCharacteristicTypeCurrentHeaterCoolerState,
+                    writable: offset == 0, format: HMCharacteristicMetadataFormatUInt8, validValues: nil
+                )
+            }, value) { error in
+                guard case HomeKitManager.ControlError.characteristicNotWritable(let detail) = error else {
+                    return XCTFail("Expected a not-writable error, got \(error)")
+                }
+                XCTAssertEqual(detail, "Action 2: current_heater_cooler_state on Heater")
+            }
         }
     }
 
