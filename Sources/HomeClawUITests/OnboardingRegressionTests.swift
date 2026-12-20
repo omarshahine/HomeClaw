@@ -26,10 +26,10 @@ final class OnboardingRegressionTests: XCTestCase {
         let app = launch(count: 7, width: 700, height: 600, fixture: UUID(), selection: false, ready: false)
         defer { app.terminate() }
         XCTAssertTrue(app.staticTexts["Welcome to"].waitForExistence(timeout: 10))
-        app.buttons["Continue"].tap()
+        app.buttons["Continue"].click()
         let skip = app.buttons["Skip for Now"]
         XCTAssertTrue(skip.waitForExistence(timeout: 10))
-        skip.tap()
+        skip.click()
         XCTAssertTrue(app.staticTexts["Set Up Integrations"].waitForExistence(timeout: 5))
     }
 
@@ -46,9 +46,9 @@ final class OnboardingRegressionTests: XCTestCase {
 
     private func advanceToHomes(_ app: XCUIApplication) {
         XCTAssertTrue(app.staticTexts["Welcome to"].waitForExistence(timeout: 10))
-        app.buttons["Continue"].tap()
+        app.buttons["Continue"].click()
         XCTAssertTrue(app.staticTexts["Connected to HomeKit"].waitForExistence(timeout: 10))
-        app.buttons["Continue"].tap()
+        app.buttons["Continue"].click()
     }
 
     private func verify(count: Int, width: Int, height: Int, fullFlow: Bool = false) throws {
@@ -71,19 +71,19 @@ final class OnboardingRegressionTests: XCTestCase {
         let scroll = app.scrollViews["onboarding.homes"]
         for _ in 0..<30 {
             if last.exists && last.isHittable { break }
-            scroll.swipeUp()
+            scroll.scroll(byDeltaX: 0, deltaY: -180)
         }
         XCTAssertTrue(last.isHittable)
-        last.tap()
+        last.click()
         XCTAssertTrue(last.isSelected)
         assertFooter()
         attach(window, "homes-\(count)-\(width)x\(height)-selected")
-        next.tap()
+        next.click()
         XCTAssertTrue(app.staticTexts["Set Up Integrations"].waitForExistence(timeout: 10))
         if fullFlow {
-            app.buttons["Continue"].tap()
+            app.buttons["Continue"].click()
             XCTAssertTrue(app.staticTexts["HomeClaw is Ready"].waitForExistence(timeout: 10))
-            app.buttons["Get Started"].tap()
+            app.buttons["Get Started"].click()
         }
         app.terminate()
         app.launchArguments.append("--ui-test-home-selection")
