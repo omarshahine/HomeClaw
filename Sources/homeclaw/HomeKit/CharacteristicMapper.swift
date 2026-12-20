@@ -483,6 +483,37 @@ enum CharacteristicMapper {
         return NSNumber(value: value)
     }
 
+    static func isHeaterCoolerState(_ characteristicType: String?) -> Bool {
+        characteristicType == HMCharacteristicTypeCurrentHeaterCoolerState
+            || characteristicType == HMCharacteristicTypeTargetHeaterCoolerState
+    }
+
+    static func heaterCoolerStateValue(_ raw: String, characteristicType: String?) -> Int? {
+        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch characteristicType {
+        case HMCharacteristicTypeCurrentHeaterCoolerState:
+            switch token {
+            case "inactive": return HMCharacteristicValueCurrentHeaterCoolerState.inactive.rawValue
+            case "idle": return HMCharacteristicValueCurrentHeaterCoolerState.idle.rawValue
+            case "heat", "heating": return HMCharacteristicValueCurrentHeaterCoolerState.heating.rawValue
+            case "cool", "cooling": return HMCharacteristicValueCurrentHeaterCoolerState.cooling.rawValue
+            default:
+                guard let value = Int(token), (0...3).contains(value) else { return nil }
+                return value
+            }
+        case HMCharacteristicTypeTargetHeaterCoolerState:
+            switch token {
+            case "auto", "automatic": return HMCharacteristicValueTargetHeaterCoolerState.automatic.rawValue
+            case "heat": return HMCharacteristicValueTargetHeaterCoolerState.heat.rawValue
+            case "cool": return HMCharacteristicValueTargetHeaterCoolerState.cool.rawValue
+            default:
+                guard let value = Int(token), (0...2).contains(value) else { return nil }
+                return value
+            }
+        default: return nil
+        }
+    }
+
     /// Parses a string value into the appropriate type for writing to a characteristic.
     static func parseValue(_ stringValue: String, for characteristic: HMCharacteristic) -> Any? {
         let property = name(for: characteristic.characteristicType)
@@ -502,23 +533,8 @@ enum CharacteristicMapper {
         format: String?,
         characteristicType: String? = nil
     ) -> Any? {
-        switch characteristicType {
-        case HMCharacteristicTypeCurrentHeaterCoolerState:
-            switch stringValue.lowercased() {
-            case "inactive": return HMCharacteristicValueCurrentHeaterCoolerState.inactive.rawValue
-            case "idle": return HMCharacteristicValueCurrentHeaterCoolerState.idle.rawValue
-            case "heat", "heating": return HMCharacteristicValueCurrentHeaterCoolerState.heating.rawValue
-            case "cool", "cooling": return HMCharacteristicValueCurrentHeaterCoolerState.cooling.rawValue
-            default: return Int(stringValue)
-            }
-        case HMCharacteristicTypeTargetHeaterCoolerState:
-            switch stringValue.lowercased() {
-            case "auto", "automatic": return HMCharacteristicValueTargetHeaterCoolerState.automatic.rawValue
-            case "heat": return HMCharacteristicValueTargetHeaterCoolerState.heat.rawValue
-            case "cool": return HMCharacteristicValueTargetHeaterCoolerState.cool.rawValue
-            default: return Int(stringValue)
-            }
-        default: break
+        if isHeaterCoolerState(characteristicType) {
+            return heaterCoolerStateValue(stringValue, characteristicType: characteristicType)
         }
 
         // Boolean types

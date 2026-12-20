@@ -64,6 +64,38 @@ final class HeaterCoolerMappingTests: XCTestCase {
         XCTAssertNil(parseState("auto", type: type))
     }
 
+    @MainActor
+    func testEventEditsNormalizeReportedStatesAndKeepMetadataValidation() throws {
+        for (type, lastState) in [(HMCharacteristicTypeCurrentHeaterCoolerState, 3),
+                                  (HMCharacteristicTypeTargetHeaterCoolerState, 2)] {
+            for state in 0...lastState {
+                let name = try XCTUnwrap(CharacteristicMapper.formatValue(state, for: type) as? String)
+                let normalized = try HomeKitManager.normalizedEventValue(name, characteristicType: type)
+                XCTAssertEqual(normalized, String(state))
+                XCTAssertEqual(try HomeKitManager.normalizedEventValue("\(state).0", characteristicType: type), normalized)
+                XCTAssertEqual(
+                    CharacteristicEventAppend.value(normalized, format: HMCharacteristicMetadataFormatUInt8,
+                                                    minimum: nil, maximum: nil, valid: [Double(state)])?.intValue,
+                    state
+                )
+                XCTAssertNil(CharacteristicEventAppend.value(normalized, format: HMCharacteristicMetadataFormatUInt8,
+                                                             minimum: nil, maximum: nil, valid: [Double(state + 1)]))
+            }
+        }
+    }
+
+    @MainActor
+    func testOutOfRangeStatesFailControlAndEventParsing() throws {
+        for (type, invalid) in [(HMCharacteristicTypeCurrentHeaterCoolerState, ["-1", "4", "255"]),
+                                (HMCharacteristicTypeTargetHeaterCoolerState, ["-1", "3", "255"])] {
+            for value in invalid {
+                XCTAssertNil(parseState(value, type: type))
+                XCTAssertThrowsError(try HomeKitManager.normalizedEventValue(value, characteristicType: type))
+                XCTAssertThrowsError(try HomeKitManager.normalizedEventValue(value + ".0", characteristicType: type))
+            }
+        }
+    }
+
     private func parseState(_ input: String, type: String) -> Int? {
         CharacteristicMapper.parseValue(
             input, format: HMCharacteristicMetadataFormatUInt8, characteristicType: type
