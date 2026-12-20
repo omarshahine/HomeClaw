@@ -4729,6 +4729,43 @@ final class HomeKitManager: NSObject, Observable {
         return home.zones.first(where: { $0.name.localizedCaseInsensitiveCompare(id) == .orderedSame })
     }
 
+    struct SceneImportTarget<Target> {
+        let target: Target
+        let accessoryName: String
+        let type: String
+        let format: String?
+        let validValues: [NSNumber]?
+    }
+
+    /// Preflight every row before returning any actions to the scene writer.
+    static func prepareSceneImport<Target>(
+        _ actions: [[String: String]],
+        resolve: ([String: String], Int, String, inout [String]) throws -> SceneImportTarget<Target>?
+    ) throws -> (actions: [(target: Target, value: NSCopying & NSObjectProtocol)], warnings: [String]) {
+        var resolved: [(target: Target, value: NSCopying & NSObjectProtocol)] = []
+        var warnings: [String] = []
+        for (offset, action) in actions.enumerated() {
+            guard let property = action["property"] ?? action["characteristic"], let raw = action["value"] else {
+                warnings.append("Skipping action with missing fields: \(action)")
+                continue
+            }
+            guard let target = try resolve(action, offset, property, &warnings) else { continue }
+            guard let value = parseActionValue(
+                raw, property: CharacteristicMapper.name(for: target.type),
+                format: target.format, validValues: target.validValues
+            ) else {
+                if CharacteristicMapper.hvacModes[target.type] != nil {
+                    throw ControlError.writeFailed(
+                        "Action \(offset + 1): unsupported HVAC value '\(raw)' for \(property) on \(target.accessoryName)")
+                }
+                warnings.append("Cannot parse value '\(raw)' for \(property) on \(target.accessoryName)")
+                continue
+            }
+            resolved.append((target.target, value))
+        }
+        return (resolved, warnings)
+    }
+
     func importScene(
         name: String,
         homeName: String? = nil,
@@ -4740,24 +4777,16 @@ final class HomeKitManager: NSObject, Observable {
         let home = try resolveHome(homeID: homeName)
 
         // Resolve each action to an accessory + characteristic + value
-        var resolvedActions: [(accessory: HMAccessory, characteristic: HMCharacteristic, value: Any)] = []
-        var warnings: [String] = []
-
-        for (offset, action) in actions.enumerated() {
-            guard let property = action["property"] ?? action["characteristic"],
-                  let valueStr = action["value"]
-            else {
-                warnings.append("Skipping action with missing fields: \(action)")
-                continue
-            }
-
+        typealias Target = (accessory: HMAccessory, characteristic: HMCharacteristic)
+        let (actionsWithTargets, warnings) = try Self.prepareSceneImport(actions) {
+            action, offset, property, warnings -> SceneImportTarget<Target>? in
             let accessory: HMAccessory
             switch resolveActionAccessory(from: action, in: home) {
             case .found(let a):
                 accessory = a
             case .notFound(let identifier, let roomName):
                 warnings.append("Accessory not found: \(identifier)" + (roomName.map { " in \($0)" } ?? ""))
-                continue
+                return nil
             case .ambiguous(let error):
                 // Fail the whole command, before any write: skipping would let an
                 // import create a scene missing this action, or let an update drop
@@ -4765,7 +4794,7 @@ final class HomeKitManager: NSObject, Observable {
                 throw error
             case .missingReference:
                 warnings.append("Skipping action with no accessory reference: \(action)")
-                continue
+                return nil
             }
 
             // A bad or unmatched service selector throws instead of skipping: an
@@ -4775,23 +4804,18 @@ final class HomeKitManager: NSObject, Observable {
                 property: property, on: accessory, row: action, rowLabel: "Action \(offset + 1)", forWrite: true
             ) else {
                 warnings.append("Characteristic '\(property)' not found on \(accessory.name)")
-                continue
+                return nil
             }
             if let selectorWarning { warnings.append(selectorWarning) }
 
-            guard let parsedValue = Self.parseActionValue(
-                valueStr, property: CharacteristicMapper.name(for: characteristic.characteristicType),
+            return SceneImportTarget(
+                target: (accessory: accessory, characteristic: characteristic),
+                accessoryName: accessory.name, type: characteristic.characteristicType,
                 format: characteristic.metadata?.format, validValues: characteristic.metadata?.validValues
-            ) else {
-                if CharacteristicMapper.hvacModes[characteristic.characteristicType] != nil {
-                    throw ControlError.writeFailed(
-                        "Action \(offset + 1): unsupported HVAC value '\(valueStr)' for \(property) on \(accessory.name)")
-                }
-                warnings.append("Cannot parse value '\(valueStr)' for \(property) on \(accessory.name)")
-                continue
-            }
-
-            resolvedActions.append((accessory, characteristic, parsedValue))
+            )
+        }
+        let resolvedActions = actionsWithTargets.map { action in
+            (accessory: action.target.accessory, characteristic: action.target.characteristic, value: action.value as Any)
         }
 
         try Self.rejectDuplicateTargets(resolvedActions, context: "Scene '\(name)'")
@@ -5429,11 +5453,16 @@ final class HomeKitManager: NSObject, Observable {
         if let type = CharacteristicMapper.characteristicType(forName: propertyName),
            CharacteristicMapper.hvacModes[type] != nil {
             let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            // Stored actions use numeric strings, including values outside the named enum.
-            if let integer = Int(token) { return NSNumber(value: integer) }
-            if let number = Double(token), number.isFinite { return NSNumber(value: number) }
-            guard let mode = CharacteristicMapper.namedHVACMode(token, characteristicType: type) else { return nil }
-            let value = NSNumber(value: mode)
+            let value: NSNumber
+            if let integer = Int(token) {
+                value = NSNumber(value: integer)
+            } else if let number = Double(token), number.isFinite {
+                value = NSNumber(value: number)
+            } else if let mode = CharacteristicMapper.namedHVACMode(token, characteristicType: type) {
+                value = NSNumber(value: mode)
+            } else {
+                return nil
+            }
             guard validValues?.contains(value) != false else { return nil }
             return value
         }

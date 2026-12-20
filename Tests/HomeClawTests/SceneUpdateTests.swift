@@ -34,6 +34,29 @@ final class SceneUpdateTests: XCTestCase {
     }
 
     @MainActor
+    func testSceneImportRejectsWholeBatchWithUnsupportedHVACMode() throws {
+        let valid = ["accessory": "Thermostat", "property": "target_heating_cooling", "value": "heat"]
+        let invalid = ["accessory": "Heater", "property": "target_heater_cooler_state", "value": "off"]
+
+        func prepare(_ rows: [[String: String]]) throws -> [String] {
+            try HomeKitManager.prepareSceneImport(rows) { row, _, property, _ -> HomeKitManager.SceneImportTarget<String>? in
+                let accessory = try XCTUnwrap(row["accessory"])
+                return HomeKitManager.SceneImportTarget(
+                    target: accessory, accessoryName: accessory,
+                    type: try XCTUnwrap(CharacteristicMapper.characteristicType(forName: property)),
+                    format: HMCharacteristicMetadataFormatUInt8, validValues: nil
+                )
+            }.actions.map(\.target)
+        }
+
+        XCTAssertEqual(try prepare([valid]), ["Thermostat"])
+        XCTAssertThrowsError(try prepare([valid, invalid])) { error in
+            XCTAssertTrue(error.localizedDescription.contains("Action 2"))
+            XCTAssertTrue(error.localizedDescription.contains("unsupported HVAC value 'off'"))
+        }
+    }
+
+    @MainActor
     func testPreviewWhileSceneWriteIsSuspended() async throws {
         let updates = HomeKitManager.SceneUpdates()
         let sceneID = UUID()

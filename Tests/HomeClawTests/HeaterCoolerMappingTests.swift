@@ -175,7 +175,6 @@ final class HeaterCoolerMappingTests: XCTestCase {
         XCTAssertEqual(CharacteristicMapper.formatValue(3, for: HMCharacteristicTypeCurrentHeatingCooling), "3")
         XCTAssertNil(HomeKitManager.parseActionValue("auto", property: "current_heating_cooling"))
         XCTAssertNil(HomeKitManager.parseActionValue("auto", property: "current_heater_cooler_state"))
-        XCTAssertNil(HomeKitManager.parseActionValue("cool", property: "target_heating_cooling", validValues: [0, 1]))
         XCTAssertThrowsError(try HomeKitManager.resolveActionValue(
             "off", existing: nil, type: HMCharacteristicTypeTargetHeaterCoolerState,
             property: "target_heater_cooler_state", writable: true,
@@ -184,6 +183,15 @@ final class HeaterCoolerMappingTests: XCTestCase {
         )) { error in
             XCTAssertTrue(error.localizedDescription.contains("off"))
             XCTAssertTrue(error.localizedDescription.contains("target_heater_cooler_state"))
+        }
+    }
+
+    @MainActor
+    func testHVACActionValidValuesApplyToNamesAndNumbers() {
+        let property = "target_heating_cooling"
+        for raw in ["cool", "2", "2.0"] {
+            XCTAssertNil(HomeKitManager.parseActionValue(raw, property: property, validValues: [0, 1]), raw)
+            XCTAssertEqual(HomeKitManager.parseActionValue(raw, property: property, validValues: [0, 2]) as? NSNumber, 2, raw)
         }
     }
 
