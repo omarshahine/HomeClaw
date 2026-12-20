@@ -387,6 +387,10 @@ enum CharacteristicMapper {
             return (config ?? .shared).formatTemperature(number.doubleValue)
         }
 
+        if let modes = hvacModes[characteristicType], let number = value as? Int {
+            return modes[number] ?? String(number)
+        }
+
         switch characteristicType {
         case HMCharacteristicTypeCurrentLockMechanismState,
              HMCharacteristicTypeTargetLockMechanismState:
@@ -409,39 +413,6 @@ enum CharacteristicMapper {
                 case HMCharacteristicValueDoorState.opening.rawValue: return "opening"
                 case HMCharacteristicValueDoorState.closing.rawValue: return "closing"
                 case HMCharacteristicValueDoorState.stopped.rawValue: return "stopped"
-                default: return "\(intVal)"
-                }
-            }
-
-        case HMCharacteristicTypeCurrentHeatingCooling,
-             HMCharacteristicTypeTargetHeatingCooling:
-            if let intVal = value as? Int {
-                switch intVal {
-                case HMCharacteristicValueHeatingCooling.off.rawValue: return "off"
-                case HMCharacteristicValueHeatingCooling.heat.rawValue: return "heat"
-                case HMCharacteristicValueHeatingCooling.cool.rawValue: return "cool"
-                case HMCharacteristicValueHeatingCooling.auto.rawValue: return "auto"
-                default: return "\(intVal)"
-                }
-            }
-
-        case HMCharacteristicTypeCurrentHeaterCoolerState:
-            if let intVal = value as? Int {
-                switch intVal {
-                case HMCharacteristicValueCurrentHeaterCoolerState.inactive.rawValue: return "inactive"
-                case HMCharacteristicValueCurrentHeaterCoolerState.idle.rawValue: return "idle"
-                case HMCharacteristicValueCurrentHeaterCoolerState.heating.rawValue: return "heating"
-                case HMCharacteristicValueCurrentHeaterCoolerState.cooling.rawValue: return "cooling"
-                default: return "\(intVal)"
-                }
-            }
-
-        case HMCharacteristicTypeTargetHeaterCoolerState:
-            if let intVal = value as? Int {
-                switch intVal {
-                case HMCharacteristicValueTargetHeaterCoolerState.automatic.rawValue: return "auto"
-                case HMCharacteristicValueTargetHeaterCoolerState.heat.rawValue: return "heat"
-                case HMCharacteristicValueTargetHeaterCoolerState.cool.rawValue: return "cool"
                 default: return "\(intVal)"
                 }
             }
@@ -493,30 +464,49 @@ enum CharacteristicMapper {
             || characteristicType == HMCharacteristicTypeTargetHeaterCoolerState
     }
 
-    static func heaterCoolerStateValue(_ raw: String, characteristicType: String?) -> Int? {
+    static let hvacModes: [String: [Int: String]] = [
+        HMCharacteristicTypeCurrentHeatingCooling: [
+            HMCharacteristicValueCurrentHeatingCooling.off.rawValue: "off",
+            HMCharacteristicValueCurrentHeatingCooling.heat.rawValue: "heat",
+            HMCharacteristicValueCurrentHeatingCooling.cool.rawValue: "cool",
+        ],
+        HMCharacteristicTypeTargetHeatingCooling: [
+            HMCharacteristicValueHeatingCooling.off.rawValue: "off",
+            HMCharacteristicValueHeatingCooling.heat.rawValue: "heat",
+            HMCharacteristicValueHeatingCooling.cool.rawValue: "cool",
+            HMCharacteristicValueHeatingCooling.auto.rawValue: "auto",
+        ],
+        HMCharacteristicTypeCurrentHeaterCoolerState: [
+            HMCharacteristicValueCurrentHeaterCoolerState.inactive.rawValue: "inactive",
+            HMCharacteristicValueCurrentHeaterCoolerState.idle.rawValue: "idle",
+            HMCharacteristicValueCurrentHeaterCoolerState.heating.rawValue: "heating",
+            HMCharacteristicValueCurrentHeaterCoolerState.cooling.rawValue: "cooling",
+        ],
+        HMCharacteristicTypeTargetHeaterCoolerState: [
+            HMCharacteristicValueTargetHeaterCoolerState.automatic.rawValue: "auto",
+            HMCharacteristicValueTargetHeaterCoolerState.heat.rawValue: "heat",
+            HMCharacteristicValueTargetHeaterCoolerState.cool.rawValue: "cool",
+        ],
+    ]
+
+    static func namedHVACMode(_ raw: String, characteristicType: String) -> Int? {
         let token = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        switch characteristicType {
-        case HMCharacteristicTypeCurrentHeaterCoolerState:
-            switch token {
-            case "inactive": return HMCharacteristicValueCurrentHeaterCoolerState.inactive.rawValue
-            case "idle": return HMCharacteristicValueCurrentHeaterCoolerState.idle.rawValue
-            case "heat", "heating": return HMCharacteristicValueCurrentHeaterCoolerState.heating.rawValue
-            case "cool", "cooling": return HMCharacteristicValueCurrentHeaterCoolerState.cooling.rawValue
-            default:
-                guard let value = Int(token), (0...3).contains(value) else { return nil }
-                return value
-            }
-        case HMCharacteristicTypeTargetHeaterCoolerState:
-            switch token {
-            case "auto", "automatic": return HMCharacteristicValueTargetHeaterCoolerState.automatic.rawValue
-            case "heat": return HMCharacteristicValueTargetHeaterCoolerState.heat.rawValue
-            case "cool": return HMCharacteristicValueTargetHeaterCoolerState.cool.rawValue
-            default:
-                guard let value = Int(token), (0...2).contains(value) else { return nil }
-                return value
-            }
-        default: return nil
+        let name: String
+        switch (characteristicType, token) {
+        case (HMCharacteristicTypeCurrentHeaterCoolerState, "heat"): name = "heating"
+        case (HMCharacteristicTypeCurrentHeaterCoolerState, "cool"): name = "cooling"
+        case (HMCharacteristicTypeTargetHeaterCoolerState, "automatic"): name = "auto"
+        default: name = token
         }
+        return hvacModes[characteristicType]?.first(where: { $0.value == name })?.key
+    }
+
+    static func hvacStateValue(_ raw: String, characteristicType: String) -> Int? {
+        if let number = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+           !isHeaterCoolerState(characteristicType) || hvacModes[characteristicType]?[number] != nil {
+            return number
+        }
+        return namedHVACMode(raw, characteristicType: characteristicType)
     }
 
     /// Parses a string value into the appropriate type for writing to a characteristic.
@@ -538,8 +528,8 @@ enum CharacteristicMapper {
         format: String?,
         characteristicType: String? = nil
     ) -> Any? {
-        if isHeaterCoolerState(characteristicType) {
-            return heaterCoolerStateValue(stringValue, characteristicType: characteristicType)
+        if let characteristicType, hvacModes[characteristicType] != nil {
+            return hvacStateValue(stringValue, characteristicType: characteristicType)
         }
 
         // Boolean types

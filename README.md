@@ -452,6 +452,19 @@ homeclaw-cli automations add-condition "Porch Lights" \
 - Two actions on the same accessory and property are allowed when they target different services. The same service twice is rejected.
 - `get-scene`, `automations get`, and dry-run previews emit `service_name`, `service_id`, and `service_index` on rows whose accessory has more than one service carrying that property, so their JSON round-trips through `import-scene` / `update-scene` without collapsing gangs. Rows on single-service accessories are unchanged.
 
+Scene imports and updates and inline automation actions accept HVAC mode names
+as action values. You can also pass the numeric values returned by scene and
+automation reads.
+
+| Action characteristic | Mode names and values |
+| --- | --- |
+| `target_heating_cooling` | `off` (0), `heat` (1), `cool` (2), `auto` (3) |
+| `target_heater_cooler_state` | `auto` (0), `heat` (1), `cool` (2) |
+
+To turn off a heater cooler, set `active` to `0`. Current HVAC characteristics
+report read-only state. A thermostat reports `off`, `heat`, or `cool`. A heater
+cooler reports `inactive`, `idle`, `heating`, or `cooling`.
+
 ### Confirming a Control Write
 
 For readable characteristics, HomeClaw normally requires a fresh read of the

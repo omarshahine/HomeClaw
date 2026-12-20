@@ -34,6 +34,60 @@ final class SceneUpdateTests: XCTestCase {
     }
 
     @MainActor
+    func testSceneImportRejectsWholeBatchWithUnsupportedHVACMode() throws {
+        let valid = ["accessory": "Thermostat", "property": "target_heating_cooling", "value": "heat"]
+        let invalid = ["accessory": "Heater", "property": "target_heater_cooler_state", "value": "off"]
+
+        func prepare(_ rows: [[String: String]], maximum: Double? = nil) throws -> [String] {
+            try HomeKitManager.prepareSceneImport(rows) { row, _, property, _ -> HomeKitManager.SceneImportTarget<String>? in
+                let accessory = try XCTUnwrap(row["accessory"])
+                return HomeKitManager.SceneImportTarget(
+                    target: accessory, accessoryName: accessory,
+                    type: try XCTUnwrap(CharacteristicMapper.characteristicType(forName: property)),
+                    writable: true, format: HMCharacteristicMetadataFormatUInt8, validValues: nil,
+                    maximum: maximum
+                )
+            }.actions.map(\.target)
+        }
+
+        XCTAssertEqual(try prepare([valid]), ["Thermostat"])
+        XCTAssertThrowsError(try prepare([valid, invalid])) { error in
+            XCTAssertTrue(error.localizedDescription.contains("Action 2"))
+            XCTAssertTrue(error.localizedDescription.contains("unsupported HVAC value 'off'"))
+        }
+
+        for mode in ["auto", "3.0"] {
+            let outOfRange = ["accessory": "Second Thermostat", "property": "target_heating_cooling", "value": mode]
+            XCTAssertThrowsError(try prepare([valid, outOfRange], maximum: 2)) { error in
+                XCTAssertTrue(error.localizedDescription.contains("Action 2"))
+                XCTAssertTrue(error.localizedDescription.contains("unsupported HVAC value '\(mode)'"))
+            }
+        }
+    }
+
+    @MainActor
+    func testSceneImportRejectsReadOnlyHVACCharacteristicForNamesAndNumbers() {
+        let valid = ["accessory": "Heater", "property": "target_heater_cooler_state", "value": "heat"]
+        for value in ["heating", "2"] {
+            let readOnly = ["accessory": "Heater", "property": HMCharacteristicTypeCurrentHeaterCoolerState,
+                            "value": value]
+            XCTAssertThrowsError(try HomeKitManager.prepareSceneImport([valid, readOnly]) {
+                _, offset, _, _ -> HomeKitManager.SceneImportTarget<String>? in
+                HomeKitManager.SceneImportTarget(
+                    target: "Heater", accessoryName: "Heater",
+                    type: offset == 0 ? HMCharacteristicTypeTargetHeaterCoolerState : HMCharacteristicTypeCurrentHeaterCoolerState,
+                    writable: offset == 0, format: HMCharacteristicMetadataFormatUInt8, validValues: nil
+                )
+            }, value) { error in
+                guard case HomeKitManager.ControlError.characteristicNotWritable(let detail) = error else {
+                    return XCTFail("Expected a not-writable error, got \(error)")
+                }
+                XCTAssertEqual(detail, "Action 2: current_heater_cooler_state on Heater")
+            }
+        }
+    }
+
+    @MainActor
     func testPreviewWhileSceneWriteIsSuspended() async throws {
         let updates = HomeKitManager.SceneUpdates()
         let sceneID = UUID()
