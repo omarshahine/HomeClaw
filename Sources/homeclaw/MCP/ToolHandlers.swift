@@ -14,7 +14,6 @@ protocol MCPAccessoryControl: Sendable {
 extension HomeKitManager: MCPAccessoryControl {}
 
 /// Shared by the local socket relay and the read-only HTTP transport.
-/// The existing Node stdio server still sends individual socket commands.
 enum ToolHandlers {
     static let allToolsJSON = MCPToolDescriptors.allToolsJSON
 
@@ -180,8 +179,7 @@ enum ToolHandlers {
 
     struct FreshnessViolation: LocalizedError { let message: String; var errorDescription: String? { message } }
 
-    /// Enforces the get_accessory freshness contract, as `lib/freshness.js` does
-    /// for stdio: a failed live refresh must surface as a tool error, never as a
+    /// Enforces the get_accessory freshness contract, for stdio and HTTP: a failed live refresh must surface as a tool error, never as a
     /// successful result carrying possibly last-known values, unless the caller
     /// asked for last-known values with `no_refresh: true`.
     static func freshAccessory(_ detail: [String: Any], noRefresh: Bool) throws -> [String: Any] {

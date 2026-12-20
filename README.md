@@ -43,7 +43,7 @@ Apple HomeKit has no public API, no CLI, and no way to integrate with AI assista
 ## Architecture
 
 ```
-Claude Code --> Plugin (.claude-plugin/) --> stdio launcher ------------+
+Claude Code --> Plugin (.claude-plugin/) --> homeclaw-cli mcp ----------+
 Claude Desktop --> homeclaw-cli mcp ------------------------------------+
 OpenClaw --> Plugin (openclaw/) --> homeclaw-cli --------------------------+
                                                                           v
@@ -75,7 +75,15 @@ mcp_servers:
     connect_timeout: 30
 ```
 
-Use `homeclaw-cli mcp` for stdio clients such as Claude Desktop. The Claude Code plugin uses a Node.js launcher that starts the Swift CLI when the running app supports it and falls back to the Node.js server for older apps. OpenClaw uses the CLI directly.
+Claude Code and Claude Desktop run `homeclaw-cli mcp` directly. The Swift CLI can list all 10 tools before HomeClaw starts. Open HomeClaw to execute a tool.
+
+For OpenClaw’s MCP registry, run the following command. The native OpenClaw plugin
+also offers 22 individual CLI tools, including file import and optional write tools.
+Choose the integration that fits your tool permissions.
+
+```bash
+openclaw mcp set homeclaw '{"command":"/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli","args":["mcp"]}'
+```
 
 ### Native transport development checks
 
@@ -100,11 +108,10 @@ repeat run, set `CATALYST_EVIDENCE_DIR` to a fresh directory. Unit-test hosting
 suppresses live HomeKit, socket, and menu-bar startup; these tests are not proof
 of HomeKit provisioning or real accessory access.
 
-`lib/schemas.js` is the canonical tool schema. The Swift descriptors are readable
-JSON and CI compares every descriptor against the Node export and the XCTest
-fixture. After an intentional schema edit, regenerate both reviewed copies with
-`node scripts/check-mcp-schema-parity.mjs --write`, then inspect their diff. The
-HTTP read-only allowlist remains separate and deny-by-default; adding a tool to
+The CLI and app share the tool schema in `Sources/homeclaw-cli/MCPToolDescriptors.swift`.
+CI compares the complete descriptors with the reviewed XCTest fixture. After editing
+the Swift schema, run `node scripts/check-mcp-schema-parity.mjs --write` and review
+the fixture diff. The HTTP read-only allowlist remains separate and deny-by-default; adding a tool to
 the canonical schema does not expose it over HTTP.
 
 ## Install
@@ -155,7 +162,7 @@ Need a clean local configuration or want to remove the app? See [reset or uninst
 - macOS 26 (Tahoe) or later
 - Xcode 26+ with Swift 6.2
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`
-- Node.js 20+ (for building the Claude Code launcher and its fallback)
+- Node.js 24 (for compiling the bundled OpenClaw plugin and running development checks)
 - **Apple Developer account** with HomeKit capability enabled
 
 > **Why is a developer account required?** Apple does not provide a public HomeKit API for macOS. The only way to access HomeKit is through `HMHomeManager`, which requires the `com.apple.developer.homekit` entitlement and a provisioning profile that covers your Mac's hardware UDID. Apple restricts this entitlement to development signing and App Store distribution -- it cannot be included in Developer ID (notarized) builds. This means every Mac that runs HomeClaw must be registered as a development device in your Apple Developer portal, and the app must be built with your team's signing identity. There is no way around this; it's an Apple platform restriction, not a HomeClaw limitation.
@@ -218,7 +225,7 @@ Any MCP client that supports stdio can run `homeclaw-cli mcp`. Keep HomeClaw run
 }
 ```
 
-The CLI is bundled inside the app and runs without Node.js. Settings > Integrations can install or copy this configuration with your app’s actual path. Existing configurations that launch the bundled `mcp-server.js` still work.
+The CLI is bundled inside the app and runs without Node.js. Settings > Integrations can install or copy this configuration with your app’s actual path. If your configuration still launches Node, click **Reinstall** under Claude Desktop and restart the client. For other clients, replace the old command and arguments with the entry above.
 
 ## CLI
 
@@ -1443,7 +1450,6 @@ Version is derived from git tags at build time. To release a new version:
 
 ```bash
 scripts/bump-version.sh 0.2.0   # Updates source files + prints tag commands
-npm run build:mcp                # Rebuild MCP server with new version
 git add -A && git commit -m "Bump version to 0.2.0"
 git tag -a v0.2.0 -m "HomeClaw v0.2.0"
 git push && git push origin v0.2.0
@@ -1522,7 +1528,6 @@ appstore/
   screenshots/             Raw screenshots
   framed/                  Framed screenshots (uploaded)
   RELEASE.md               Release guide
-mcp-server/                Node.js stdio launcher and fallback server
 openclaw/                  OpenClaw plugin (HomeClaw)
   skills/homekit/          HomeKit skill with full characteristic reference
 
@@ -1530,7 +1535,6 @@ App bundle layout (after build):
   Contents/MacOS/HomeClaw              Catalyst app executable
   Contents/MacOS/homeclaw-cli          Bundled CLI binary
   Contents/Resources/macOSBridge.bundle  AppKit menu bar plugin
-  Contents/Resources/mcp-server.js       Node.js stdio launcher and fallback
   Contents/Resources/openclaw/           Bundled OpenClaw plugin files
 ```
 
@@ -1581,7 +1585,7 @@ sqlite3 ~/Library/Application\ Support/com.apple.TCC/TCC.db \
 - **Mac Catalyst** (UIKit) for HomeKit framework access
 - **AppKit** (via macOSBridge bundle) for native menu bar
 - **[Swift Argument Parser](https://github.com/apple/swift-argument-parser)** for CLI
-- **[Swift MCP SDK](https://github.com/modelcontextprotocol/swift-sdk)** for stdio MCP, with a **[Node.js fallback](https://github.com/modelcontextprotocol/typescript-sdk)** for legacy configurations
+- **[Swift MCP SDK](https://github.com/modelcontextprotocol/swift-sdk)** for stdio MCP
 - **XcodeGen** for Xcode project generation
 - **GCD** + Unix domain sockets for CLI/MCP communication
 

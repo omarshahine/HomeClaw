@@ -4,7 +4,7 @@ set -euo pipefail
 # HomeClaw — Build & Install Script
 # Builds the unified Mac Catalyst app via XcodeGen + xcodebuild.
 # The app includes HomeKit access, socket server, macOSBridge menu bar,
-# CLI tool, MCP server, and OpenClaw plugin.
+# CLI with Swift MCP and OpenClaw plugin.
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="HomeClaw"
@@ -178,7 +178,7 @@ if [[ "$BUILD_CONFIG" == "debug" ]]; then
     XCODE_CONFIG="Debug"
 fi
 
-TOTAL_STEPS=4
+TOTAL_STEPS=3
 CURRENT_STEP=0
 next_step() { CURRENT_STEP=$((CURRENT_STEP + 1)); }
 
@@ -221,15 +221,7 @@ else
     step_fail "xcodegen failed"
 fi
 
-# Phase 2: Build MCP server
-next_step
-step "$CURRENT_STEP" "$TOTAL_STEPS" "Building MCP server"
-if command -v node &>/dev/null && [[ -f "$PROJECT_ROOT/mcp-server/build.mjs" ]]; then
-    npm run --prefix "$PROJECT_ROOT" build:mcp 2>/dev/null || true
-fi
-step_done
-
-# Phase 3: Build Catalyst app
+# Phase 2: Build Catalyst app
 next_step
 step "$CURRENT_STEP" "$TOTAL_STEPS" "Building HomeClaw (Catalyst)"
 
@@ -268,7 +260,7 @@ else
     exit 1
 fi
 
-# Phase 4: Locate built app
+# Phase 3: Locate built app
 next_step
 step "$CURRENT_STEP" "$TOTAL_STEPS" "Verifying build"
 

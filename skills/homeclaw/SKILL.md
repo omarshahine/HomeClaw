@@ -23,7 +23,7 @@ HomeClaw exposes Apple HomeKit accessories via MCP tools. Use the `homekit_*` to
 
 ## MCP Tools
 
-The plugin registers 8 MCP tools.
+The plugin runs `/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli mcp`. It can list all 10 tools before the app starts. Open HomeClaw to run them.
 
 | Tool | Description |
 |------|-------------|
@@ -32,6 +32,7 @@ The plugin registers 8 MCP tools.
 | `homekit_rooms` | List rooms and their accessories |
 | `homekit_scenes` | List, inspect, trigger, or update scenes (rename via `homekit_manage` action `rename_scene`) |
 | `homekit_device_map` | Get LLM-optimized device map with semantic types, aliases, and zone hierarchy |
+| `homekit_manage` | Manage accessories, groups, rooms, zones and scene names |
 | `homekit_events` | Query recent HomeKit events (characteristic changes, scene triggers, control actions) |
 | `homekit_automations` | Manage automations: list, create (inline actions or scene), delete, enable/disable |
 | `homekit_webhook` | Manage webhook configuration: setup, test, reset circuit breaker, status |

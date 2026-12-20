@@ -40,7 +40,7 @@ HomeClaw's release pipeline is `scripts/release.sh`, driving `asc`. Fastlane (Fa
 **How to apply:**
 - Subcommands: `info | status | bump-build | archive | beta | external | metadata | metadata-pull | release | submit | screenshots | frame | upload-screenshots`
 - `beta` stops at TestFlight Internal Testers; `external` sends to External Testers; `release` submits to App Review with automatic release after approval; `submit` enforces the same policy without pushing metadata
-- `prepare` runs `xcodegen generate` + `npm ci` + `npm run build:mcp` (and requires the committed `mcp-server/dist/server.js` to match) before every archive
+- `prepare` runs `xcodegen generate` + `npm ci` before every archive
 - Mac Catalyst archive: destination `generic/platform=macOS,variant=Mac Catalyst`; export is a `.pkg` with manual signing (Apple Distribution + 3rd Party Mac Developer Installer)
 - Marketing version comes from the nearest `v*` git tag with `+build` stripped (Apple rejects 4-component versions)
 - Build number is `CFBundleVersion` in the committed `Resources/Info.plist`; `beta` seeds `.build-number` so project.yml's pre-build script lands on it, and restores the plist afterwards

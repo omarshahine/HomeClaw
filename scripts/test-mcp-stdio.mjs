@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { tools } from '../lib/schemas.js';
+import tools from '../Tests/HomeClawTests/Fixtures/mcp-tools.json' with { type: 'json' };
 
 const command = process.argv[2];
 assert(command, 'Expected a path to homeclaw-cli');
@@ -27,6 +27,15 @@ const listener = createServer(socket => {
     socket.end(JSON.stringify({ success: true, data: message.command === 'mcp_tools' ? tools : status }) + '\n');
   });
 });
+// Before the synthetic listener exists the CLI must serve the full local schema.
+const offline = new Client({ name: 'homeclaw-offline', version: '1' });
+try {
+  await offline.connect(new StdioClientTransport({ command, args: ['mcp', '--test-socket-id', id] }));
+  assert.deepEqual((await offline.listTools()).tools, tools);
+  console.log(`Passed offline tools/list (${tools.length} descriptors)`);
+} finally {
+  await offline.close();
+}
 listener.listen(path);
 await once(listener, 'listening');
 const client = new Client({ name: 'homeclaw-smoke', version: '1' });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,14 +17,17 @@ function copyApp(script, products, projectDir) {
   const contents = join(products, 'HomeClaw.app/Contents');
   mkdirSync(join(contents, 'MacOS'), { recursive: true });
   mkdirSync(join(contents, 'Resources'), { recursive: true });
+  writeFileSync(join(contents, 'Resources/mcp-server.js'), 'stale');
   const result = spawnSync('bash', ['-e', '-c', script], {
     cwd: root, encoding: 'utf8', timeout: 60000,
-    env: { ...process.env, PROJECT_DIR: projectDir, BUILT_PRODUCTS_DIR: products,
+    env: { ...process.env, PROJECT_DIR: projectDir, TARGET_TEMP_DIR: products, BUILT_PRODUCTS_DIR: products,
       PRODUCT_NAME: 'HomeClaw', BUILD_DIR: join(products, 'build'), CONFIGURATION: 'Debug' },
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   const entries = readdirSync(contents, { recursive: true });
+  assert.ok(!entries.includes('Resources/mcp-server.js'));
+  assert.ok(!entries.includes('Resources/openclaw/dist/dist'));
   assert.ok(entries.every(entry => !entry.split(/[\\/]/).includes('node_modules')), 'App copy bundled node_modules');
   return join(contents, 'Resources/openclaw');
 }
@@ -68,6 +71,7 @@ test('packed and app-copied plugins register against the real host SDK without b
   const project = parse(readFileSync(join(root, 'project.yml'), 'utf8'));
   const script = project.targets.HomeClaw.postBuildScripts.find(step => step.name === 'Bundle CLI + Resources')?.script;
   assert.equal(typeof script, 'string');
+  copyApp(script, join(scratch, 'app'), projectDir);
   const destination = copyApp(script, join(scratch, 'app'), projectDir);
 
   const packed = spawnSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', scratch], {

@@ -11,7 +11,7 @@ The compiled implementation is in `Sources/homeclaw/MCP/` (the parent directory)
 It uses SwiftNIO directly, not `mcp-swift-sdk`. Enable **Streamable HTTP MCP** in
 **Settings → Integrations**; the setting is persistent and **off by default**.
 When enabled, the Catalyst app serves `http://127.0.0.1:9090/mcp` and `/healthz`.
-Turning it off stops the listener. Existing Node stdio and Unix-socket clients
+Turning it off stops the listener. Existing Swift stdio and Unix-socket clients
 remain supported independently of this setting.
 
 The active security model is loopback-only binding, fail-closed Host/Origin

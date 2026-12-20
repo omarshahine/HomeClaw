@@ -243,7 +243,7 @@ final class StreamableHTTPHardeningTests: XCTestCase {
         XCTAssertTrue(policy.advertisedTools(from: drifted).isEmpty)
     }
 
-    // MARK: get_accessory freshness contract (parity with lib/freshness.js)
+    // MARK: get_accessory freshness contract
 
     private static var freshRead: [String: Any] { ["succeeded": true, "observed_at": "2026-09-21T10:00:00.123Z"] }
     private static func detail(refreshed: Bool, attempted: Int, succeeded: Int, reachable: Bool = true, reads: [[String: Any]]? = nil) -> [String: Any] {

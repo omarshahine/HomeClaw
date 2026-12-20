@@ -50,7 +50,6 @@ export DEVELOPER_DIR
 
 xcodegen generate
 npm ci
-npm run build:mcp
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/studio-dev-mac.XXXXXXXX")"
 cleanup() {

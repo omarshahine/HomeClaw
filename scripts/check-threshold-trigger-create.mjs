@@ -8,9 +8,10 @@
 // without real accessories. Reverting `createAutomation` to `HMCharacteristicEvent` would
 // therefore leave every test green while the feature silently did nothing, because an
 // equality event on a continuous sensor never fires. This check reads the source instead.
+import { swiftTools } from './check-mcp-schema-parity.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -18,7 +19,6 @@ const managerPath = resolve(root, 'Sources/homeclaw/HomeKit/HomeKitManager.swift
 const socketPath = resolve(root, 'Sources/homeclaw/HomeKit/SocketServer.swift');
 const cliPath = resolve(root, 'Sources/homeclaw-cli/Commands/AutomationsCommand.swift');
 const toolHandlersPath = resolve(root, 'Sources/homeclaw/MCP/ToolHandlers.swift');
-const schemaPath = resolve(root, 'lib/schemas.js');
 
 export async function checkThresholdTriggerCreate() {
   const manager = await readFile(managerPath, 'utf8');
@@ -116,9 +116,9 @@ export async function checkThresholdTriggerCreate() {
 
   // 6. The published schema must offer the fields for create, or a caller is blocked
   //    before our validation can speak.
-  const { tools } = await import(pathToFileURL(schemaPath).href);
+  const tools = await swiftTools();
   const automations = tools.find(tool => tool.name === 'homekit_automations');
-  assert.ok(automations, 'homekit_automations tool missing from lib/schemas.js');
+  assert.ok(automations, 'homekit_automations tool missing from Swift descriptors');
   for (const key of ['threshold_min', 'threshold_max']) {
     const property = automations.inputSchema.properties[key];
     assert.ok(property, `schema is missing '${key}'`);

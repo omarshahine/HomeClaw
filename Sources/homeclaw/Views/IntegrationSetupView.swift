@@ -1,6 +1,16 @@
 import SwiftUI
 import UIKit
 
+enum DesktopMCPConfiguration {
+    static func isUsable(_ entry: [String: Any]?,
+                         isExecutable: (String) -> Bool = FileManager.default.isExecutableFile(atPath:)) -> Bool {
+        guard let command = entry?["command"] as? String,
+              (command as NSString).lastPathComponent == "homeclaw-cli",
+              entry?["args"] as? [String] == ["mcp"] else { return false }
+        return isExecutable(command)
+    }
+}
+
 /// Simplified integration setup screen for the onboarding flow.
 /// Shows cards for Claude Desktop, Claude Code, and OpenClaw
 /// with one-click install or copy actions.
@@ -196,7 +206,8 @@ struct IntegrationSetupView: View {
               let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let servers = config["mcpServers"] as? [String: Any]
         else { return false }
-        return servers[Self.serverName] != nil || servers[Self.legacyServerName] != nil
+        let entry = (servers[Self.serverName] ?? servers[Self.legacyServerName]) as? [String: Any]
+        return DesktopMCPConfiguration.isUsable(entry)
     }
 
     private func checkClaudeCodeInstalled() -> Bool {

@@ -2,7 +2,7 @@ import Foundation
 
 // Included in both the Swift CLI and the Catalyst app.
 enum MCPToolDescriptors {
-    // Generated from lib/schemas.js; reviewed as plain JSON.
+    // Canonical stdio descriptors. Update the reviewed XCTest fixture after editing.
     // Check/regenerate: node scripts/check-mcp-schema-parity.mjs [--write]
     static let allToolsJSON: Data = Data(#"""
     [

@@ -2,21 +2,18 @@
   "name": "homeclaw",
   "version": "1.0.19",
   "private": true,
-  "description": "HomeClaw — MCP server and CLI for HomeKit smart home control",
+  "description": "HomeClaw \u2014 MCP server and CLI for HomeKit smart home control",
   "type": "module",
   "workspaces": [
-    "openclaw",
-    "mcp-server"
+    "openclaw"
   ],
   "scripts": {
-    "build:mcp": "node mcp-server/build.mjs",
-    "test:mcp": "node --test mcp-server/tests/*.test.js",
     "build:swift": "swift build",
-    "build": "npm run build:swift && npm run build:mcp",
+    "build": "npm run build:swift && npm run build --workspace=openclaw",
     "postinstall": "node scripts/patch-openclaw-minimatch.mjs"
   },
   "devDependencies": {
-    "esbuild": "^0.28.1",
+    "@modelcontextprotocol/sdk": "^1.32.0",
     "npm": "file:vendor/npm-12.2.3-security.20261206.tgz",
     "yaml": "2.9.1"
   },

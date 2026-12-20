@@ -1,21 +1,21 @@
 #!/usr/bin/env node
 // Guards the write path for automation-condition comparisons.
 //
-// The unit tests cover the operator vocabulary and the CLI/app/Node contracts, but the
+// The unit tests cover the operator vocabulary and the CLI/app/MCP contracts, but the
 // last step — handing a comparison to HMEventTrigger — cannot be unit tested: HMCharacteristic
 // cannot be constructed in a test, and the app target only builds under the Catalyst job.
 // Reverting either call site to a hardcoded `relatedBy: .equalTo` would therefore leave
 // every test green while the feature silently did nothing. This check reads the source
 // instead, so that regression fails CI.
+import { swiftTools } from './check-mcp-schema-parity.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const managerPath = resolve(root, 'Sources/homeclaw/HomeKit/HomeKitManager.swift');
 const comparisonPath = resolve(root, 'Sources/homeclaw/HomeKit/ConditionComparison.swift');
-const schemaPath = resolve(root, 'lib/schemas.js');
 
 export async function checkConditionOperators() {
   const manager = await readFile(managerPath, 'utf8');
@@ -51,9 +51,9 @@ export async function checkConditionOperators() {
   // 4. The published schema must accept every canonical spelling plus the mnemonics the
   //    description promises — a schema that rejects what the socket accepts fails the
   //    caller before our own validation can speak.
-  const { tools } = await import(pathToFileURL(schemaPath).href);
+  const tools = await swiftTools();
   const automations = tools.find(tool => tool.name === 'homekit_automations');
-  assert.ok(automations, 'homekit_automations tool missing from lib/schemas.js');
+  assert.ok(automations, 'homekit_automations tool missing from Swift descriptors');
   const allowed = automations.inputSchema.properties.condition.properties.operator.enum;
   for (const spelling of [...cases, 'eq', 'ne', 'lt', 'lte', 'gt', 'gte']) {
     assert.ok(allowed.includes(spelling), `schema operator enum should accept '${spelling}'`);

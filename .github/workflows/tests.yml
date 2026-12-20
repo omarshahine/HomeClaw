@@ -75,12 +75,6 @@ jobs:
       - name: Verify threshold trigger create wiring
         run: node scripts/check-threshold-trigger-create.mjs
 
-      - name: Build MCP server
-        run: npm run build:mcp
-
-      - name: Test MCP freshness contract
-        run: npm run test:mcp
-
   catalyst:
     name: Catalyst App
     if: github.event_name == 'pull_request'
@@ -215,7 +209,6 @@ jobs:
                 - package.json:.version
                 - openclaw/package.json:.version
                 - openclaw/openclaw.plugin.json:.version
-                - mcp-server/package.json:.version
                 - .claude-plugin/plugin.json:.version
                 - .claude-plugin/marketplace.json:.plugins[0].version
 
