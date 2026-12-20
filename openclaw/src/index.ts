@@ -331,9 +331,9 @@ export const TOOLS: ToolDef[] = [
 			),
 		}),
 		buildArgs: (params) => {
-			const args = ['rename-scene', String(params.scene), String(params.new_name)];
+			const args = ['rename-scene'];
 			optionalFlag(args, '--dry-run', params.dry_run);
-			args.push('--json');
+			args.push('--json', '--', String(params.scene), String(params.new_name));
 			return args;
 		},
 	},

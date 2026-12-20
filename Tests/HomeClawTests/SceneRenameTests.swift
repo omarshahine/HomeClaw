@@ -200,6 +200,32 @@ final class SceneRenameTests: XCTestCase {
 
     // MARK: - Demo mode
 
+    func testDemoRenameUpdatesPrimaryAndAdditionalSceneLinks() async throws {
+        DemoFixtures.resetState()
+        defer { DemoFixtures.resetState() }
+        let scene = try XCTUnwrap(DemoFixtures.scenes.first)
+        let otherScene = try XCTUnwrap(DemoFixtures.scenes.dropFirst().first)
+        for (name, target) in [("Primary link", scene.name), ("Additional link", otherScene.name)] {
+            _ = DemoFixtures.createTimeAutomation(
+                name: name, time: "08:00", sceneName: target, actions: nil,
+                conditions: [], timeAfter: [], timeBefore: [], weekdays: [],
+                weekdaysAutoFilled: false, durationSeconds: nil, dryRun: false
+            )
+        }
+        _ = try DemoFixtures.updateAutomation(
+            id: "Additional link", addScenes: [scene.name], removeScenes: [], dryRun: false
+        )
+        let newName = "Renamed \(scene.name)"
+        _ = try await DemoFixtures.renameScene(id: scene.id, newName: newName, dryRun: true)
+        XCTAssertEqual(DemoFixtures.automations[0].sceneName, scene.name)
+        XCTAssertTrue(DemoFixtures.automations[1].extraSceneNames.contains(scene.name))
+
+        _ = try await DemoFixtures.renameScene(id: scene.id, newName: newName, dryRun: false)
+        XCTAssertEqual(DemoFixtures.automations[0].attachedSceneNames, [newName])
+        XCTAssertEqual(DemoFixtures.automations[1].sceneName, otherScene.name)
+        XCTAssertEqual(Set(DemoFixtures.automations[1].attachedSceneNames), Set([otherScene.name, newName]))
+    }
+
     func testDemoRenameKeepsTheIDAndAppliesTheRules() async throws {
         DemoFixtures.resetState()
         defer { DemoFixtures.resetState() }

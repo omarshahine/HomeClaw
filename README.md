@@ -916,7 +916,7 @@ openclaw gateway restart
 
 ### Enabling Control Tools
 
-The plugin registers 20 agent tools. The read-only ones (`homekit_status`, `homekit_device_map`, `homekit_list`, `homekit_get`, `homekit_search`, `homekit_scenes`, `homekit_get_scene`, `homekit_events`, `homekit_groups`, `homekit_automations_list`, `homekit_automations_get`) are on by default, including under the `coding` and `messaging` tool profiles.
+The plugin registers 22 agent tools. The read-only ones (`homekit_status`, `homekit_device_map`, `homekit_list`, `homekit_get`, `homekit_get_lock_state`, `homekit_search`, `homekit_scenes`, `homekit_get_scene`, `homekit_events`, `homekit_groups`, `homekit_automations_list`, `homekit_automations_get`) are on by default, including under the `coding` and `messaging` tool profiles.
 
 The ten tools that can change your home (`homekit_set`, `homekit_trigger`, `homekit_import_scene`, `homekit_delete_scene`, `homekit_rename_scene`, `homekit_rename`, `homekit_set_display_as`, `homekit_manage_group`, `homekit_automations_create`, `homekit_automations_migrate_actions`) are **optional**: OpenClaw hides them until you opt in. To allow all HomeClaw tools, add the plugin id to `tools.alsoAllow` in your OpenClaw config:
 

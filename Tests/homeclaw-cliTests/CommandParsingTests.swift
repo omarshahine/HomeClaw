@@ -476,6 +476,12 @@ struct StructureCommandParsingTests {
         #expect(plain.home == nil)
         #expect(plain.dryRun == false)
         #expect(plain.json == false)
+
+        let escaped = try RenameScene.parse(["--dry-run", "--json", "--", "-Movie Time", "-Movie Night"])
+        #expect(escaped.scene == "-Movie Time")
+        #expect(escaped.newName == "-Movie Night")
+        #expect(escaped.dryRun)
+        #expect(escaped.json)
     }
 
     @Test("rename-scene requires both positionals")

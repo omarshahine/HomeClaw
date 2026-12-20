@@ -425,6 +425,15 @@ enum DemoFixtures {
         ) { scene in
             guard let idx = scenes.firstIndex(where: { $0.id == scene.id }) else { return }
             scenes[idx].name = newName
+            for automationIndex in automations.indices {
+                if let name = automations[automationIndex].sceneName,
+                   name.localizedCaseInsensitiveCompare(scene.name) == .orderedSame {
+                    automations[automationIndex].sceneName = newName
+                }
+                automations[automationIndex].extraSceneNames = automations[automationIndex].extraSceneNames.map {
+                    $0 == scene.name ? newName : $0
+                }
+            }
         }
     }
 
