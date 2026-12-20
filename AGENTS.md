@@ -207,7 +207,7 @@ Xcode automatic signing creates the required provisioning profile for the develo
 
 ## MCP Tools
 
-Configure stdio clients to run `/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli mcp`. The CLI relays MCP tools to the running app over the Unix socket. The CLI and app share `Sources/homeclaw-cli/MCPToolDescriptors.swift`. Tool discovery works before the app starts.
+Configure stdio clients to run `/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli mcp`. The CLI relays MCP tools to the running app over the Unix socket. The CLI and app share `Sources/homeclaw-cli/MCPToolDescriptors.swift`. Tool discovery works before the app starts. The Claude Code plugin uses `scripts/claude-mcp.sh` to check for the migration preview guard before handing stdin to the Swift CLI. Desktop config upgrades use `DesktopMCPConfiguration`.
 
 ## Automations (Button Programming)
 

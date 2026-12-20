@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -39,9 +41,33 @@ test('parity tests never invoke the live HomeKit dispatcher', async () => {
     'Parity transports must receive an explicit non-actuating registry');
 });
 
-test('Claude Code launches the bundled Swift server directly', async () => {
+test('Claude Code only hands stdio to a guarded Swift CLI', async t => {
   const manifest = JSON.parse(await readFile(new URL('../.claude-plugin/plugin.json', import.meta.url), 'utf8'));
-  assert.deepEqual(manifest.mcpServers.homekit, {
-    type: 'stdio', command: '/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli', args: ['mcp'],
-  });
+  const { command, args } = manifest.mcpServers.homekit;
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const dir = await mkdtemp(join(tmpdir(), 'homeclaw plugin '));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cli = join(dir, 'homeclaw-cli');
+  await writeFile(cli, `#!/bin/sh
+if [ "$*" = "mcp --relay-capabilities" ]; then
+  if read -r line; then exit 5; fi
+  echo "$CAPABILITIES"
+  exit "$STATUS"
+fi
+echo "started $*"
+cat
+`, { mode: 0o700 });
+  const run = (capabilities, status = 0) => spawnSync(command,
+    args.map(arg => arg.replace('${CLAUDE_PLUGIN_ROOT}', root)), {
+      env: { ...process.env, HOMECLAW_CLI: cli, CAPABILITIES: capabilities, STATUS: String(status) },
+      encoding: 'utf8', input: 'initialize\n', timeout: 3000,
+    });
+  for (const result of [run('', 1), run(''), run('no-migration-preview-guard'), run('migration-preview-guard', 1)]) {
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /update HomeClaw/);
+  }
+  const result = run('migration-preview-guard');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, 'started mcp\ninitialize\n');
 });

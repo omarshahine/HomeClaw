@@ -75,7 +75,7 @@ mcp_servers:
     connect_timeout: 30
 ```
 
-Claude Code and Claude Desktop run `homeclaw-cli mcp` directly. The Swift CLI can list all 10 tools before HomeClaw starts. Open HomeClaw to execute a tool.
+Claude Code and Claude Desktop use `homeclaw-cli mcp`. The Swift CLI can list all 10 tools before HomeClaw starts. Open HomeClaw to execute a tool.
 
 For OpenClaw’s MCP registry, run the following command. The native OpenClaw plugin
 also offers 22 individual CLI tools, including file import and optional write tools.
@@ -225,7 +225,20 @@ Any MCP client that supports stdio can run `homeclaw-cli mcp`. Keep HomeClaw run
 }
 ```
 
-The CLI is bundled inside the app and runs without Node.js. Settings > Integrations can install or copy this configuration with your app’s actual path. If your configuration still launches Node, click **Reinstall** under Claude Desktop and restart the client. For other clients, replace the old command and arguments with the entry above.
+The CLI is bundled inside the app and runs without Node.js. Settings > Integrations can install or copy this configuration with your app’s actual path.
+
+### Upgrading from the Node server
+
+Launch the updated HomeClaw once, then restart Claude Desktop. HomeClaw recognizes
+the old `node …/HomeClaw.app/Contents/Resources/mcp-server.js` command under
+`homeclaw` or `homekit-bridge`. It backs up the original file next to
+`claude_desktop_config.json` as `claude_desktop_config.json.homeclaw-<id>.bak`
+and updates only those entries to use the current app’s CLI. Keep the backup
+private because it may contain settings for other servers.
+
+If you customized the command, choose **Repair** during setup or **Settings >
+Integrations > Claude Desktop > Reinstall**. For other MCP clients, replace the
+old command and arguments with the entry above.
 
 ## CLI
 
@@ -828,6 +841,12 @@ The TUI works over SSH (no AppKit assumptions), runs against the same Unix socke
 ## Using with Claude Code
 
 HomeClaw integrates with [Claude Code](https://docs.anthropic.com/en/docs/claude-code) as a **plugin** that provides MCP tools and a HomeKit skill for richer natural language understanding.
+
+Update HomeClaw before installing the plugin. Builds through 211 have no Swift
+MCP command. Build 212 lacks the migration preview guard. The plugin checks for
+`migration-preview-guard` before it connects and refuses older builds. It looks in
+`/Applications`, then `~/Applications`, then `PATH`. For a custom location, set
+`HOMECLAW_CLI` to the absolute path of the trusted CLI in Claude Code’s environment.
 
 ### Installing the Plugin
 

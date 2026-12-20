@@ -1,22 +1,13 @@
 import SwiftUI
 import UIKit
 
-enum DesktopMCPConfiguration {
-    static func isUsable(_ entry: [String: Any]?,
-                         isExecutable: (String) -> Bool = FileManager.default.isExecutableFile(atPath:)) -> Bool {
-        guard let command = entry?["command"] as? String,
-              (command as NSString).lastPathComponent == "homeclaw-cli",
-              entry?["args"] as? [String] == ["mcp"] else { return false }
-        return isExecutable(command)
-    }
-}
-
 /// Simplified integration setup screen for the onboarding flow.
 /// Shows cards for Claude Desktop, Claude Code, and OpenClaw
 /// with one-click install or copy actions.
 struct IntegrationSetupView: View {
     let onContinue: () -> Void
 
+    @State private var desktopNeedsRepair = false
     @State private var claudeDesktopInstalled = false
     @State private var claudeCodeInstalled = false
     @State private var openClawInstalled = false
@@ -26,8 +17,8 @@ struct IntegrationSetupView: View {
 
     // MARK: - Constants
 
-    private static let serverName = "homeclaw"
-    private static let legacyServerName = "homekit-bridge"
+    private static let serverName = DesktopMCPConfiguration.serverName
+    private static let legacyServerName = DesktopMCPConfiguration.legacyName
     private static let pluginPrefix = "homeclaw@"
     private static let legacyPluginPrefix = "homekit-bridge@"
     private static let githubRepo = "omarshahine/HomeClaw"
@@ -41,14 +32,8 @@ struct IntegrationSetupView: View {
         #endif
     }
 
-    private static var bundledCLIPath: String {
-        Bundle.main.bundlePath + "/Contents/MacOS/homeclaw-cli"
-    }
-
-    private static var claudeDesktopConfigPath: String {
-        AppConfig.realHomeDirectory
-            + "/Library/Application Support/Claude/claude_desktop_config.json"
-    }
+    private static let bundledCLIPath = DesktopMCPConfiguration.cliPath
+    private static let claudeDesktopConfigPath = DesktopMCPConfiguration.configPath
 
     private static var claudeCodeSettingsPath: String {
         AppConfig.realHomeDirectory + "/.claude/settings.json"
@@ -63,6 +48,15 @@ struct IntegrationSetupView: View {
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
             ? path : nil
+    }
+
+    private var desktopSubtitle: String {
+        guard Self.bundledCLIAvailable else { return "HomeClaw CLI missing" }
+        if desktopNeedsRepair { return "Repair the Claude Desktop connection to use the Swift CLI." }
+        if claudeDesktopInstalled && DesktopMCPConfiguration.migratedAtLaunch {
+            return "Updated to Swift MCP. Backup saved. Restart Claude Desktop."
+        }
+        return claudeDesktopInstalled ? "MCP server installed" : "One-click MCP config install"
     }
 
     // MARK: - Body
@@ -86,9 +80,8 @@ struct IntegrationSetupView: View {
                 integrationCard(
                     icon: "bubble.left.and.bubble.right.fill",
                     title: "Claude Desktop",
-                    subtitle: Self.bundledCLIAvailable
-                        ? (claudeDesktopInstalled ? "MCP server installed" : "One-click MCP config install")
-                        : "HomeClaw CLI missing",
+                    subtitle: desktopSubtitle,
+                    buttonTitle: desktopNeedsRepair ? "Repair" : "Set Up",
                     isInstalled: claudeDesktopInstalled,
                     isAvailable: Self.bundledCLIAvailable
                 ) {
@@ -154,6 +147,7 @@ struct IntegrationSetupView: View {
         icon: String,
         title: String,
         subtitle: String,
+        buttonTitle: String = "Set Up",
         isInstalled: Bool,
         isAvailable: Bool,
         action: @escaping () -> Void
@@ -179,7 +173,7 @@ struct IntegrationSetupView: View {
                     .foregroundStyle(.green)
                     .font(.title3)
             } else if isAvailable {
-                Button("Set Up") {
+                Button(buttonTitle) {
                     action()
                 }
                 .buttonStyle(.bordered)
@@ -207,7 +201,9 @@ struct IntegrationSetupView: View {
               let servers = config["mcpServers"] as? [String: Any]
         else { return false }
         let entry = (servers[Self.serverName] ?? servers[Self.legacyServerName]) as? [String: Any]
-        return DesktopMCPConfiguration.isUsable(entry)
+        let installed = DesktopMCPConfiguration.isUsable(entry)
+        desktopNeedsRepair = entry != nil && !installed
+        return installed
     }
 
     private func checkClaudeCodeInstalled() -> Bool {
@@ -245,18 +241,10 @@ struct IntegrationSetupView: View {
             return
         }
 
-        let entry: [String: Any] = [
-            "command": Self.bundledCLIPath,
-            "args": ["mcp"],
-        ]
-
         do {
-            var config = readConfig(at: Self.claudeDesktopConfigPath) ?? [:]
-            var servers = config["mcpServers"] as? [String: Any] ?? [:]
-            servers.removeValue(forKey: Self.legacyServerName)
-            servers[Self.serverName] = entry
-            config["mcpServers"] = servers
-            try writeConfig(config, to: Self.claudeDesktopConfigPath)
+            try DesktopMCPConfiguration.update(
+                at: URL(fileURLWithPath: Self.claudeDesktopConfigPath), cli: Self.bundledCLIPath, migrationOnly: false)
+            desktopNeedsRepair = false
             claudeDesktopInstalled = true
             showFeedback("Claude Desktop configured — restart Claude Desktop to connect", isError: false)
         } catch {
@@ -312,19 +300,6 @@ struct IntegrationSetupView: View {
     private func openClawCLIPath() -> String? {
         ["/usr/local/bin/openclaw", "/opt/homebrew/bin/openclaw"]
             .first(where: { FileManager.default.fileExists(atPath: $0) })
-    }
-
-    private func readConfig(at path: String) -> [String: Any]? {
-        guard let data = FileManager.default.contents(atPath: path) else { return nil }
-        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-    }
-
-    private func writeConfig(_ config: [String: Any], to path: String) throws {
-        let dir = (path as NSString).deletingLastPathComponent
-        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let data = try JSONSerialization.data(
-            withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: URL(fileURLWithPath: path))
     }
 
     @discardableResult

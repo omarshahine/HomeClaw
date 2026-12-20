@@ -241,6 +241,10 @@ class HomeClawApp: UIResponder, UIApplicationDelegate, Mac2iOS {
         }
         #endif
 
+        if !HomeKitManager.isDemoMode {
+            DesktopMCPConfiguration.migrateAtLaunch()
+        }
+
         // Opt out of App Nap for the lifetime of the process so the control socket
         // and menu-data pipeline keep running on headless/idle Macs. `.allowing`
         // idle system sleep keeps normal Mac sleep behavior intact.

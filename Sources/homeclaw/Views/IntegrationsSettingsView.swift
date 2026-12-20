@@ -72,9 +72,9 @@ struct IntegrationsSettingsView: View {
 
     // MARK: - Constants & Paths
 
-    private static let serverName = "homeclaw"
+    private static let serverName = DesktopMCPConfiguration.serverName
     /// Legacy server name from when the app was called "HomeKit Bridge".
-    private static let legacyServerName = "homekit-bridge"
+    private static let legacyServerName = DesktopMCPConfiguration.legacyName
     private static let pluginPrefix = "homeclaw@"
     private static let legacyPluginPrefix = "homekit-bridge@"
     private static let githubRepo = "omarshahine/HomeClaw"
@@ -92,14 +92,8 @@ struct IntegrationsSettingsView: View {
         homebrewBinDir + "/homeclaw-cli"
     }
 
-    private static var bundledCLIPath: String {
-        Bundle.main.bundlePath + "/Contents/MacOS/homeclaw-cli"
-    }
-
-    private static var claudeDesktopConfigPath: String {
-        AppConfig.realHomeDirectory
-            + "/Library/Application Support/Claude/claude_desktop_config.json"
-    }
+    private static let bundledCLIPath = DesktopMCPConfiguration.cliPath
+    private static let claudeDesktopConfigPath = DesktopMCPConfiguration.configPath
 
     private static var claudeCodeSettingsPath: String {
         AppConfig.realHomeDirectory + "/.claude/settings.json"
@@ -248,6 +242,9 @@ struct IntegrationsSettingsView: View {
                 Text("The HomeClaw CLI is missing from the app bundle.")
                     .font(.caption)
                     .foregroundStyle(.orange)
+            } else if claudeDesktopStatus == .installed && DesktopMCPConfiguration.migratedAtLaunch {
+                Text("Updated to Swift MCP. Backup saved next to the config. Restart Claude Desktop.")
+                    .font(.caption)
             } else if claudeDesktopStatus == .needsReinstall {
                 Text("Reinstall to use the bundled HomeClaw CLI.")
                     .font(.caption)
@@ -572,15 +569,11 @@ struct IntegrationsSettingsView: View {
             return
         }
 
-        let entry: [String: Any] = [
-            "command": Self.bundledCLIPath,
-            "args": ["mcp"],
-        ]
-
         do {
-            try upsertMCPServer(entry: entry, in: Self.claudeDesktopConfigPath)
+            try DesktopMCPConfiguration.update(
+                at: URL(fileURLWithPath: Self.claudeDesktopConfigPath), cli: Self.bundledCLIPath, migrationOnly: false)
             claudeDesktopStatus = .installed
-            showStatus("Claude Desktop integration installed", isError: false)
+            showStatus("Restart Claude Desktop to use the updated integration.", isError: false)
             AppLogger.app.info("Installed MCP config for Claude Desktop")
         } catch {
             showStatus("Failed: \(error.localizedDescription)", isError: true)
@@ -720,16 +713,6 @@ struct IntegrationsSettingsView: View {
         let data = try JSONSerialization.data(
             withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: URL(fileURLWithPath: path))
-    }
-
-    private func upsertMCPServer(entry: [String: Any], in configPath: String) throws {
-        var config = readConfig(at: configPath) ?? [:]
-        var servers = config["mcpServers"] as? [String: Any] ?? [:]
-        // Remove legacy entry if present
-        servers.removeValue(forKey: Self.legacyServerName)
-        servers[Self.serverName] = entry
-        config["mcpServers"] = servers
-        try writeConfig(config, to: configPath)
     }
 
     // MARK: - Helpers

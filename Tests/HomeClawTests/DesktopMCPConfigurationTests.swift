@@ -1,0 +1,78 @@
+import XCTest
+@testable import HomeClaw
+
+final class DesktopMCPConfigurationTests: XCTestCase {
+    private let cli = "/Custom Apps/HomeClaw.app/Contents/MacOS/homeclaw-cli"
+    private let script = "/Applications/HomeClaw.app/Contents/Resources/mcp-server.js"
+
+    private func fixture() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: dir) }
+        return dir.appendingPathComponent("claude_desktop_config.json")
+    }
+
+    private func migrate(_ url: URL) throws -> Bool {
+        try DesktopMCPConfiguration.update(at: url, cli: cli, migrationOnly: true) { $0 == self.cli }
+    }
+
+    func testMigratesOnlyRecognizedEntryAndBacksUpOnce() throws {
+        for key in ["homeclaw", "homekit-bridge"] {
+            let url = try fixture()
+            let original: [String: Any] = ["command": key == "homeclaw" ? "node" : "/opt/homebrew/bin/node",
+                                            "args": [script], "env": ["EXAMPLE": "kept"]]
+            let input: [String: Any] = ["theme": "dark", "mcpServers": [key: original, "other": original]]
+            let bytes = try JSONSerialization.data(withJSONObject: input)
+            try bytes.write(to: url)
+            XCTAssertTrue(try migrate(url))
+            let updated = try Data(contentsOf: url)
+            var expected = original
+            expected["command"] = cli
+            expected["args"] = ["mcp"]
+            XCTAssertEqual(try JSONSerialization.jsonObject(with: updated) as? NSDictionary,
+                           ["theme": "dark", "mcpServers": [key: expected, "other": original]] as NSDictionary)
+            XCTAssertFalse(try migrate(url))
+            XCTAssertEqual(try Data(contentsOf: url), updated)
+            let backups = try FileManager.default.contentsOfDirectory(
+                at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil).filter { $0.pathExtension == "bak" }
+            XCTAssertEqual(backups.count, 1)
+            XCTAssertEqual(try Data(contentsOf: XCTUnwrap(backups.first)), bytes)
+        }
+    }
+
+    func testSkipsMissingCustomAndAlreadyNativeConfigurations() throws {
+        let url = try fixture()
+        XCTAssertFalse(try migrate(url))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        for (command, args) in [("node", ["/custom/mcp-server.js"]), ("node", [script, "--extra"]),
+                                ("wrapper", [script]), (cli, ["mcp"])] {
+            let entry: [String: Any] = ["command": command, "args": args]
+            let bytes = try JSONSerialization.data(withJSONObject: ["mcpServers": ["homeclaw": entry]])
+            try bytes.write(to: url)
+            XCTAssertFalse(try migrate(url))
+            XCTAssertEqual(try Data(contentsOf: url), bytes)
+        }
+    }
+
+    func testMalformedOrLinkedConfigAndMissingCLIStayUntouched() throws {
+        let url = try fixture()
+        for text in ["{", "[]", #"{"mcpServers":false}"#] {
+            let bytes = Data(text.utf8)
+            try bytes.write(to: url)
+            XCTAssertThrowsError(try migrate(url))
+            XCTAssertThrowsError(try DesktopMCPConfiguration.update(at: url, cli: cli, migrationOnly: false) { _ in true })
+            XCTAssertEqual(try Data(contentsOf: url), bytes)
+        }
+        let linked = url.appendingPathExtension("link")
+        try FileManager.default.createSymbolicLink(at: linked, withDestinationURL: url)
+        XCTAssertThrowsError(try migrate(linked))
+        XCTAssertThrowsError(try DesktopMCPConfiguration.update(at: url, cli: cli, migrationOnly: true) { _ in false })
+    }
+
+    func testBareCLIUsesConfiguredPath() {
+        let entry: [String: Any] = ["command": "homeclaw-cli", "args": ["mcp"],
+                                    "env": ["PATH": "/usr/bin:/Custom Apps/bin"]]
+        XCTAssertTrue(DesktopMCPConfiguration.isUsable(entry) { $0 == "/Custom Apps/bin/homeclaw-cli" })
+        XCTAssertFalse(DesktopMCPConfiguration.isUsable(entry) { $0 == "homeclaw-cli" })
+    }
+}

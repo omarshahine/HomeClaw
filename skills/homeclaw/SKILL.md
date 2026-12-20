@@ -23,7 +23,7 @@ HomeClaw exposes Apple HomeKit accessories via MCP tools. Use the `homekit_*` to
 
 ## MCP Tools
 
-The plugin runs `/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli mcp`. It can list all 10 tools before the app starts. Open HomeClaw to run them.
+The plugin runs `homeclaw-cli mcp` after checking for the migration preview guard. Update HomeClaw if you have build 212 or earlier. Set `HOMECLAW_CLI` to the bundled CLI path for a custom install. It can list all 10 tools before the app starts. Open HomeClaw to run them.
 
 | Tool | Description |
 |------|-------------|
