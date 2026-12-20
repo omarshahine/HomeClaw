@@ -348,7 +348,7 @@ Some thermostats appear in HomeKit as heater cooler services. Use the characteri
 
 To set the mode with `action: "control"`, write `auto`, `heat`, or `cool` to
 `target_heater_cooler_state`. Heater coolers have no `off` mode. Write
-`active=false` to turn the device off.
+`0` to `active` to turn the device off.
 
 ### Lock
 | Characteristic | Type | Range | Writable |
@@ -366,7 +366,7 @@ To set the mode with `action: "control"`, write `auto`, `heat`, or `cool` to
 ### Fan
 | Characteristic | Type | Range | Writable |
 |---------------|------|-------|----------|
-| `active` | boolean | true/false | Yes |
+| `active` | enum | 0=inactive, 1=active | Yes |
 | `rotation_speed` | float | 0-100 | Yes |
 | `rotation_direction` | enum | 0=clockwise, 1=counter | Yes |
 | `swing_mode` | enum | 0=disabled, 1=enabled | Yes |
