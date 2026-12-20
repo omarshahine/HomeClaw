@@ -1,5 +1,3 @@
-New
-- Arrival and departure automations: the new automations create-presence command, and the create_presence MCP tool, create Home automations that run when people arrive or leave. For example: when anyone arrives home, turn off Vacation mode. Choose anyone in the home or only you, pick the first arrival or the last departure, add conditions, a time window and days, and preview with --dry-run.
-
-Improved
-- Clear messages when the Home's location or people settings stop an arrival or departure automation from being created.
+Rename existing scenes in place.
+Matter heater-cooler thermostats now show named controls for their modes and settings.
+The MCP server now runs directly in Swift without Node.js. Existing Claude Desktop setups continue to work.

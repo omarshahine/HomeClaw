@@ -1,6 +1,6 @@
 {
   "name": "homeclaw",
-  "version": "1.0.19",
+  "version": "1.0.20",
   "private": true,
   "description": "HomeClaw - MCP server and CLI for HomeKit smart home control",
   "type": "module",
