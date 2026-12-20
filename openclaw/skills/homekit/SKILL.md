@@ -89,6 +89,10 @@ homeclaw-cli import-scene scene.json              # Create scene from JSON
 echo '{"name": "...", "actions": [...]}' | homeclaw-cli import-scene -   # Read JSON from stdin (works from any directory, sandbox-safe)
 homeclaw-cli delete-scene "<name-or-uuid>" --dry-run   # Preview deletion
 homeclaw-cli delete-scene "<name-or-uuid>"             # Delete a scene
+homeclaw-cli rename-scene "<name-or-uuid>" "<new-name>" --dry-run  # Preview a rename
+homeclaw-cli rename-scene "<name-or-uuid>" "<new-name>"            # Rename in place (UUID kept, automations keep working)
+# rename-scene refuses: a name matching several scenes (pass the UUID), hidden automation-owned sets,
+# the current name, and a name any other scene uses, automation-owned ones included
 
 # Room assignment — supports UUID for duplicate names
 homeclaw-cli assign-rooms rooms.json --dry-run    # Preview room assignments

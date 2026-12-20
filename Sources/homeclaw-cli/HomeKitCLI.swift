@@ -17,6 +17,7 @@ struct HomeKitCLI: ParsableCommand {
             DeleteScene.self,
             ImportScene.self,
             UpdateScene.self,
+            RenameScene.self,
             AssignRooms.self,
             Rename.self,
             SetDisplayAs.self,
