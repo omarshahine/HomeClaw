@@ -284,6 +284,7 @@ final class MCPSocketRelayTests: XCTestCase {
         let actions = [
             ("create_room", "name"), ("create_zone", "name"), ("create_group", "name"),
             ("rename", "new_name"), ("rename_room", "new_name"), ("rename_group", "new_name"),
+            ("rename_scene", "new_name"),
         ]
         for (action, field) in actions {
             let arguments: [String: Any] = [

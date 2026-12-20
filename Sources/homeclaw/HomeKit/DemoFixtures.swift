@@ -413,6 +413,30 @@ enum DemoFixtures {
         ]
     }
 
+    /// Mirrors `HomeKitManager.renameScene` through the same `SceneRename.rename`
+    /// decision. Demo scenes are all visible. Throws `sceneNotFound` when no
+    /// scene matches.
+    @MainActor
+    static func renameScene(id: String, newName: String, dryRun: Bool) async throws -> [String: Any] {
+        try await SceneRename.rename(
+            id, to: newName, among: scenes,
+            name: { $0.name }, id: { $0.id }, hidden: { _ in false },
+            homeName: homeName, dryRun: dryRun
+        ) { scene in
+            guard let idx = scenes.firstIndex(where: { $0.id == scene.id }) else { return }
+            scenes[idx].name = newName
+            for automationIndex in automations.indices {
+                if let name = automations[automationIndex].sceneName,
+                   name.localizedCaseInsensitiveCompare(scene.name) == .orderedSame {
+                    automations[automationIndex].sceneName = newName
+                }
+                automations[automationIndex].extraSceneNames = automations[automationIndex].extraSceneNames.map {
+                    $0.localizedCaseInsensitiveCompare(scene.name) == .orderedSame ? newName : $0
+                }
+            }
+        }
+    }
+
     @MainActor
     static func deleteScene(name: String, dryRun: Bool) -> [String: Any]? {
         guard let idx = scenes.firstIndex(where: { $0.matches(name) }) else { return nil }
