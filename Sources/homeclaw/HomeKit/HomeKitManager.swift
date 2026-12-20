@@ -3136,7 +3136,7 @@ final class HomeKitManager: NSObject, Observable {
             let parsedValue = try Self.resolveActionValue(
                 valueStr, existing: existingValues[characteristic.uniqueIdentifier],
                 type: characteristic.characteristicType, property: property,
-                writable: sceneName == nil || characteristic.properties.contains(HMCharacteristicPropertyWritable),
+                writable: characteristic.properties.contains(HMCharacteristicPropertyWritable),
                 format: characteristic.metadata?.format, validValues: characteristic.metadata?.validValues,
                 minimum: characteristic.metadata?.minimumValue?.doubleValue,
                 maximum: characteristic.metadata?.maximumValue?.doubleValue,

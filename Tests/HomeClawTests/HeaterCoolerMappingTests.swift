@@ -214,6 +214,25 @@ final class HeaterCoolerMappingTests: XCTestCase {
         XCTAssertNil(HomeKitManager.parseActionValue("1.5", property: property))
     }
 
+    @MainActor
+    func testInlineAutomationRejectsNamedAndNumericActionsOnReadOnlyHVACCharacteristic() {
+        let type = HMCharacteristicTypeCurrentHeaterCoolerState
+        let property = CharacteristicMapper.name(for: type)
+        for raw in ["heating", "2"] {
+            XCTAssertEqual(HomeKitManager.parseActionValue(raw, property: property) as? NSNumber, 2)
+            XCTAssertThrowsError(try HomeKitManager.resolveActionValue(
+                raw, existing: nil, type: type, property: property, writable: false,
+                format: HMCharacteristicMetadataFormatUInt8, validValues: nil,
+                rowLabel: "Action 1", accessoryName: "Heater"
+            ), raw) { error in
+                guard case HomeKitManager.ControlError.characteristicNotWritable(let detail) = error else {
+                    return XCTFail("Expected a not-writable error, got \(error)")
+                }
+                XCTAssertEqual(detail, "Action 1: current_heater_cooler_state on Heater")
+            }
+        }
+    }
+
     private func parseState(_ input: String, type: String) -> Int? {
         CharacteristicMapper.parseValue(
             input, format: HMCharacteristicMetadataFormatUInt8, characteristicType: type
