@@ -5,7 +5,7 @@ import { randomInt } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import tools from '../Tests/HomeClawTests/Fixtures/mcp-tools.json' with { type: 'json' };
@@ -54,4 +54,19 @@ try {
 } finally {
   listener.close();
   await client.close();
+}
+
+// Old Claude Desktop configurations pass just the bundled script to Node.
+// Discovery only: the app may be running with a different schema revision.
+if (command.endsWith('.app/Contents/MacOS/homeclaw-cli')) {
+  const shim = resolve(dirname(command), '../Resources/mcp-server.js');
+  const legacy = new Client({ name: 'homeclaw-legacy', version: '1' });
+  try {
+    await legacy.connect(new StdioClientTransport({ command: process.execPath, args: [shim] }), { timeout: 5000 });
+    const list = await legacy.listTools({}, { timeout: 5000 });
+    assert.deepEqual(list.tools.map(tool => tool.name).sort(), tools.map(tool => tool.name).sort());
+    console.log(`Passed legacy Node launch, initialize and tools/list (${list.tools.length} Swift tools)`);
+  } finally {
+    await legacy.close();
+  }
 }

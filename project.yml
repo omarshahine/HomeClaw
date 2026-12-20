@@ -156,10 +156,8 @@ targets:
             cp "${BUILT_PRODUCTS_DIR}/homeclaw-cli" "${APP}/MacOS/homeclaw-cli"
           fi
 
-          # Incremental builds can still contain the former stdio resource.
-          if [ -f "${APP}/Resources/mcp-server.js" ]; then
-            mv "${APP}/Resources/mcp-server.js" "${TARGET_TEMP_DIR:?}/mcp-server.js" || exit 1
-          fi
+          # Old Claude Desktop entries invoke Node at this exact path.
+          cp "${PROJECT_DIR}/Resources/mcp-server.js" "${APP}/Resources/mcp-server.js" || exit 1
 
           # Copy openclaw plugin files into Contents/Resources/openclaw/
           # The OpenClaw installer (issue #63) requires compiled JS at

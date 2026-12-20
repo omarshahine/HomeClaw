@@ -77,6 +77,7 @@ App bundle layout (after build):
   Contents/MacOS/HomeClaw                # Catalyst app executable
   Contents/MacOS/homeclaw-cli            # Bundled CLI binary
   Contents/Resources/macOSBridge.bundle  # AppKit menu bar plugin
+  Contents/Resources/mcp-server.js       # Legacy Node command forwards stdio to the Swift CLI
   Contents/Resources/openclaw/           # Bundled OpenClaw plugin files
 ```
 
@@ -207,7 +208,7 @@ Xcode automatic signing creates the required provisioning profile for the develo
 
 ## MCP Tools
 
-Configure stdio clients to run `/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli mcp`. The CLI relays MCP tools to the running app over the Unix socket. The CLI and app share `Sources/homeclaw-cli/MCPToolDescriptors.swift`. Tool discovery works before the app starts. The Claude Code plugin uses `scripts/claude-mcp.sh` to check for the migration preview guard before handing stdin to the Swift CLI. Desktop config upgrades use `DesktopMCPConfiguration`.
+Configure stdio clients to run `/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli mcp`. The CLI relays MCP tools to the running app over the Unix socket. The CLI and app share `Sources/homeclaw-cli/MCPToolDescriptors.swift`. Tool discovery works before the app starts. The Claude Code plugin uses `scripts/claude-mcp.sh` to check for the migration preview guard before handing stdin to the Swift CLI. The App Store build shows copyable JSON. Unsandboxed builds use `DesktopMCPConfiguration` for same-bundle upgrades. Keep the dependency-free `Resources/mcp-server.js` launcher for old Desktop configurations.
 
 ## Automations (Button Programming)
 

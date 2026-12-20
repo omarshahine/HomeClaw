@@ -146,7 +146,7 @@ TestFlight builds are signed the same way as App Store builds, so HomeKit works 
 
 Set up your AI integrations:
 
-- **[Claude Desktop](#connecting-an-mcp-client)** -- one-click install from Settings > Integrations, or add the MCP server config manually
+- **[Claude Desktop](#connecting-an-mcp-client)** -- copy the Swift MCP configuration from Settings > Integrations
 - **[Claude Code](#using-with-claude-code)** -- install the plugin from GitHub
 - **[OpenClaw](#using-with-openclaw)** -- one-click install from Settings > Integrations, or set up manually
 
@@ -229,16 +229,22 @@ The CLI is bundled inside the app and runs without Node.js. Settings > Integrati
 
 ### Upgrading from the Node server
 
-Launch the updated HomeClaw once, then restart Claude Desktop. HomeClaw recognizes
-the old `node …/HomeClaw.app/Contents/Resources/mcp-server.js` command under
-`homeclaw` or `homekit-bridge`. It backs up the original file next to
-`claude_desktop_config.json` as `claude_desktop_config.json.homeclaw-<id>.bak`
-and updates only those entries to use the current app’s CLI. Keep the backup
-private because it may contain settings for other servers.
+Existing `node …/HomeClaw.app/Contents/Resources/mcp-server.js` entries still work
+as long as Node is available. That file only starts the adjacent Swift CLI and
+passes through standard input and output. New configurations need no Node runtime.
 
-If you customized the command, choose **Repair** during setup or **Settings >
-Integrations > Claude Desktop > Reinstall**. For other MCP clients, replace the
-old command and arguments with the entry above.
+The Mac App Store sandbox prevents HomeClaw from editing Claude Desktop’s file.
+To switch to Swift directly, open **Settings > Integrations > Claude Desktop >
+Show Config** in HomeClaw. Choose **Copy Config**, then **Settings > Developer >
+Edit Config** in Claude Desktop. For an existing configuration, replace only the
+HomeClaw entry under `mcpServers`. Keep the other servers. Save and restart
+Claude Desktop.
+
+Unsandboxed builds automatically migrate an old Node entry only if it points
+to the launching app. HomeClaw checks `homeclaw` first and checks `homekit-bridge`
+only if `homeclaw` is absent. It saves the original file alongside the config as
+`claude_desktop_config.json.homeclaw-<id>.bak`. Keep that backup private.
+Customized commands can be changed with **Repair** or **Reinstall**.
 
 ## CLI
 
@@ -1049,7 +1055,7 @@ Five configuration tabs accessible from the menu bar:
 | **Devices** | Filter mode (all/allowlist), per-device toggles with category icons and state badges, grouped by room, search, bulk select/deselect |
 | **Event Log** | Enable/disable event logging, configure file rotation (size limit + backup count), view storage stats, purge logs, reveal in Finder |
 | **Webhook** | Configure webhook base URL + bearer token, select which scenes and accessories trigger webhooks with category icons and state badges. Accessories with multiple characteristics (e.g., a sensor with both contact and motion) show individual toggles per characteristic; battery characteristics are excluded. Per-trigger delivery mode (Batched/Immediate). Circuit breaker banners with Reset button, delivery stats, and last HTTP status. Test webhook connectivity from CLI or manage triggers via `homeclaw-cli triggers`. |
-| **Integrations** | One-click install for Claude Desktop, Claude Code plugin detection, OpenClaw gateway setup |
+| **Integrations** | Claude Desktop configuration, Claude Code plugin detection, OpenClaw gateway setup |
 
 ### HomeKit
 
@@ -1069,7 +1075,7 @@ Menu scenes remain visible when their room has no displayed accessories. In **Se
 
 Install and manage connections to AI assistants. The app detects existing configurations and guides you through setup:
 
-- **Claude Desktop** -- one-click setup for the bundled Swift stdio MCP server
+- **Claude Desktop** -- copy the bundled Swift stdio MCP configuration
 - **Claude Code** -- detects the installed plugin (`homeclaw@homeclaw`)
 - **OpenClaw** -- detects plugin configuration on the remote gateway and provides setup instructions
 
@@ -1554,6 +1560,7 @@ App bundle layout (after build):
   Contents/MacOS/HomeClaw              Catalyst app executable
   Contents/MacOS/homeclaw-cli          Bundled CLI binary
   Contents/Resources/macOSBridge.bundle  AppKit menu bar plugin
+  Contents/Resources/mcp-server.js       Compatibility launcher for old Node entries
   Contents/Resources/openclaw/           Bundled OpenClaw plugin files
 ```
 

@@ -77,6 +77,18 @@ struct IntegrationSetupView: View {
             }
 
             VStack(spacing: 12) {
+                #if APP_STORE
+                HStack {
+                    Label("Claude Desktop", systemImage: "bubble.left.and.bubble.right.fill")
+                        .font(.headline)
+                    Spacer()
+                    DesktopMCPSetupButton()
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                .padding()
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                #else
                 integrationCard(
                     icon: "bubble.left.and.bubble.right.fill",
                     title: "Claude Desktop",
@@ -87,6 +99,7 @@ struct IntegrationSetupView: View {
                 ) {
                     installClaudeDesktop()
                 }
+                #endif
 
                 integrationCard(
                     icon: "terminal.fill",
@@ -188,7 +201,9 @@ struct IntegrationSetupView: View {
 
     private func refreshStatuses() {
         guard !UIRegressionEnvironment.enabled else { return }
+        #if !APP_STORE
         claudeDesktopInstalled = checkClaudeDesktopInstalled()
+        #endif
         claudeCodeInstalled = checkClaudeCodeInstalled()
         let ocStatus = checkOpenClawStatus()
         openClawDetected = ocStatus.detected
@@ -369,6 +384,41 @@ struct IntegrationSetupView: View {
             if feedbackMessage == text {
                 feedbackMessage = nil
             }
+        }
+    }
+}
+
+/// App Store builds cannot read or write Claude Desktop's settings.
+struct DesktopMCPSetupButton: View {
+    @State private var showingConfig = false
+    @State private var copied = false
+
+    var body: some View {
+        Button("Show Config") {
+            copied = false
+            showingConfig = true
+        }
+        .sheet(isPresented: $showingConfig) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Set Up Claude Desktop").font(.title2.bold())
+                Text("In Claude Desktop, open Settings > Developer > Edit Config. If you already have servers, merge only the homeclaw entry into mcpServers. Keep your other entries. Save and restart Claude Desktop.")
+                if let json = try? DesktopMCPConfiguration.configurationJSON(cli: DesktopMCPConfiguration.cliPath) {
+                    ScrollView {
+                        Text(verbatim: json)
+                            .font(.system(.body, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Button(copied ? "Copied" : "Copy Config") {
+                        UIPasteboard.general.string = json
+                        copied = true
+                    }
+                } else {
+                    Text("Could not prepare the HomeClaw configuration.")
+                }
+                Button("Done") { showingConfig = false }
+            }
+            .padding(24)
         }
     }
 }

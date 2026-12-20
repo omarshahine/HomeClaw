@@ -57,9 +57,9 @@ fi
 echo "started $*"
 cat
 `, { mode: 0o700 });
-  const run = (capabilities, status = 0) => spawnSync(command,
+  const run = (capabilities, status = 0, override = cli) => spawnSync(command,
     args.map(arg => arg.replace('${CLAUDE_PLUGIN_ROOT}', root)), {
-      env: { ...process.env, HOMECLAW_CLI: cli, CAPABILITIES: capabilities, STATUS: String(status) },
+      env: { ...process.env, HOMECLAW_CLI: override, CAPABILITIES: capabilities, STATUS: String(status) },
       encoding: 'utf8', input: 'initialize\n', timeout: 3000,
     });
   for (const result of [run('', 1), run(''), run('no-migration-preview-guard'), run('migration-preview-guard', 1)]) {
@@ -67,7 +67,10 @@ cat
     assert.equal(result.stdout, '');
     assert.match(result.stderr, /update HomeClaw/);
   }
-  const result = run('migration-preview-guard');
+  const relative = run('migration-preview-guard', 0, './homeclaw-cli');
+  assert.equal(relative.status, 1);
+  assert.match(relative.stderr, /absolute path/);
+  const result = run('first\nmigration-preview-guard\nlast');
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, 'started mcp\ninitialize\n');
 });

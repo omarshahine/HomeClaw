@@ -1,6 +1,6 @@
 #!/bin/sh
 # The marketplace can update independently of the installed app.
-set -eu
+set -efu
 update_required() {
     echo "Please update HomeClaw to a build with safe migration previews (newer than build 212), then restart Claude Code." >&2
     exit 1
@@ -19,9 +19,17 @@ if [ -z "$cli" ]; then
     fi
 fi
 
+case "$cli" in
+    /*) ;;
+    *) echo "HOMECLAW_CLI must be an absolute path to homeclaw-cli." >&2; exit 1 ;;
+esac
+
 # Never give an old CLI the client's stdin, including during the probe.
 capabilities=$("$cli" mcp --relay-capabilities </dev/null 2>/dev/null) || update_required
-case " $capabilities " in
-    *" migration-preview-guard "*) exec "$cli" mcp ;;
-    *) update_required ;;
-esac
+# Split the capability list on shell whitespace with glob expansion disabled.
+for capability in $capabilities; do
+    if [ "$capability" = migration-preview-guard ]; then
+        exec "$cli" mcp
+    fi
+done
+update_required

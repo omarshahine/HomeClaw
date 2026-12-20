@@ -599,7 +599,7 @@ $after"
 # version pair.
 verify_archive_contents() {
   local app="$ARCHIVE_PATH/Products/Applications/$APP_NAME.app" rel missing=()
-  for rel in Contents/MacOS/HomeClaw Contents/MacOS/homeclaw-cli \
+  for rel in Contents/MacOS/HomeClaw Contents/MacOS/homeclaw-cli Contents/Resources/mcp-server.js \
     Contents/Resources/openclaw/dist/index.js; do
     [[ -f "$app/$rel" ]] || missing+=("$rel")
   done

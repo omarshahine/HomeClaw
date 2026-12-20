@@ -14,7 +14,7 @@ for Homebrew Python (`/opt/homebrew/bin/python3 -m pip install Pillow`).
 
 HomeClaw ships one product: the Mac Catalyst app `com.shahine.homeclaw` on the
 **Mac App Store** (ASC platform `MAC_OS`). `homeclaw-cli`, `macOSBridge.bundle`,
-and the OpenClaw plugin are embedded in it. There is no iOS
+the OpenClaw plugin and a compatibility launcher for old Claude Desktop entries are embedded in it. There is no iOS
 listing and no Developer ID build: the HomeKit entitlement is App Store-only
 on macOS.
 
@@ -157,6 +157,7 @@ push checks warn instead, so the build path can be verified first):
 - `Resources/Info.plist`'s version matches the tag.
 - HEAD is on a remote branch.
 - `npm ci` installs the locked build dependencies for the OpenClaw plugin.
+- The archive contains `Contents/Resources/mcp-server.js` for legacy Node configurations. Run `node scripts/test-mcp-stdio.mjs <app>/Contents/MacOS/homeclaw-cli` to verify direct Swift and legacy discovery.
 - The HomeKit entitlement is in `Resources/HomeClaw.entitlements`, and after
   archiving it is on the signed app and `homeclaw-cli` is sandboxed (build 154
   was rejected with error 90296 for an unsandboxed CLI).

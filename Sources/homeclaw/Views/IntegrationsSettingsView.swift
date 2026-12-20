@@ -212,6 +212,10 @@ struct IntegrationsSettingsView: View {
     @ViewBuilder
     private var claudeDesktopSection: some View {
         Section {
+            #if APP_STORE
+            Text("Copy the Swift MCP configuration into Claude Desktop. Existing Node configurations can still use the bundled launcher.")
+            DesktopMCPSetupButton()
+            #else
             LabeledContent("Status") {
                 desktopStatusLabel
             }
@@ -250,6 +254,7 @@ struct IntegrationsSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            #endif
         } header: {
             Text("Claude Desktop").font(.headline).foregroundStyle(.primary)
         }
@@ -444,7 +449,9 @@ struct IntegrationsSettingsView: View {
 
     private func refreshStatuses() {
         cliStatus = checkCLIStatus()
+        #if !APP_STORE
         claudeDesktopStatus = checkClaudeDesktopStatus()
+        #endif
         claudeCodeStatus = checkClaudeCodeStatus()
         openClawStatus = checkOpenClawStatus()
     }
