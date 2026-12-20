@@ -30,7 +30,7 @@ The plugin registers 8 MCP tools.
 | `homekit_status` | Check bridge connectivity, home count, accessory count |
 | `homekit_accessories` | List, get details, search, or control accessories |
 | `homekit_rooms` | List rooms and their accessories |
-| `homekit_scenes` | List, inspect, trigger, import, update, or delete scenes (rename via `homekit_manage` action `rename_scene`) |
+| `homekit_scenes` | List, inspect, trigger, or update scenes (rename via `homekit_manage` action `rename_scene`) |
 | `homekit_device_map` | Get LLM-optimized device map with semantic types, aliases, and zone hierarchy |
 | `homekit_events` | Query recent HomeKit events (characteristic changes, scene triggers, control actions) |
 | `homekit_automations` | Manage automations: list, create (inline actions or scene), delete, enable/disable |
