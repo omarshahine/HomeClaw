@@ -6,10 +6,10 @@ final class MCPSocketRelayTests: XCTestCase {
     private func request(
         _ command: String, _ args: [String: Any] = [:],
         registry: any MCPToolRegistry = HomeClawMCPToolRegistry.shared,
-        control: (any MCPAccessoryControl)? = nil
+        control: (any MCPAccessoryControl)? = nil, homeRouting: (any SocketHomeRouting)? = nil
     ) async throws -> [String: Any] {
         let data = try JSONSerialization.data(withJSONObject: ["command": command, "args": args])
-        let line = await SocketServer.shared.processRequest(data, registry: registry, control: control)
+        let line = await SocketServer.shared.processRequest(data, registry: registry, control: control, homeRouting: homeRouting)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
     }
 
@@ -260,6 +260,37 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(control.writes, 0)
     }
 
+    func testRawHomeScopedWritesDispatchOnlyWithTheResolvedSelector() async throws {
+        let commandArgs: [(String, [String: String])] = [
+            ("control", ["id": "fixture", "characteristic": "power", "value": "on"]),
+            ("trigger_scene", ["id": "fixture"]),
+            ("delete_scene", ["name": "fixture"]),
+        ]
+
+        for (command, args) in commandArgs {
+            let recorder = RecordingControl()
+            for invalid in [
+                ["home": ""], ["home_id": " \t"], ["home": "Annex", "home_id": "Main"],
+            ] {
+                let response = try await request(command, args.merging(invalid) { _, new in new },
+                                                 control: recorder, homeRouting: recorder)
+                XCTAssertEqual(response["success"] as? Bool, false, command)
+                let message = try XCTUnwrap(response["error"] as? String)
+                XCTAssertTrue(message.contains(invalid.count == 2 ? "same home" : "must not be blank"), message)
+                XCTAssertTrue(recorder.homeScopes.isEmpty, command)
+            }
+
+            for selectors: [String: String] in [
+                ["home": "Annex"], ["home_id": "Annex"], ["home": "Annex", "home_id": "ANNEX-ID"], [:],
+            ] {
+                let response = try await request(command, args.merging(selectors) { _, new in new },
+                                                 control: recorder, homeRouting: recorder)
+                XCTAssertEqual(response["success"] as? Bool, true, "\(command) \(selectors)")
+            }
+            XCTAssertEqual(recorder.homeScopes, ["ANNEX-ID", "ANNEX-ID", "ANNEX-ID", nil], command)
+        }
+    }
+
     func testRawControlValidatesDryRunBeforeDispatch() async throws {
         let args = ["id": "fixture", "characteristic": "power", "value": "on"]
         let control = RecordingControl()
@@ -319,21 +350,24 @@ final class MCPSocketRelayTests: XCTestCase {
         }
     }
 
-    func testEmptyHomeSelectorUsesSameControlScopeAsOmission() async throws {
-        var arguments: [String: Any] = [
+    func testMCPControlRejectsBlankHomeWithoutChangingOmittedScope() async throws {
+        let arguments: [String: Any] = [
             "action": "control", "accessory_id": "fixture", "characteristic": "power",
             "value": "1", "dry_run": true,
         ]
         let implicit = try await request("mcp_call", ["name": "homekit_accessories", "arguments": arguments],
                                          registry: FixtureRegistry())
-        arguments["home_id"] = ""
-        let empty = try await request("mcp_call", ["name": "homekit_accessories", "arguments": arguments],
-                                      registry: FixtureRegistry())
         XCTAssertEqual(implicit["success"] as? Bool, true)
-        XCTAssertEqual(empty["success"] as? Bool, true)
-        let data = try XCTUnwrap(empty["data"] as? NSDictionary)
-        XCTAssertEqual(data, implicit["data"] as? NSDictionary)
-        XCTAssertNil(data["home_id"])
+        XCTAssertNil((implicit["data"] as? [String: Any])?["home_id"])
+
+        for blank in ["", " \t"] {
+            var explicit = arguments
+            explicit["home_id"] = blank
+            let response = try await request("mcp_call", ["name": "homekit_accessories", "arguments": explicit],
+                                             registry: UnexpectedCallRegistry())
+            XCTAssertEqual(response["success"] as? Bool, false)
+            XCTAssertEqual(response["error"] as? String, "args.arguments.home_id must be a non-empty string")
+        }
     }
 
     func testManageRejectsEmptyRequiredNames() async throws {
@@ -367,7 +401,7 @@ final class MCPSocketRelayTests: XCTestCase {
     func testNestedUnknownHomeCannotFallBackToPrimary() async throws {
         let data = Data(#"{"command":"mcp_call","args":{"name":"homekit_status","arguments":{"home_id":"unknown"}}}"#.utf8)
         // No HomeKit manager starts in the test host. Cancel its readiness wait
-        // so knowsHome checks the host's empty home list immediately.
+        // so home resolution checks the host's empty home list immediately.
         let task = Task { @MainActor in await SocketServer.shared.processRequest(data) }
         task.cancel()
         let line = await task.value
@@ -661,15 +695,36 @@ private struct FixtureRegistry: MCPToolRegistry, MCPAccessoryControl {
 }
 
 @MainActor
-private final class RecordingControl: MCPAccessoryControl {
+private final class RecordingControl: MCPAccessoryControl, SocketHomeRouting {
     private(set) var previews = 0
     private(set) var writes = 0
+
+    private(set) var homeScopes: [String?] = []
+
+    func resolveSocketHome(_ selector: String) async throws -> String {
+        switch selector {
+        case "Annex", "ANNEX-ID": return "ANNEX-ID"
+        case "Main": return "MAIN-ID"
+        default: throw HomeKitManager.ControlError.homeNotFound(selector)
+        }
+    }
+
+    func triggerScene(id: String, homeID: String?, fromMenu: Bool) async throws -> [String: Any] {
+        homeScopes.append(homeID)
+        return [:]
+    }
+
+    func deleteScene(name: String, homeName: String?, dryRun: Bool) async throws -> [String: Any] {
+        homeScopes.append(homeName)
+        return [:]
+    }
 
     func controlAccessory(
         id: String, characteristic: String, value: String, homeID: String?,
         serviceType: String?, serviceName: String?, serviceID: String?, serviceIndex: Int?,
         dryRun: Bool, verify: Bool
     ) async throws -> [String: Any] {
+        homeScopes.append(homeID)
         if dryRun {
             previews += 1
         } else {

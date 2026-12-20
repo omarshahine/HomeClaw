@@ -630,7 +630,10 @@ final class HomeKitManager: NSObject, Observable {
                 (service_type is identical across channels on multi-gang accessories):
                 \(options)
                 """
-            case .homeNotFound(let id): "Home not found: \(id)"
+            case .homeNotFound(let id):
+                id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "Home selector must not be blank"
+                    : "Home not found: \(id)"
             case .roomNotFound(let id): "Room not found: \(id)"
             case .zoneNotFound(let id): "Zone not found: \(id)"
             case .triggerNotFound(let id): "Automation not found: \(id)"
@@ -5947,23 +5950,22 @@ final class HomeKitManager: NSObject, Observable {
         return allowed.contains(accessory.uniqueIdentifier.uuidString)
     }
 
-    /// True when `id` names a known home by UUID or name, matching the rules
-    /// `filteredHomes` uses. An explicit home that matches nothing must be
-    /// rejected rather than silently falling back to the primary home, or a
-    /// typo in `--home` would act on a same-named accessory in another home.
-    /// Waits for HomeKit first: validating against a not-yet-loaded home list
-    /// would let an early `set --home <typo>` through to the primary-home fallback.
-    /// Every command that takes a home waits for readiness anyway.
-    func knowsHome(_ id: String) async -> Bool {
+    /// Resolve explicit socket selectors to a stable identity before dispatch.
+    func resolveSocketHome(_ selector: String) async throws -> String {
         if Self.isDemoMode {
-            return id == DemoFixtures.homeID
-                || id.localizedCaseInsensitiveCompare(DemoFixtures.homeName) == .orderedSame
+            if DemoFixtures.homeID.caseInsensitiveCompare(selector) == .orderedSame
+                || DemoFixtures.homeName.localizedCaseInsensitiveCompare(selector) == .orderedSame {
+                return DemoFixtures.homeID
+            }
+            throw ControlError.homeNotFound(selector)
         }
         await waitForReady()
-        return homes.contains {
-            $0.uniqueIdentifier.uuidString.caseInsensitiveCompare(id) == .orderedSame
-                || $0.name.localizedCaseInsensitiveCompare(id) == .orderedSame
+        let matches = filteredHomes(homeID: selector)
+        guard let home = matches.first else { throw ControlError.homeNotFound(selector) }
+        guard matches.count == 1 else {
+            throw ControlError.invalidArgument("Home '\(selector)' matches multiple homes. Use a home UUID.")
         }
+        return home.uniqueIdentifier.uuidString
     }
 
     private func filteredHomes(homeID: String?) -> [HMHome] {
@@ -5985,7 +5987,10 @@ final class HomeKitManager: NSObject, Observable {
             return homes.filter { name($0).localizedCaseInsensitiveCompare(selector) == .orderedSame }
         }
 
-        if let requested, !requested.isEmpty { return matches(requested) }
+        if let requested {
+            guard !requested.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+            return matches(requested)
+        }
 
         if let preferred {
             let preferredHomes = matches(preferred)
@@ -5996,7 +6001,7 @@ final class HomeKitManager: NSObject, Observable {
 
     private func writeHomes(homeID: String?) throws -> [HMHome] {
         let candidates = filteredHomes(homeID: homeID)
-        if let homeID, !homeID.isEmpty, candidates.isEmpty {
+        if let homeID, candidates.isEmpty {
             throw ControlError.homeNotFound(homeID)
         }
         return candidates

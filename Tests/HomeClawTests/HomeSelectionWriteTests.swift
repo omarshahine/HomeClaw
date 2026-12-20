@@ -30,11 +30,17 @@ final class HomeSelectionWriteTests: XCTestCase {
         }
 
         for homes in [[main], [main, annex]] {
-            do {
-                try await rename(in: homes, requested: "Unknown", preferred: main.id)
-                XCTFail("Unknown explicit home accepted")
-            } catch HomeKitManager.ControlError.homeNotFound(let selector) {
-                XCTAssertEqual(selector, "Unknown")
+            for selector in ["Unknown", "", " \t"] {
+                do {
+                    try await rename(in: homes, requested: selector, preferred: main.id)
+                    XCTFail("Invalid explicit home accepted")
+                } catch HomeKitManager.ControlError.homeNotFound(let rejected) {
+                    XCTAssertEqual(rejected, selector)
+                    if selector != "Unknown" {
+                        XCTAssertEqual(HomeKitManager.ControlError.homeNotFound(rejected).localizedDescription,
+                                       "Home selector must not be blank")
+                    }
+                }
             }
         }
         XCTAssertEqual(writes, [])
