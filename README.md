@@ -241,8 +241,8 @@ HomeClaw entry under `mcpServers`. Keep the other servers. Save and restart
 Claude Desktop.
 
 Unsandboxed builds automatically migrate an old Node entry only if it points
-to the launching app. HomeClaw checks `homeclaw` first and checks `homekit-bridge`
-only if `homeclaw` is absent. It saves the original file alongside the config as
+to the launching app. HomeClaw reuses the existing `homeclaw` or `homekit-bridge`
+key on reinstall. If both entries point to this bundle, it keeps `homeclaw`. It saves the original file alongside the config as
 `claude_desktop_config.json.homeclaw-<id>.bak`. Keep that backup private.
 Customized commands can be changed with **Repair** or **Reinstall**.
 

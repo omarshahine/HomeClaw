@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { randomInt } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
-import { homedir } from 'node:os';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -51,22 +52,37 @@ try {
     { command: 'mcp_call', args: { name: 'homekit_status', arguments: {} } },
   ]);
   console.log(`Passed tools/list (${tools.length} descriptors) and tools/call (homekit_status)`);
+
+  if (command.endsWith('.app/Contents/MacOS/homeclaw-cli')) {
+    // Keep the shipped shim's arguments fixed. Its temporary sibling adds
+    // the isolated socket selector before executing the real signed CLI.
+    const stage = await mkdtemp(join(tmpdir(), 'homeclaw-stdio-'));
+    const legacy = new Client({ name: 'homeclaw-legacy', version: '1' });
+    try {
+      const shim = join(stage, 'Resources/mcp-server.js');
+      await mkdir(join(stage, 'Resources'));
+      await mkdir(join(stage, 'MacOS'));
+      await copyFile(resolve(dirname(command), '../Resources/mcp-server.js'), shim);
+      await writeFile(join(stage, 'MacOS/homeclaw-cli'), `#!/bin/sh
+set -eu
+[ "$#" = 1 ] && [ "$1" = mcp ] || exit 1
+exec "$SMOKE_CLI" mcp --test-socket-id "$SMOKE_SOCKET_ID"
+`, { mode: 0o700 });
+      const before = requests.length;
+      await legacy.connect(new StdioClientTransport({
+        command: process.execPath, args: [shim],
+        env: { SMOKE_CLI: resolve(command), SMOKE_SOCKET_ID: id },
+      }), { timeout: 5000 });
+      const list = await legacy.listTools({}, { timeout: 5000 });
+      assert.deepEqual(list.tools, tools);
+      assert.deepEqual(requests.slice(before), [{ command: 'mcp_tools' }]);
+      console.log(`Passed isolated legacy launch, initialize and tools/list (${list.tools.length} Swift tools)`);
+    } finally {
+      await legacy.close();
+      await rm(stage, { recursive: true, force: true });
+    }
+  }
 } finally {
   listener.close();
   await client.close();
-}
-
-// Old Claude Desktop configurations pass just the bundled script to Node.
-// Discovery only: the app may be running with a different schema revision.
-if (command.endsWith('.app/Contents/MacOS/homeclaw-cli')) {
-  const shim = resolve(dirname(command), '../Resources/mcp-server.js');
-  const legacy = new Client({ name: 'homeclaw-legacy', version: '1' });
-  try {
-    await legacy.connect(new StdioClientTransport({ command: process.execPath, args: [shim] }), { timeout: 5000 });
-    const list = await legacy.listTools({}, { timeout: 5000 });
-    assert.deepEqual(list.tools.map(tool => tool.name).sort(), tools.map(tool => tool.name).sort());
-    console.log(`Passed legacy Node launch, initialize and tools/list (${list.tools.length} Swift tools)`);
-  } finally {
-    await legacy.close();
-  }
 }

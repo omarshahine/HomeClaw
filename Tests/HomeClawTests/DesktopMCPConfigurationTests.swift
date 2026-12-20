@@ -40,6 +40,47 @@ final class DesktopMCPConfigurationTests: XCTestCase {
         }
     }
 
+    func testReinstallAfterMigrationReusesLegacyKeyAndOptions() throws {
+        let url = try fixture()
+        var entry: [String: Any] = ["command": "node", "args": [script], "env": ["EXAMPLE": "kept"]]
+        let input = ["mcpServers": ["homekit-bridge": entry]]
+        try JSONSerialization.data(withJSONObject: input).write(to: url)
+        XCTAssertTrue(try migrate(url))
+        entry["command"] = cli
+        entry["args"] = ["mcp"]
+        for _ in 0..<2 {
+            try DesktopMCPConfiguration.update(at: url, cli: cli, migrationOnly: false) { _ in true }
+            let config = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? NSDictionary
+            XCTAssertEqual(config, ["mcpServers": ["homekit-bridge": entry]] as NSDictionary)
+        }
+    }
+
+    func testRepairOfStalePrimaryConsolidatesOwnedLegacyEntry() throws {
+        let url = try fixture()
+        let stale = ["command": "/old/homeclaw-cli", "args": ["mcp"]] as [String: Any]
+        let current = ["command": cli, "args": ["mcp"]] as [String: Any]
+        let input = ["mcpServers": ["homeclaw": stale, "homekit-bridge": current]]
+        try JSONSerialization.data(withJSONObject: input).write(to: url)
+        XCTAssertFalse(try migrate(url))
+        try DesktopMCPConfiguration.update(at: url, cli: cli, migrationOnly: false) { _ in true }
+        let config = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? NSDictionary
+        XCTAssertEqual(config, ["mcpServers": ["homeclaw": current]] as NSDictionary)
+    }
+
+    func testConsolidatesOnlySameBundleDuplicates() throws {
+        let url = try fixture()
+        let current: [String: Any] = ["command": cli, "args": ["mcp"]]
+        let node: [String: Any] = ["command": "node", "args": [script]]
+        for legacy in [node, current] {
+            let input = ["mcpServers": ["homeclaw": current, "homekit-bridge": legacy]]
+            try JSONSerialization.data(withJSONObject: input).write(to: url)
+            XCTAssertTrue(try migrate(url))
+            XCTAssertFalse(try migrate(url))
+            let config = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? NSDictionary
+            XCTAssertEqual(config, ["mcpServers": ["homeclaw": current]] as NSDictionary)
+        }
+    }
+
     func testSkipsMissingCustomAndAlreadyNativeConfigurations() throws {
         let url = try fixture()
         XCTAssertFalse(try migrate(url))

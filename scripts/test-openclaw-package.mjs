@@ -108,10 +108,24 @@ cat
 echo diagnostic >&2
 exit 42
 `, { mode: 0o700 });
-  const result = spawnSync(process.execPath, [shim], {
+  const link = join(app, 'elsewhere/Resources/mcp-server.js');
+  mkdirSync(join(app, 'elsewhere/Resources'), { recursive: true });
+  symlinkSync(shim, link);
+  const result = spawnSync(process.execPath, [link], {
     input: 'initialize\ntools/list\n', encoding: 'utf8', timeout: 5000,
   });
   assert.equal(result.status, 42, result.stderr);
   assert.equal(result.stdout, 'initialize\ntools/list\n');
   assert.equal(result.stderr, 'diagnostic\n');
+});
+
+test('legacy launcher reports a missing CLI without a stack trace', t => {
+  const app = mkdtempSync(join(tmpdir(), 'HomeClaw incomplete '));
+  t.after(() => rmSync(app, { recursive: true, force: true }));
+  const shim = join(app, 'Contents/Resources/mcp-server.js');
+  cpSync(join(root, 'Resources/mcp-server.js'), shim);
+  const result = spawnSync(process.execPath, [shim], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr.trim(), /^[^\n]*reinstall HomeClaw\.$/);
 });

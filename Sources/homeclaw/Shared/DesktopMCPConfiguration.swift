@@ -80,20 +80,24 @@ enum DesktopMCPConfiguration {
             throw CocoaError(.fileReadCorruptFile)
         }
         var servers = config["mcpServers"] as? [String: Any] ?? [:]
-        if migrationOnly {
-            // A development build must never redirect another installation's config.
-            let key = servers[serverName] == nil ? legacyName : serverName
-            guard var entry = servers[key] as? [String: Any],
-                  isBundledNodeEntry(entry, cli: cli) else { return false }
-            entry["command"] = cli
-            entry["args"] = ["mcp"]
-            servers[key] = entry
-        } else {
-            if let legacy = servers[legacyName] as? [String: Any], isBundledNodeEntry(legacy, cli: cli) {
-                servers.removeValue(forKey: legacyName)
-            }
-            servers[serverName] = ["command": cli, "args": ["mcp"]]
+        // Reinstall must reuse the key selected by migration. Only consolidate
+        // duplicates that are provably owned by this copy of the app.
+        func belongsToBundle(_ value: Any?) -> Bool {
+            guard let entry = value as? [String: Any] else { return false }
+            return isBundledNodeEntry(entry, cli: cli)
+                || (entry["command"] as? String == cli && entry["args"] as? [String] == ["mcp"])
         }
+        let ownsLegacy = belongsToBundle(servers[legacyName])
+        let key = servers[serverName] == nil && ownsLegacy ? legacyName : serverName
+        // Explicit reinstall replaces the primary command with this CLI.
+        let duplicate = key == serverName && ownsLegacy
+            && (!migrationOnly || belongsToBundle(servers[serverName]))
+        var entry = servers[key] as? [String: Any] ?? [:]
+        if migrationOnly && !duplicate && !isBundledNodeEntry(entry, cli: cli) { return false }
+        if duplicate { servers.removeValue(forKey: legacyName) }
+        entry["command"] = cli
+        entry["args"] = ["mcp"]
+        servers[key] = entry
         config["mcpServers"] = servers
         let data = try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
         if let original {
