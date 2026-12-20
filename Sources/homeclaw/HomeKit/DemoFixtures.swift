@@ -431,7 +431,7 @@ enum DemoFixtures {
                     automations[automationIndex].sceneName = newName
                 }
                 automations[automationIndex].extraSceneNames = automations[automationIndex].extraSceneNames.map {
-                    $0 == scene.name ? newName : $0
+                    $0.localizedCaseInsensitiveCompare(scene.name) == .orderedSame ? newName : $0
                 }
             }
         }
