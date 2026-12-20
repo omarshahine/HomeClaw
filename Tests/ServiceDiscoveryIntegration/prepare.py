@@ -45,7 +45,9 @@ constants=sorted(set(re.findall(r'\bHM(?:CharacteristicType|CharacteristicProper
 # Enum raw values are irrelevant to the boolean gang fixture, but retain distinct cases.
 enums={'HMCharacteristicValueLockMechanismState':['unsecured','secured','jammed','unknown'],
        'HMCharacteristicValueDoorState':['open','closed','opening','closing','stopped'],
-       'HMCharacteristicValueHeatingCooling':['off','heat','cool','auto']}
+       'HMCharacteristicValueHeatingCooling':['off','heat','cool','auto'],
+       'HMCharacteristicValueCurrentHeaterCoolerState':['inactive','idle','heating','cooling'],
+       'HMCharacteristicValueTargetHeaterCoolerState':['automatic','heat','cool']}
 constant_source='\n'.join(f'let {name} = "fixture.{name}"' for name in constants)
 constant_source+='\n'+'\n'.join('enum '+name+': Int { case '+', '.join(cases)+' }' for name,cases in enums.items())
 (out/'Constants.swift').write_text(constant_source+'\n')

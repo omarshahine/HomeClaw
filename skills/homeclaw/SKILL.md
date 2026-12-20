@@ -339,6 +339,21 @@ Categories are mapped from Apple's `HMAccessoryCategoryType` constants. Homebrid
 
 > **Note**: Temperature values are returned as formatted strings with the user's preferred unit (e.g., `"71°F"` or `"22°C"`). This applies to all `current_temperature` readings across all accessory types (thermostats, sensors, leak detectors, etc.).
 
+### Heater cooler
+
+Some thermostats appear in HomeKit as heater cooler services. Use the characteristic names returned by `homekit_accessories`.
+
+| Characteristic | Type | Range | Writable |
+|---------------|------|-------|----------|
+| `current_heater_cooler_state` | enum | 0=`inactive`, 1=`idle`, 2=`heating`, 3=`cooling` | No |
+| `target_heater_cooler_state` | enum | 0=`auto`, 1=`heat`, 2=`cool` | Yes |
+| `heating_threshold` | temperature | Set with a plain Celsius number | Yes |
+| `cooling_threshold` | temperature | Set with a plain Celsius number | Yes |
+
+To set the mode with `action: "control"`, write `auto`, `heat`, or `cool` to
+`target_heater_cooler_state`. Heater coolers have no `off` mode. Write
+`0` to `active` to turn the device off.
+
 ### Lock
 | Characteristic | Type | Range | Writable |
 |---------------|------|-------|----------|
@@ -355,7 +370,7 @@ Categories are mapped from Apple's `HMAccessoryCategoryType` constants. Homebrid
 ### Fan
 | Characteristic | Type | Range | Writable |
 |---------------|------|-------|----------|
-| `active` | boolean | true/false | Yes |
+| `active` | enum | 0=inactive, 1=active | Yes |
 | `rotation_speed` | float | 0-100 | Yes |
 | `rotation_direction` | enum | 0=clockwise, 1=counter | Yes |
 | `swing_mode` | enum | 0=disabled, 1=enabled | Yes |

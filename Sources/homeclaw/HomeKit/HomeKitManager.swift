@@ -3989,11 +3989,25 @@ final class HomeKitManager: NSObject, Observable {
 
     static func normalizedEventValue(_ value: String, characteristicType: String) throws -> String {
         let property = CharacteristicMapper.name(for: characteristicType)
-        guard CharacteristicMapper.isSecurityState(property) else { return value }
-        guard let state = CharacteristicMapper.securityStateValue(value, property: property) else {
-            throw ControlError.invalidArgument("Invalid security system state for \(property)")
+        if CharacteristicMapper.isSecurityState(property) {
+            guard let state = CharacteristicMapper.securityStateValue(value, property: property) else {
+                throw ControlError.invalidArgument("Invalid security system state for \(property)")
+            }
+            return state.stringValue
         }
-        return state.stringValue
+        if CharacteristicMapper.isHeaterCoolerState(characteristicType) {
+            if let state = CharacteristicMapper.heaterCoolerStateValue(value, characteristicType: characteristicType) {
+                return String(state)
+            }
+            // Preserve integral spellings already accepted by event editing, such as "2.0".
+            if let number = CharacteristicEventAppend.value(value, format: HMCharacteristicMetadataFormatUInt8,
+                                                           minimum: nil, maximum: nil, valid: nil),
+               let state = CharacteristicMapper.heaterCoolerStateValue(number.stringValue, characteristicType: characteristicType) {
+                return String(state)
+            }
+            throw ControlError.invalidArgument("Invalid heater-cooler state for \(property)")
+        }
+        return value
     }
 
     /// Change numeric bounds on the selected event, keeping its characteristic
@@ -5302,6 +5316,8 @@ final class HomeKitManager: NSObject, Observable {
         "current_tilt_angle", "target_tilt_angle", "swing_mode",
         "target_fan_state", "current_fan_state",
         "current_heating_cooling", "target_heating_cooling",
+        "current_heater_cooler_state", "target_heater_cooler_state",
+        "heating_threshold", "cooling_threshold",
         "current_humidity", "target_humidity", "current_light_level",
         "charging_state", "lock_current_state", "lock_target_state",
         "current_door_state", "target_door_state", "contact_state",
