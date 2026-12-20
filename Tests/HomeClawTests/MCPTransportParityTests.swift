@@ -3,9 +3,16 @@ import XCTest
 
 @MainActor
 final class MCPTransportParityTests: XCTestCase {
-    func testCanonicalDescriptorsMatchNodeGeneratedFixture() throws {
-        // The Node drift check compares this entire fixture AND the embedded Swift
-        // JSON against the real lib/schemas.js export (not a hardcoded tool list).
+    func testDesktopConfigurationRequiresUsableSwiftStdioCommand() {
+        let path = "/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli"
+        let entry: [String: Any] = ["command": path, "args": ["mcp"]]
+        XCTAssertTrue(DesktopMCPConfiguration.isUsable(entry) { $0 == path })
+        XCTAssertFalse(DesktopMCPConfiguration.isUsable(entry) { _ in false })
+        XCTAssertFalse(DesktopMCPConfiguration.isUsable(["command": path, "args": ["status"]]) { _ in true })
+        XCTAssertFalse(DesktopMCPConfiguration.isUsable(["command": "node", "args": ["server.js"]]) { _ in true })
+    }
+
+    func testCanonicalDescriptorsMatchReviewedFixture() throws {
         let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "mcp-tools", withExtension: "json"))
         let expected = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? NSArray
         let actual = try JSONSerialization.jsonObject(with: ToolHandlers.allToolsJSON) as? NSArray

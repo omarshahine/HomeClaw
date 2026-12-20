@@ -35,7 +35,7 @@ Run the **full TestFlight loop** for HomeClaw via `scripts/release.sh` (asc): bu
 
 ## Run the pipeline (with Monitor)
 
-`beta` does: guards → prepare (xcodegen + npm ci + MCP build) → archive → export .pkg → validate → upload to Internal Testers and wait for processing. `external` then adds the build to External Testers, sets What to Test, notifies, and submits for beta review. Both exit non-zero on any failure. Use `run_in_background` so the Monitor can stream from its log file while you keep working.
+`beta` does: guards → prepare (xcodegen + npm ci) → archive → export .pkg → validate → upload to Internal Testers and wait for processing. `external` then adds the build to External Testers, sets What to Test, notifies, and submits for beta review. Both exit non-zero on any failure. Use `run_in_background` so the Monitor can stream from its log file while you keep working.
 
 ```bash
 export TF_CHANGELOG="$(cat /tmp/homeclaw_testflight_notes.txt)"
@@ -52,7 +52,7 @@ The grep alternation MUST cover failure signatures (`Error|fail|Traceback`) — 
 
 | Time | Event |
 |---|---|
-| 0s | Preflight + xcodegen + MCP build |
+| 0s | Preflight + xcodegen + npm ci |
 | ~2 min | `==> Archive HomeClaw 1.0.x (NNN)` + bundle checks |
 | ~3–5 min | Export + validate, then `==> Upload to TestFlight` |
 | ~6–15 min | Processing wait → `Uploaded ...`, then `==> Distribute ... to External Testers` |

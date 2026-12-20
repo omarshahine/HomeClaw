@@ -43,7 +43,7 @@ Apple HomeKit has no public API, no CLI, and no way to integrate with AI assista
 ## Architecture
 
 ```
-Claude Code --> Plugin (.claude-plugin/) --> stdio launcher ------------+
+Claude Code --> Plugin (.claude-plugin/) --> homeclaw-cli mcp ----------+
 Claude Desktop --> homeclaw-cli mcp ------------------------------------+
 OpenClaw --> Plugin (openclaw/) --> homeclaw-cli --------------------------+
                                                                           v
@@ -75,7 +75,15 @@ mcp_servers:
     connect_timeout: 30
 ```
 
-Use `homeclaw-cli mcp` for stdio clients such as Claude Desktop. The Claude Code plugin uses a Node.js launcher that starts the Swift CLI when the running app supports it and falls back to the Node.js server for older apps. OpenClaw uses the CLI directly.
+Claude Code and Claude Desktop use `homeclaw-cli mcp`. The Swift CLI can list all 10 tools before HomeClaw starts. Open HomeClaw to execute a tool.
+
+For OpenClaw’s MCP registry, run the following command. The native OpenClaw plugin
+also offers 22 individual CLI tools, including file import and optional write tools.
+Choose the integration that fits your tool permissions.
+
+```bash
+openclaw mcp set homeclaw '{"command":"/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli","args":["mcp"]}'
+```
 
 ### Native transport development checks
 
@@ -100,11 +108,10 @@ repeat run, set `CATALYST_EVIDENCE_DIR` to a fresh directory. Unit-test hosting
 suppresses live HomeKit, socket, and menu-bar startup; these tests are not proof
 of HomeKit provisioning or real accessory access.
 
-`lib/schemas.js` is the canonical tool schema. The Swift descriptors are readable
-JSON and CI compares every descriptor against the Node export and the XCTest
-fixture. After an intentional schema edit, regenerate both reviewed copies with
-`node scripts/check-mcp-schema-parity.mjs --write`, then inspect their diff. The
-HTTP read-only allowlist remains separate and deny-by-default; adding a tool to
+The CLI and app share the tool schema in `Sources/homeclaw-cli/MCPToolDescriptors.swift`.
+CI compares the complete descriptors with the reviewed XCTest fixture. After editing
+the Swift schema, run `node scripts/check-mcp-schema-parity.mjs --write` and review
+the fixture diff. The HTTP read-only allowlist remains separate and deny-by-default; adding a tool to
 the canonical schema does not expose it over HTTP.
 
 ## Install
@@ -139,7 +146,7 @@ TestFlight builds are signed the same way as App Store builds, so HomeKit works 
 
 Set up your AI integrations:
 
-- **[Claude Desktop](#connecting-an-mcp-client)** -- one-click install from Settings > Integrations, or add the MCP server config manually
+- **[Claude Desktop](#connecting-an-mcp-client)** -- copy the Swift MCP configuration from Settings > Integrations
 - **[Claude Code](#using-with-claude-code)** -- install the plugin from GitHub
 - **[OpenClaw](#using-with-openclaw)** -- one-click install from Settings > Integrations, or set up manually
 
@@ -155,7 +162,7 @@ Need a clean local configuration or want to remove the app? See [reset or uninst
 - macOS 26 (Tahoe) or later
 - Xcode 26+ with Swift 6.2
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`
-- Node.js 20+ (for building the Claude Code launcher and its fallback)
+- Node.js 24 (for compiling the bundled OpenClaw plugin and running development checks)
 - **Apple Developer account** with HomeKit capability enabled
 
 > **Why is a developer account required?** Apple does not provide a public HomeKit API for macOS. The only way to access HomeKit is through `HMHomeManager`, which requires the `com.apple.developer.homekit` entitlement and a provisioning profile that covers your Mac's hardware UDID. Apple restricts this entitlement to development signing and App Store distribution -- it cannot be included in Developer ID (notarized) builds. This means every Mac that runs HomeClaw must be registered as a development device in your Apple Developer portal, and the app must be built with your team's signing identity. There is no way around this; it's an Apple platform restriction, not a HomeClaw limitation.
@@ -218,7 +225,26 @@ Any MCP client that supports stdio can run `homeclaw-cli mcp`. Keep HomeClaw run
 }
 ```
 
-The CLI is bundled inside the app and runs without Node.js. Settings > Integrations can install or copy this configuration with your app’s actual path. Existing configurations that launch the bundled `mcp-server.js` still work.
+The CLI is bundled inside the app and runs without Node.js. Settings > Integrations can install or copy this configuration with your app’s actual path.
+
+### Upgrading from the Node server
+
+Existing `node …/HomeClaw.app/Contents/Resources/mcp-server.js` entries still work
+as long as Node is available. That file only starts the adjacent Swift CLI and
+passes through standard input and output. New configurations need no Node runtime.
+
+The Mac App Store sandbox prevents HomeClaw from editing Claude Desktop’s file.
+To switch to Swift directly, open **Settings > Integrations > Claude Desktop >
+Show Config** in HomeClaw. Choose **Copy Config**, then **Settings > Developer >
+Edit Config** in Claude Desktop. For an existing configuration, replace only the
+HomeClaw entry under `mcpServers`. Keep the other servers. Save and restart
+Claude Desktop.
+
+Unsandboxed builds automatically migrate an old Node entry only if it points
+to the launching app. HomeClaw reuses the existing `homeclaw` or `homekit-bridge`
+key on reinstall. If both entries point to this bundle, it keeps `homeclaw`. It saves the original file alongside the config as
+`claude_desktop_config.json.homeclaw-<id>.bak`. Keep that backup private.
+Customized commands can be changed with **Repair** or **Reinstall**.
 
 ## CLI
 
@@ -822,6 +848,12 @@ The TUI works over SSH (no AppKit assumptions), runs against the same Unix socke
 
 HomeClaw integrates with [Claude Code](https://docs.anthropic.com/en/docs/claude-code) as a **plugin** that provides MCP tools and a HomeKit skill for richer natural language understanding.
 
+Update HomeClaw before installing the plugin. Builds through 211 have no Swift
+MCP command. Build 212 lacks the migration preview guard. The plugin checks for
+`migration-preview-guard` before it connects and refuses older builds. It looks in
+`/Applications`, then `~/Applications`, then `PATH`. For a custom location, set
+`HOMECLAW_CLI` to the absolute path of the trusted CLI in Claude Code’s environment.
+
 ### Installing the Plugin
 
 Install from a local clone or directly from GitHub.
@@ -1023,7 +1055,7 @@ Five configuration tabs accessible from the menu bar:
 | **Devices** | Filter mode (all/allowlist), per-device toggles with category icons and state badges, grouped by room, search, bulk select/deselect |
 | **Event Log** | Enable/disable event logging, configure file rotation (size limit + backup count), view storage stats, purge logs, reveal in Finder |
 | **Webhook** | Configure webhook base URL + bearer token, select which scenes and accessories trigger webhooks with category icons and state badges. Accessories with multiple characteristics (e.g., a sensor with both contact and motion) show individual toggles per characteristic; battery characteristics are excluded. Per-trigger delivery mode (Batched/Immediate). Circuit breaker banners with Reset button, delivery stats, and last HTTP status. Test webhook connectivity from CLI or manage triggers via `homeclaw-cli triggers`. |
-| **Integrations** | One-click install for Claude Desktop, Claude Code plugin detection, OpenClaw gateway setup |
+| **Integrations** | Claude Desktop configuration, Claude Code plugin detection, OpenClaw gateway setup |
 
 ### HomeKit
 
@@ -1043,7 +1075,7 @@ Menu scenes remain visible when their room has no displayed accessories. In **Se
 
 Install and manage connections to AI assistants. The app detects existing configurations and guides you through setup:
 
-- **Claude Desktop** -- one-click setup for the bundled Swift stdio MCP server
+- **Claude Desktop** -- copy the bundled Swift stdio MCP configuration
 - **Claude Code** -- detects the installed plugin (`homeclaw@homeclaw`)
 - **OpenClaw** -- detects plugin configuration on the remote gateway and provides setup instructions
 
@@ -1443,7 +1475,6 @@ Version is derived from git tags at build time. To release a new version:
 
 ```bash
 scripts/bump-version.sh 0.2.0   # Updates source files + prints tag commands
-npm run build:mcp                # Rebuild MCP server with new version
 git add -A && git commit -m "Bump version to 0.2.0"
 git tag -a v0.2.0 -m "HomeClaw v0.2.0"
 git push && git push origin v0.2.0
@@ -1522,7 +1553,6 @@ appstore/
   screenshots/             Raw screenshots
   framed/                  Framed screenshots (uploaded)
   RELEASE.md               Release guide
-mcp-server/                Node.js stdio launcher and fallback server
 openclaw/                  OpenClaw plugin (HomeClaw)
   skills/homekit/          HomeKit skill with full characteristic reference
 
@@ -1530,7 +1560,7 @@ App bundle layout (after build):
   Contents/MacOS/HomeClaw              Catalyst app executable
   Contents/MacOS/homeclaw-cli          Bundled CLI binary
   Contents/Resources/macOSBridge.bundle  AppKit menu bar plugin
-  Contents/Resources/mcp-server.js       Node.js stdio launcher and fallback
+  Contents/Resources/mcp-server.js       Compatibility launcher for old Node entries
   Contents/Resources/openclaw/           Bundled OpenClaw plugin files
 ```
 
@@ -1581,7 +1611,7 @@ sqlite3 ~/Library/Application\ Support/com.apple.TCC/TCC.db \
 - **Mac Catalyst** (UIKit) for HomeKit framework access
 - **AppKit** (via macOSBridge bundle) for native menu bar
 - **[Swift Argument Parser](https://github.com/apple/swift-argument-parser)** for CLI
-- **[Swift MCP SDK](https://github.com/modelcontextprotocol/swift-sdk)** for stdio MCP, with a **[Node.js fallback](https://github.com/modelcontextprotocol/typescript-sdk)** for legacy configurations
+- **[Swift MCP SDK](https://github.com/modelcontextprotocol/swift-sdk)** for stdio MCP
 - **XcodeGen** for Xcode project generation
 - **GCD** + Unix domain sockets for CLI/MCP communication
 

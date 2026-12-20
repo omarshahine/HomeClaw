@@ -2,10 +2,7 @@ import Foundation
 
 /// Consumer-side check of the producer's get_accessory freshness contract.
 ///
-/// Mirrors `lib/freshness.js` `validateFreshAccessoryPayload`, which guards the
-/// stdio MCP path, so the native HTTP transport rejects the same payloads with
-/// the same messages. Returns nil when the payload is acceptable, otherwise the
-/// violation message.
+/// Returns nil for acceptable payloads and a message for violations.
 enum AccessoryFreshnessContract {
     static func violation(in payload: [String: Any], allowStale: Bool) -> String? {
         func fail(_ message: String) -> String { "HomeClaw freshness contract violation: \(message)" }

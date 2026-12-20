@@ -18,9 +18,9 @@
   "mcpServers": {
     "homekit": {
       "type": "stdio",
-      "command": "node",
+      "command": "/bin/sh",
       "args": [
-        "${CLAUDE_PLUGIN_ROOT}/mcp-server/dist/server.js"
+        "${CLAUDE_PLUGIN_ROOT}/scripts/claude-mcp.sh"
       ]
     }
   }

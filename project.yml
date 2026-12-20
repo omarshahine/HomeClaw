@@ -141,13 +141,6 @@ targets:
             echo "Marketing version set to $MARKETING_VERSION_FROM_TAG"
           fi
         basedOnDependencyAnalysis: false
-      - name: "Build MCP Server"
-        script: |
-          if command -v node &>/dev/null && [ -f "${PROJECT_DIR}/mcp-server/build.mjs" ]; then
-            cd "${PROJECT_DIR}"
-            node mcp-server/build.mjs 2>/dev/null || echo "warning: MCP server build skipped"
-          fi
-        basedOnDependencyAnalysis: false
     postBuildScripts:
       - name: "Bundle CLI + Resources"
         script: |
@@ -163,11 +156,8 @@ targets:
             cp "${BUILT_PRODUCTS_DIR}/homeclaw-cli" "${APP}/MacOS/homeclaw-cli"
           fi
 
-          # Copy mcp-server.js into Contents/Resources/
-          MCP_JS="${PROJECT_DIR}/mcp-server/dist/server.js"
-          if [ -f "${MCP_JS}" ]; then
-            cp "${MCP_JS}" "${APP}/Resources/mcp-server.js"
-          fi
+          # Old Claude Desktop entries invoke Node at this exact path.
+          cp "${PROJECT_DIR}/Resources/mcp-server.js" "${APP}/Resources/mcp-server.js" || exit 1
 
           # Copy openclaw plugin files into Contents/Resources/openclaw/
           # The OpenClaw installer (issue #63) requires compiled JS at
@@ -200,14 +190,14 @@ targets:
 
             cp "${OPENCLAW}/openclaw.plugin.json" "${DEST}/"
             cp "${OPENCLAW}/package.json" "${DEST}/"
-            cp -R "${OPENCLAW}/src" "${DEST}/src"
-            cp -R "${OPENCLAW}/skills" "${DEST}/skills"
-            cp -R "${OPENCLAW}/dist" "${DEST}/dist"
+            cp -R "${OPENCLAW}/src" "${DEST}/"
+            cp -R "${OPENCLAW}/skills" "${DEST}/"
+            cp -R "${OPENCLAW}/dist" "${DEST}/"
             if [ -d "${OPENCLAW}/agents" ]; then
-              cp -R "${OPENCLAW}/agents" "${DEST}/agents"
+              cp -R "${OPENCLAW}/agents" "${DEST}/"
             fi
             if [ -d "${OPENCLAW}/hooks" ]; then
-              cp -R "${OPENCLAW}/hooks" "${DEST}/hooks"
+              cp -R "${OPENCLAW}/hooks" "${DEST}/"
             fi
           fi
         basedOnDependencyAnalysis: false

@@ -32,9 +32,7 @@ identity/order in the submitted array and opaque guards, daemon-assigned event I
 ordering on readback without ignoring changed event content or counts, binding consent
 to the exact proposal, stale and
 concurrent changes, duplicate and any-change overlap, malformed explicit values,
-callback failure, readback failure/mismatch, and no retry/rollback. CLI and Node
-routing have separate fixture tests, and native/Node descriptors remain in the schema
-parity fixture. HTTP policy tests reject both mutation actions, including preview requests.
+callback failure, readback failure/mismatch, and no retry/rollback. Swift CLI and app routing have separate tests. The schema fixture covers all descriptors. HTTP policy tests reject both mutation actions, including preview requests.
 
 The production adapter resolves public HomeKit objects and calls `updateEvents` once.
 A real disabled, actionless fixture persisted both events but regenerated their IDs and
@@ -50,17 +48,16 @@ old event array to be restored over another client's edit.
 
 ## 1. Why this exists
 
-Recent PRs added CLI features fast and tests did not keep pace. Today:
+The original plan targeted gaps in CLI parsing, socket dispatch and HomeKit decoding.
+Swift package tests now cover the CLI and offline MCP discovery. Catalyst tests cover
+the native relay, registry and HTTP policy. The OpenClaw plugin has package and contract
+tests. Run the stdio smoke test against a built CLI with a synthetic App Group socket.
 
-- **30 CLI command files**, ~50 socket commands. Only **2** features have any tests
-  (`automations create-time`, `automations add-condition`), and those cover **argument
-  parsing only** — not execution.
-- **0 integration tests.** No test ever sends a command over the socket and checks the result.
-- **`mcp-server/server.js`** (Node) and the **OpenClaw plugin** have no tests at all.
-- **CI** builds `homeclaw-cli` + `mcp-server` and runs `swift test`, but validates no behavior.
+```bash
+node scripts/test-mcp-stdio.mjs /path/to/HomeClaw.app/Contents/MacOS/homeclaw-cli
+```
 
-The bugs in recent PRs (#65/#67 predicate decode, #68 socket self-heal) live in exactly the
-layer that has no coverage: the socket server + HomeKit decode path.
+The predicate decoding and socket recovery bugs in #65, #67 and #68 motivated this plan.
 
 ## 2. The architecture, in terms of what is testable
 
@@ -75,9 +72,9 @@ Four seams, each a different test layer:
 | Layer | What runs | Needs a live app? | Needs HomeKit? | Runs in CI today? |
 |-------|-----------|-------------------|----------------|-------------------|
 | **L1 — CLI parse/format** | `Command.parse()`, `.validate()`, response formatting | No | No | ✅ yes (SPM test target) |
-| **L2 — Socket dispatch + manager** | `SocketServer.processRequest` → `HomeKitManager` in demo mode | In-process (app target) | No (demo mode) | ❌ no (Catalyst app not built in CI) |
+| **L2 — Socket dispatch + manager** | `SocketServer.processRequest` → `HomeKitManager` in demo mode | In-process (app target) | No (demo mode) | Partial (Catalyst unit tests) |
 | **L3 — End-to-end CLI↔socket** | real `homeclaw-cli` ↔ real `HomeClaw.app` under `HOMECLAW_DEMO=1` | Yes | No (demo mode) | ❌ no (needs signed app) |
-| **L4 — MCP server** | `server.js` spawning the CLI | Depends (fake CLI or demo app) | No | ❌ no |
+| **L4 — MCP server** | `homeclaw-cli mcp` | Fake socket | No | Partial |
 
 **Crucial existing asset:** `HomeKitManager.isDemoMode` already routes ~16 socket commands
 to `DemoFixtures` (homes, rooms, accessories, scenes, control). That means L2/L3 testing of
@@ -98,7 +95,7 @@ Prioritize by **(risk of the code) × (cheapness of the test)**.
 3. **L3 end-to-end harness** — a shell/Swift harness that boots `HomeClaw.app` with
    `HOMECLAW_DEMO=1`, waits for the socket, runs `homeclaw-cli` subcommands, and asserts on
    `--json` output. This is the test that would have caught #65/#67/#68.
-4. **L4 MCP server** — spawn `server.js`, drive a fake CLI (or the demo app), assert tool I/O.
+4. **L4 MCP server** — spawn `homeclaw-cli mcp` against a fake socket, assert tool I/O.
 5. **CI wiring** — L1 stays in the existing `swift test` job. L2/L3/L4 need a signed-app job
    (self-hosted or a signing identity in Actions) gated to run on a schedule or on `cli`-labeled PRs.
 
@@ -146,7 +143,7 @@ Legend: ✅ has test · 🅿️ parse-only today · ⬜ none today · → target
 | **P1** | L1 parse/format tests for all 30 commands. Extend the existing pattern in `Tests/homeclaw-cliTests/`. Factor shared response-formatting helpers so they're unit-testable without a socket. | ~1–2 days | existing job, no changes |
 | **P2** | Extend `DemoFixtures` to cover automations, config, zones, triggers, webhooks, scene/room CRUD. Add a demo-mode reset hook so each test starts clean. | ~1–2 days | n/a (infra) |
 | **P3** | L3 end-to-end harness: boot demo app, poll socket, run CLI subcommands, assert `--json`. Golden-file the JSON shapes. Cover the recent-PR regressions explicitly (#65/#67/#68). | ~2–3 days | new signed-app job |
-| **P4** | L4 MCP tests: spawn `server.js`, assert each tool's request→CLI→response mapping. | ~1 day | new job (can reuse P3 app) |
+| **P4** | L4 MCP tests: spawn `homeclaw-cli mcp`, assert each tool's request→socket→response mapping. | ~1 day | new job (can reuse P3 app) |
 | **P5** | CI wiring: keep L1 in `swift test`; add a gated `integration` job (self-hosted signing or scheduled) for L2–L4. Document local run in CLAUDE.md. | ~0.5 day | workflow change |
 
 P1 + P2 are the floor and need no signing infrastructure. P3 is where the real regression

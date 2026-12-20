@@ -14,7 +14,7 @@ for Homebrew Python (`/opt/homebrew/bin/python3 -m pip install Pillow`).
 
 HomeClaw ships one product: the Mac Catalyst app `com.shahine.homeclaw` on the
 **Mac App Store** (ASC platform `MAC_OS`). `homeclaw-cli`, `macOSBridge.bundle`,
-`mcp-server.js` and the OpenClaw plugin are embedded in it. There is no iOS
+the OpenClaw plugin and a compatibility launcher for old Claude Desktop entries are embedded in it. There is no iOS
 listing and no Developer ID build: the HomeKit entitlement is App Store-only
 on macOS.
 
@@ -77,7 +77,7 @@ Host gotchas the script handles:
 | `info` | Version (nearest `v*` tag), build number, release tag, Xcode | — |
 | `status [--build N]` | ASC versions, builds, TestFlight groups (read-only) | `fastlane status`, `auth_check` |
 | `bump-build` | Write the next build number (and the tag's version) to `Resources/Info.plist` | the post-upload `chore(release)` commit |
-| `archive` | xcodegen + MCP build + archive only | `fastlane archive` |
+| `archive` | xcodegen + npm ci + archive only | `fastlane archive` |
 | `profiles [--repair] [--prune]` | Check, regenerate, or prune the App Store profiles | `sigh` (implicit) |
 | `beta [--dry-run]` | Archive, export `.pkg`, validate, upload to **TestFlight Internal Testers** | `fastlane upload` |
 | `external [--build N]` | Add a build to External Testers, notify, submit beta review | second half of `fastlane beta`, `fastlane submit_only` |
@@ -156,8 +156,8 @@ push checks warn instead, so the build path can be verified first):
   match the nearest tag and `Resources/Info.plist`.
 - `Resources/Info.plist`'s version matches the tag.
 - HEAD is on a remote branch.
-- `npm ci && npm run build:mcp` reproduces the committed
-  `mcp-server/dist/server.js` byte for byte (build 196 shipped a stale MCP SDK).
+- `npm ci` installs the locked build dependencies for the OpenClaw plugin.
+- The archive contains `Contents/Resources/mcp-server.js` for legacy Node configurations. Run `node scripts/test-mcp-stdio.mjs <app>/Contents/MacOS/homeclaw-cli` to verify direct Swift and legacy discovery.
 - The HomeKit entitlement is in `Resources/HomeClaw.entitlements`, and after
   archiving it is on the signed app and `homeclaw-cli` is sandboxed (build 154
   was rejected with error 90296 for an unsandboxed CLI).

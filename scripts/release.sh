@@ -8,7 +8,7 @@
 #   scripts/release.sh help
 #
 # HomeClaw ships one product: the Mac Catalyst app (bundle com.shahine.homeclaw)
-# on the Mac App Store, with homeclaw-cli, macOSBridge.bundle, mcp-server.js and
+# on the Mac App Store, with homeclaw-cli, macOSBridge.bundle and
 # the OpenClaw plugin embedded in it. There is no iOS App Store listing and no
 # Developer ID build (the HomeKit entitlement is App Store-only on macOS).
 #
@@ -356,8 +356,7 @@ restore_version_file() {
   fi
 }
 
-# REPO-SPECIFIC: pre-archive prep. Regenerate the Xcode project and build the
-# Node.js MCP launcher and fallback that get bundled into the app.
+# REPO-SPECIFIC: pre-archive prep. Regenerate the Xcode project and install OpenClaw build dependencies.
 prepare() {
   command -v xcodegen >/dev/null || die "xcodegen not installed. brew install xcodegen"
   ensure_no_concurrent_build
@@ -365,17 +364,8 @@ prepare() {
   step "Generate Xcode project"
   logged xcodegen xcodegen generate --use-cache --spec "$REPO_ROOT/project.yml" --project "$REPO_ROOT"
 
-  # npm ci, not the existing node_modules: a stale install silently bundles
-  # different dependency versions into the shipped mcp-server.js (build 196
-  # shipped MCP SDK 1.27.1 against a 1.30.0 lockfile).
-  step "Install locked npm dependencies and build the MCP launcher and fallback"
+  step "Install locked dependencies for the OpenClaw plugin"
   logged npm-ci npm ci --no-audit --no-fund
-  logged build-mcp npm run build:mcp
-
-  # The bundle goes into the app, so it must match the committed source.
-  local dist="mcp-server/dist/server.js"
-  git -C "$REPO_ROOT" diff --quiet HEAD -- "$dist" \
-    || die "$dist differs from the committed bundle after a clean build. Commit the rebuilt bundle (via PR) before releasing."
 
   # Without the HomeKit entitlement HMHomeManager silently returns zero homes.
   grep -q "com.apple.developer.homekit" "$REPO_ROOT/Resources/HomeClaw.entitlements" \
@@ -622,7 +612,7 @@ verify_archive_contents() {
     || die "The archived CLI failed to print MCP usage."
   grep -Eq '^USAGE: homeclaw-cli mcp([[:space:]]|$)' <<< "$mcp_help" \
     || die "The archived CLI is missing the MCP subcommand."
-  info "Bundle has HomeClaw, homeclaw-cli, macOSBridge.bundle, mcp-server.js, openclaw/"
+  info "Bundle has HomeClaw, homeclaw-cli, macOSBridge.bundle, openclaw/"
 
   # Without it HMHomeManager silently returns zero homes.
   codesign -d --entitlements :- "$app" 2>/dev/null | grep -q "com.apple.developer.homekit" \
@@ -727,7 +717,7 @@ Build + TestFlight
   status [--build N]       App Store Connect: versions, recent builds, TestFlight groups (read-only)
   bump-build               Set $INFO_PLIST to the next build number and the tag's version
                            (local only). Commit it, tag v<version>+<build>, push, then beta.
-  archive                  xcodegen + MCP build + archive only (no export, no upload)
+  archive                  xcodegen + npm ci + archive only (no export, no upload)
   beta [--dry-run]         Guards, fresh App Store profiles, archive, export .pkg, then upload
                            to TestFlight "$INTERNAL_GROUP" and wait for processing. Stops there.
                            --dry-run stops after 'asc xcode validate' (nothing uploaded).

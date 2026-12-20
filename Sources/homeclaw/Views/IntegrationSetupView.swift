@@ -7,6 +7,7 @@ import UIKit
 struct IntegrationSetupView: View {
     let onContinue: () -> Void
 
+    @State private var desktopNeedsRepair = false
     @State private var claudeDesktopInstalled = false
     @State private var claudeCodeInstalled = false
     @State private var openClawInstalled = false
@@ -16,8 +17,8 @@ struct IntegrationSetupView: View {
 
     // MARK: - Constants
 
-    private static let serverName = "homeclaw"
-    private static let legacyServerName = "homekit-bridge"
+    private static let serverName = DesktopMCPConfiguration.serverName
+    private static let legacyServerName = DesktopMCPConfiguration.legacyName
     private static let pluginPrefix = "homeclaw@"
     private static let legacyPluginPrefix = "homekit-bridge@"
     private static let githubRepo = "omarshahine/HomeClaw"
@@ -31,14 +32,8 @@ struct IntegrationSetupView: View {
         #endif
     }
 
-    private static var bundledCLIPath: String {
-        Bundle.main.bundlePath + "/Contents/MacOS/homeclaw-cli"
-    }
-
-    private static var claudeDesktopConfigPath: String {
-        AppConfig.realHomeDirectory
-            + "/Library/Application Support/Claude/claude_desktop_config.json"
-    }
+    private static let bundledCLIPath = DesktopMCPConfiguration.cliPath
+    private static let claudeDesktopConfigPath = DesktopMCPConfiguration.configPath
 
     private static var claudeCodeSettingsPath: String {
         AppConfig.realHomeDirectory + "/.claude/settings.json"
@@ -53,6 +48,15 @@ struct IntegrationSetupView: View {
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
             ? path : nil
+    }
+
+    private var desktopSubtitle: String {
+        guard Self.bundledCLIAvailable else { return "HomeClaw CLI missing" }
+        if desktopNeedsRepair { return "Repair the Claude Desktop connection to use the Swift CLI." }
+        if claudeDesktopInstalled && DesktopMCPConfiguration.migratedAtLaunch {
+            return "Updated to Swift MCP. Backup saved. Restart Claude Desktop."
+        }
+        return claudeDesktopInstalled ? "MCP server installed" : "One-click MCP config install"
     }
 
     // MARK: - Body
@@ -73,17 +77,29 @@ struct IntegrationSetupView: View {
             }
 
             VStack(spacing: 12) {
+                #if APP_STORE
+                HStack {
+                    Label("Claude Desktop", systemImage: "bubble.left.and.bubble.right.fill")
+                        .font(.headline)
+                    Spacer()
+                    DesktopMCPSetupButton()
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                .padding()
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                #else
                 integrationCard(
                     icon: "bubble.left.and.bubble.right.fill",
                     title: "Claude Desktop",
-                    subtitle: Self.bundledCLIAvailable
-                        ? (claudeDesktopInstalled ? "MCP server installed" : "One-click MCP config install")
-                        : "HomeClaw CLI missing",
+                    subtitle: desktopSubtitle,
+                    buttonTitle: desktopNeedsRepair ? "Repair" : "Set Up",
                     isInstalled: claudeDesktopInstalled,
                     isAvailable: Self.bundledCLIAvailable
                 ) {
                     installClaudeDesktop()
                 }
+                #endif
 
                 integrationCard(
                     icon: "terminal.fill",
@@ -144,6 +160,7 @@ struct IntegrationSetupView: View {
         icon: String,
         title: String,
         subtitle: String,
+        buttonTitle: String = "Set Up",
         isInstalled: Bool,
         isAvailable: Bool,
         action: @escaping () -> Void
@@ -169,7 +186,7 @@ struct IntegrationSetupView: View {
                     .foregroundStyle(.green)
                     .font(.title3)
             } else if isAvailable {
-                Button("Set Up") {
+                Button(buttonTitle) {
                     action()
                 }
                 .buttonStyle(.bordered)
@@ -184,7 +201,9 @@ struct IntegrationSetupView: View {
 
     private func refreshStatuses() {
         guard !UIRegressionEnvironment.enabled else { return }
+        #if !APP_STORE
         claudeDesktopInstalled = checkClaudeDesktopInstalled()
+        #endif
         claudeCodeInstalled = checkClaudeCodeInstalled()
         let ocStatus = checkOpenClawStatus()
         openClawDetected = ocStatus.detected
@@ -196,7 +215,10 @@ struct IntegrationSetupView: View {
               let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let servers = config["mcpServers"] as? [String: Any]
         else { return false }
-        return servers[Self.serverName] != nil || servers[Self.legacyServerName] != nil
+        let entry = (servers[Self.serverName] ?? servers[Self.legacyServerName]) as? [String: Any]
+        let installed = DesktopMCPConfiguration.isUsable(entry)
+        desktopNeedsRepair = entry != nil && !installed
+        return installed
     }
 
     private func checkClaudeCodeInstalled() -> Bool {
@@ -234,18 +256,10 @@ struct IntegrationSetupView: View {
             return
         }
 
-        let entry: [String: Any] = [
-            "command": Self.bundledCLIPath,
-            "args": ["mcp"],
-        ]
-
         do {
-            var config = readConfig(at: Self.claudeDesktopConfigPath) ?? [:]
-            var servers = config["mcpServers"] as? [String: Any] ?? [:]
-            servers.removeValue(forKey: Self.legacyServerName)
-            servers[Self.serverName] = entry
-            config["mcpServers"] = servers
-            try writeConfig(config, to: Self.claudeDesktopConfigPath)
+            try DesktopMCPConfiguration.update(
+                at: URL(fileURLWithPath: Self.claudeDesktopConfigPath), cli: Self.bundledCLIPath, migrationOnly: false)
+            desktopNeedsRepair = false
             claudeDesktopInstalled = true
             showFeedback("Claude Desktop configured — restart Claude Desktop to connect", isError: false)
         } catch {
@@ -301,19 +315,6 @@ struct IntegrationSetupView: View {
     private func openClawCLIPath() -> String? {
         ["/usr/local/bin/openclaw", "/opt/homebrew/bin/openclaw"]
             .first(where: { FileManager.default.fileExists(atPath: $0) })
-    }
-
-    private func readConfig(at path: String) -> [String: Any]? {
-        guard let data = FileManager.default.contents(atPath: path) else { return nil }
-        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-    }
-
-    private func writeConfig(_ config: [String: Any], to path: String) throws {
-        let dir = (path as NSString).deletingLastPathComponent
-        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let data = try JSONSerialization.data(
-            withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: URL(fileURLWithPath: path))
     }
 
     @discardableResult
@@ -383,6 +384,41 @@ struct IntegrationSetupView: View {
             if feedbackMessage == text {
                 feedbackMessage = nil
             }
+        }
+    }
+}
+
+/// App Store builds cannot read or write Claude Desktop's settings.
+struct DesktopMCPSetupButton: View {
+    @State private var showingConfig = false
+    @State private var copied = false
+
+    var body: some View {
+        Button("Show Config") {
+            copied = false
+            showingConfig = true
+        }
+        .sheet(isPresented: $showingConfig) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Set Up Claude Desktop").font(.title2.bold())
+                Text("In Claude Desktop, open Settings > Developer > Edit Config. If you already have servers, merge only the homeclaw entry into mcpServers. Keep your other entries. Save and restart Claude Desktop.")
+                if let json = try? DesktopMCPConfiguration.configurationJSON(cli: DesktopMCPConfiguration.cliPath) {
+                    ScrollView {
+                        Text(verbatim: json)
+                            .font(.system(.body, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Button(copied ? "Copied" : "Copy Config") {
+                        UIPasteboard.general.string = json
+                        copied = true
+                    }
+                } else {
+                    Text("Could not prepare the HomeClaw configuration.")
+                }
+                Button("Done") { showingConfig = false }
+            }
+            .padding(24)
         }
     }
 }

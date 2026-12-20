@@ -24,6 +24,8 @@ metadata:
 
 # HomeKit Control
 
+For OpenClaw MCP connections use `/Applications/HomeClaw.app/Contents/MacOS/homeclaw-cli` with arguments `["mcp"]`. The native plugin tools below invoke individual CLI commands.
+
 ## Golden Rule: Device Map First
 
 **Before your first HomeKit action in a session, read `memory/homekit-device-map.json`.**
