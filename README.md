@@ -618,6 +618,9 @@ existing trigger instead.
 Use `automations get` (MCP `action: "get"`) to inspect the existing events,
 conditions and linked actions before applying. Use it again to inspect the observed
 state if HomeClaw reports an unverified result.
+For temperature events, JSON `trigger_value`, `min`, and `max` are numeric
+Celsius values. Human-readable summaries follow the display unit. Pass the number
+directly as an edit threshold bound, or pass its decimal text as a trigger value.
 
 ```bash
 # Preview. Use names that resolve uniquely, or UUIDs.

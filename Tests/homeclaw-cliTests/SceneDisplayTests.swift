@@ -78,6 +78,14 @@ struct AutomationGetRenderingTests {
         #expect(line == "  when the first person arrives")
     }
 
+    @Test func characteristicEventPrefersFormattedTemperature() {
+        let event: [String: Any] = [
+            "type": "characteristic", "accessory": "Sensor", "characteristic": "current_temperature",
+            "trigger_value": 20.125, "trigger_value_display": "68°F",
+        ]
+        #expect(GetAutomation.formatEventLine(event) == "  Sensor: current_temperature = 68°F")
+    }
+
     @Test("button events keep the press and button index")
     func button() {
         let line = GetAutomation.formatEventLine([

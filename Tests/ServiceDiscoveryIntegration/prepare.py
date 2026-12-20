@@ -25,7 +25,7 @@ def extract(source, signature):
     return source[start:pos]
 manager = [extract(sources['manager'], signature) for signature in [
     'func listAccessories(homeID:', 'func listRooms(homeID:', 'func searchAccessories(query:',
-    'func deviceMap(homeID:', 'private func filteredHomes(homeID:',
+    'func deviceMap(homeID:', 'private func filteredHomes(homeID:', 'static func selectHomes<',
     'private func filterAccessories(_ accessories:', 'private func isAccessoryAllowed(_ accessory:',
     'private func buildRoomZoneLookup(for targetHomes:',
 ]]

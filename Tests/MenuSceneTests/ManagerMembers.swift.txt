@@ -2,9 +2,8 @@
     var homesReady = true
     let homes: [HMHome]
     let cache = FixtureCache()
-    init(home: HMHome) { homes = [home] }
-    func filteredHomes(homeID: String?) -> [HMHome] { homes }
+    init(home: HMHome, additionalHomes: [HMHome] = []) { homes = [home] + additionalHomes }
     func waitForReady() async {}
     enum ControlError: Error {
-        case accessoryNotFound(String), sceneNotFound(String), sceneUnavailableFromMenu(String)
+        case accessoryNotFound(String), sceneNotFound(String), sceneUnavailableFromMenu(String), homeNotFound(String)
     }

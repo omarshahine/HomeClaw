@@ -698,7 +698,7 @@ final class HomeKitManager: NSObject, Observable {
             return result
         }
 
-        guard let accessory = try findAccessory(id: id, homeID: homeID) else {
+        guard let accessory = try findAccessory(id: id, homeID: homeID, forWrite: true) else {
             throw ControlError.accessoryNotFound(id)
         }
         guard isAccessoryAllowed(accessory) else {
@@ -938,7 +938,7 @@ final class HomeKitManager: NSObject, Observable {
             }
             return scene
         }
-        let targetHomes = filteredHomes(homeID: homeID)
+        let targetHomes = try writeHomes(homeID: homeID)
 
         // UUID first, then name — across visible + trigger-owned hidden action
         // sets, matching get_scene's lookup (issue #76). Executing a hidden set
@@ -1014,7 +1014,7 @@ final class HomeKitManager: NSObject, Observable {
             }
             return result
         }
-        let targetHomes = filteredHomes(homeID: homeName)
+        let targetHomes = try writeHomes(homeID: homeName)
 
         // Accept UUID or name (issue #76: scene commands key uniformly on either).
         // Only visible action sets are deletable — removing trigger-owned hidden
@@ -4734,10 +4734,7 @@ final class HomeKitManager: NSObject, Observable {
     ) async throws -> [String: Any] {
         await waitForReady()
         if Self.isDemoMode { return DemoFixtures.importScene(name: name, actions: actions, dryRun: dryRun) }
-        let targetHomes = filteredHomes(homeID: homeName)
-        guard let home = targetHomes.first else {
-            throw ControlError.accessoryNotFound("No home found")
-        }
+        let home = try resolveHome(homeID: homeName)
 
         // Resolve each action to an accessory + characteristic + value
         var resolvedActions: [(accessory: HMAccessory, characteristic: HMCharacteristic, value: Any)] = []
@@ -5970,28 +5967,39 @@ final class HomeKitManager: NSObject, Observable {
     }
 
     private func filteredHomes(homeID: String?) -> [HMHome] {
-        // Single home — no ambiguity
-        if homes.count <= 1 { return homes }
+        Self.selectHomes(
+            homes, requested: homeID, preferred: HomeClawConfig.shared.defaultHomeID,
+            id: { $0.uniqueIdentifier.uuidString }, name: \.name, isPrimary: \.isPrimary
+        )
+    }
 
-        // Use explicit homeID if provided, otherwise fall back to configured default
-        let effectiveID = homeID ?? HomeClawConfig.shared.defaultHomeID
-
-        if let effectiveID {
-            // Match by UUID first, then by name
-            let byUUID = homes.filter {
-                $0.uniqueIdentifier.uuidString.caseInsensitiveCompare(effectiveID) == .orderedSame
-            }
-            if !byUUID.isEmpty { return byUUID }
-
-            let byName = homes.filter { $0.name.localizedCaseInsensitiveCompare(effectiveID) == .orderedSame }
-            if !byName.isEmpty { return byName }
+    /// An explicit selector limits the candidates even when there is only one home.
+    /// A stale configured default still falls back to the primary or first home.
+    static func selectHomes<Home>(
+        _ homes: [Home], requested: String?, preferred: String?,
+        id: (Home) -> String, name: (Home) -> String, isPrimary: (Home) -> Bool
+    ) -> [Home] {
+        func matches(_ selector: String) -> [Home] {
+            let byID = homes.filter { id($0).caseInsensitiveCompare(selector) == .orderedSame }
+            if !byID.isEmpty { return byID }
+            return homes.filter { name($0).localizedCaseInsensitiveCompare(selector) == .orderedSame }
         }
 
-        // No configured default or match failed — use primary home to avoid mixing
-        if let primary = homes.first(where: \.isPrimary) {
-            return [primary]
+        if let requested, !requested.isEmpty { return matches(requested) }
+
+        if let preferred {
+            let preferredHomes = matches(preferred)
+            if !preferredHomes.isEmpty { return preferredHomes }
         }
-        return [homes[0]]
+        return (homes.first(where: isPrimary) ?? homes.first).map { [$0] } ?? []
+    }
+
+    private func writeHomes(homeID: String?) throws -> [HMHome] {
+        let candidates = filteredHomes(homeID: homeID)
+        if let homeID, !homeID.isEmpty, candidates.isEmpty {
+            throw ControlError.homeNotFound(homeID)
+        }
+        return candidates
     }
 
     /// Returns the home that contains the given accessory, or nil if not found.
@@ -6003,8 +6011,9 @@ final class HomeKitManager: NSObject, Observable {
     /// matches more than one visible accessory throws `.ambiguousAccessory` rather
     /// than acting on whichever HomeKit enumerates first: duplicate names are
     /// common after a re-pair, and every write path resolves through here.
-    private func findAccessory(id: String, homeID: String? = nil) throws -> HMAccessory? {
-        let accessories = filteredHomes(homeID: homeID).flatMap(\.accessories)
+    private func findAccessory(id: String, homeID: String? = nil, forWrite: Bool = false) throws -> HMAccessory? {
+        let candidates = forWrite ? try writeHomes(homeID: homeID) : filteredHomes(homeID: homeID)
+        let accessories = candidates.flatMap(\.accessories)
         if let byID = accessories.first(where: {
             $0.uniqueIdentifier.uuidString.caseInsensitiveCompare(id) == .orderedSame
         }) {

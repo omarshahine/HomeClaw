@@ -20,6 +20,44 @@ final class HeaterCoolerMappingTests: XCTestCase {
         XCTAssertFalse(CharacteristicMapper.isWritable(HMCharacteristicTypeCurrentHeaterCoolerState))
     }
 
+    func testAutomationTemperaturesRoundTripInNativeUnitsWithFahrenheitDisplay() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let config = HomeClawConfig(directory: folder)
+        config.temperatureUnit = "F"
+        let celsius = 20.125
+        let eventID = UUID().uuidString
+
+        for type in [HMCharacteristicTypeCurrentTemperature, HMCharacteristicTypeTargetTemperature,
+                     HMCharacteristicTypeHeatingThreshold, HMCharacteristicTypeCoolingThreshold] {
+            XCTAssertEqual(CharacteristicMapper.formatValue(celsius, for: type, config: config), "68°F")
+
+            let value = AccessoryModel.automationEventValue(celsius, charType: type)
+            let encoded = try JSONSerialization.data(withJSONObject: ["trigger_value": value, "min": value, "max": value])
+            let event = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: NSNumber])
+            let triggerValue = try XCTUnwrap(event["trigger_value"])
+            XCTAssertEqual(triggerValue.doubleValue, celsius)
+            let retarget = try CharacteristicEventAppend.Request([
+                "id": "fixture", "event_id": eventID, "accessory_id": "sensor",
+                "characteristic": CharacteristicMapper.name(for: type),
+                "trigger_value": triggerValue.stringValue,
+            ], retarget: true)
+            let threshold = try CharacteristicEventAppend.ThresholdRequest([
+                "id": "fixture", "event_id": eventID,
+                "threshold_min": try XCTUnwrap(event["min"]), "threshold_max": try XCTUnwrap(event["max"]),
+            ])
+            for editedValue in [retarget.value, threshold.min, threshold.max] {
+                let text = try XCTUnwrap(editedValue)
+                let parsed = CharacteristicEventAppend.value(
+                    text, format: HMCharacteristicMetadataFormatFloat, minimum: nil, maximum: nil, valid: nil
+                )
+                XCTAssertEqual(parsed?.doubleValue, celsius)
+            }
+        }
+        XCTAssertEqual(AccessoryModel.automationEventValue(1, charType: HMCharacteristicTypeTargetDoorState) as? String,
+                       "closed")
+    }
+
     func testStatesAreReportedByName() {
         XCTAssertEqual(CharacteristicMapper.formatValue(0, for: HMCharacteristicTypeCurrentHeaterCoolerState), "inactive")
         XCTAssertEqual(CharacteristicMapper.formatValue(1, for: HMCharacteristicTypeCurrentHeaterCoolerState), "idle")

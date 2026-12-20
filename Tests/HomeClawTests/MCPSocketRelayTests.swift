@@ -243,6 +243,45 @@ final class MCPSocketRelayTests: XCTestCase {
         }
     }
 
+    func testRawControlValidatesDryRunBeforeDispatch() async throws {
+        let args = ["id": "fixture", "characteristic": "power", "value": "on"]
+        let control = RecordingControl()
+
+        for invalid: Any in ["yes", "", 0, 1, NSNull(), [], [:]] {
+            var requestArgs: [String: Any] = args
+            requestArgs["dry_run"] = invalid
+            let response = try await request("control", requestArgs, control: control)
+            XCTAssertEqual(response["success"] as? Bool, false)
+            XCTAssertEqual(response["error"] as? String, "'dry_run' must be a boolean")
+        }
+        let misplaced = try JSONSerialization.data(withJSONObject: [
+            "command": "control", "args": args, "dry_run": true,
+        ])
+        let line = await SocketServer.shared.processRequest(misplaced, control: control)
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        XCTAssertEqual(reply["success"] as? Bool, false)
+        XCTAssertEqual(reply["error"] as? String, "Put 'dry_run' in args.")
+        XCTAssertEqual(control.previews, 0)
+        XCTAssertEqual(control.writes, 0)
+
+        for preview: Any in [true, "TrUe"] {
+            var requestArgs: [String: Any] = args
+            requestArgs["dry_run"] = preview
+            let response = try await request("control", requestArgs, control: control)
+            XCTAssertEqual(response["success"] as? Bool, true)
+        }
+        XCTAssertEqual(control.previews, 2)
+        XCTAssertEqual(control.writes, 0)
+
+        for apply: Any? in [nil, false, "FaLsE"] {
+            var requestArgs: [String: Any] = args
+            requestArgs["dry_run"] = apply
+            let response = try await request("control", requestArgs, control: control)
+            XCTAssertEqual(response["success"] as? Bool, true)
+        }
+        XCTAssertEqual(control.writes, 3)
+    }
+
     func testMisplacedRootDryRunNeverReachesRegistry() async throws {
         let data = Data(#"{"command":"mcp_call","dry_run":true,"args":{"name":"homekit_status"}}"#.utf8)
         let line = await SocketServer.shared.processRequest(data, registry: UnexpectedCallRegistry())
@@ -601,5 +640,24 @@ private struct FixtureRegistry: MCPToolRegistry, MCPAccessoryControl {
         var result: [String: Any] = ["dry_run": dryRun, "verify": verify, "service_index": serviceIndex ?? -1]
         if let homeID { result["home_id"] = homeID }
         return result
+    }
+}
+
+@MainActor
+private final class RecordingControl: MCPAccessoryControl {
+    private(set) var previews = 0
+    private(set) var writes = 0
+
+    func controlAccessory(
+        id: String, characteristic: String, value: String, homeID: String?,
+        serviceType: String?, serviceName: String?, serviceID: String?, serviceIndex: Int?,
+        dryRun: Bool, verify: Bool
+    ) async throws -> [String: Any] {
+        if dryRun {
+            previews += 1
+        } else {
+            writes += 1
+        }
+        return ["dry_run": dryRun]
     }
 }

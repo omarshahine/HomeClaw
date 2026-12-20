@@ -60,6 +60,9 @@ methods = [extract(sources["manager"], signature) for signature in [
     "private func menuSceneDisabledReason(_ actionSet: HMActionSet, in home: HMHome)",
     "private func allActionSets(in home: HMHome)",
     "func triggerScene(id: String, homeID:",
+    "private func writeHomes(homeID:",
+    "private func filteredHomes(homeID:",
+    "static func selectHomes<",
 ]]
 model = [extract(sources["model"], signature) for signature in [
     "static func sceneSummary(_ actionSet: HMActionSet)",

@@ -367,22 +367,27 @@ enum CharacteristicMapper {
 
     // MARK: - Value Formatting
 
+    static func isCelsiusTemperature(_ characteristicType: String) -> Bool {
+        switch characteristicType {
+        case HMCharacteristicTypeCurrentTemperature, HMCharacteristicTypeTargetTemperature,
+             HMCharacteristicTypeHeatingThreshold, HMCharacteristicTypeCoolingThreshold:
+            return true
+        default:
+            return false
+        }
+    }
+
     /// Formats a characteristic value for display, handling enums like door/lock states.
-    /// Temperature values are converted to the configured unit (F/C) via HomeClawConfig.
-    static func formatValue(_ value: Any?, for characteristicType: String) -> String {
+    /// Temperature values are converted to the configured unit (F/C).
+    static func formatValue(
+        _ value: Any?, for characteristicType: String, config: HomeClawConfig? = nil
+    ) -> String {
         guard let value else { return "--" }
+        if isCelsiusTemperature(characteristicType), let number = value as? NSNumber {
+            return (config ?? .shared).formatTemperature(number.doubleValue)
+        }
 
         switch characteristicType {
-        case HMCharacteristicTypeCurrentTemperature,
-             HMCharacteristicTypeTargetTemperature,
-             HMCharacteristicTypeHeatingThreshold,
-             HMCharacteristicTypeCoolingThreshold:
-            if let num = value as? Double {
-                return HomeClawConfig.shared.formatTemperature(num)
-            } else if let num = value as? NSNumber {
-                return HomeClawConfig.shared.formatTemperature(num.doubleValue)
-            }
-
         case HMCharacteristicTypeCurrentLockMechanismState,
              HMCharacteristicTypeTargetLockMechanismState:
             if let intVal = value as? Int {

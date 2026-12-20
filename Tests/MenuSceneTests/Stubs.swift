@@ -42,18 +42,26 @@ final class HMActionSet {
 }
 final class HMTrigger { let actionSets: [HMActionSet]; init(_ sets: [HMActionSet]) { actionSets = sets } }
 final class HMHome {
-    let uniqueIdentifier = fixtureID(1)
-    let name = "Synthetic Home"
+    let uniqueIdentifier: UUID
+    let name: String
+    let isPrimary: Bool
     let rooms: [HMRoom]
     var actionSets: [HMActionSet]
     var triggers: [HMTrigger] = []
     var accessories: [HMAccessory] = []
     var executions: [UUID] = []
     @MainActor func executeActionSet(_ scene: HMActionSet) async throws { executions.append(scene.uniqueIdentifier) }
-    init(rooms: [HMRoom], scenes: [HMActionSet]) { self.rooms = rooms; actionSets = scenes }
+    init(rooms: [HMRoom], scenes: [HMActionSet], id: Int = 1, name: String = "Synthetic Home", isPrimary: Bool = true) {
+        uniqueIdentifier = fixtureID(id)
+        self.name = name
+        self.isPrimary = isPrimary
+        self.rooms = rooms
+        actionSets = scenes
+    }
 }
 @MainActor final class HomeClawConfig {
     static let shared = HomeClawConfig()
+    var defaultHomeID: String?
     var filterMode = "all"
     var allowedIDs: Set<String>? = nil
 }
