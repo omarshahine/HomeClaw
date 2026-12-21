@@ -93,6 +93,16 @@ function optionalFlag(args: string[], flag: string, value: unknown): void {
 	}
 }
 
+export function cliArguments(tool: ToolDef, params: Record<string, unknown>): string[] {
+	if (tool.optional && Object.hasOwn(params, 'dry_run')) {
+		if (typeof params.dry_run !== 'boolean') throw new Error('dry_run must be a boolean');
+		if (params.dry_run && !Object.hasOwn(tool.parameters.properties, 'dry_run')) {
+			throw new Error('This tool does not support dry_run');
+		}
+	}
+	return tool.buildArgs(params);
+}
+
 // ---------------------------------------------------------------------------
 // Tool definitions — each maps to a homeclaw-cli subcommand
 // ---------------------------------------------------------------------------
@@ -735,7 +745,7 @@ const pluginEntry: OpenClawPluginDefinition = definePluginEntry({
 
 				async execute(_id: string, params: Record<string, unknown>) {
 					try {
-						const args = tool.buildArgs(params);
+						const args = cliArguments(tool, params);
 						const { stdout } = await execFileAsync(cliPath, args, {
 							encoding: 'utf8',
 							timeout: 30_000,

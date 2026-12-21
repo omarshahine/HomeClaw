@@ -2,6 +2,44 @@ import Foundation
 
 // Included in both the Swift CLI and the Catalyst app.
 enum MCPToolDescriptors {
+    // Share the dry-run policy with stdio so a newer CLI can also guard an
+    // older app. Only reads and actions that consume the flag are safe.
+    static func allowsDryRun(tool: String, action: String?) -> Bool {
+        switch tool {
+        case "homekit_status", "homekit_rooms", "homekit_device_map", "homekit_events":
+            return true
+        case "homekit_accessories":
+            return ["list", "get", "get_lock_state", "search", "control"].contains(action ?? "list")
+        case "homekit_scenes":
+            return ["list", "get", "update"].contains(action ?? "list")
+        case "homekit_manage":
+            return [
+                "list_groups", "rename", "create_group", "add_to_group", "remove_from_group",
+                "rename_group", "delete_group", "set_display_as", "remove_accessory",
+                "assign_rooms", "create_room", "rename_room", "rename_scene", "remove_room",
+                "create_zone", "remove_zone", "add_room_to_zone", "remove_room_from_zone",
+            ].contains(action ?? "")
+        case "homekit_config":
+            return (action ?? "get") == "get"
+        case "homekit_webhook":
+            return (action ?? "status") == "status"
+        case "homekit_automations":
+            return [
+                "list", "get", "delete", "add_condition", "migrate_actions", "edit_threshold",
+                "append_event", "retarget_event", "edit", "create", "create_time", "create_presence",
+            ].contains(action ?? "list")
+        default:
+            return false
+        }
+    }
+
+    static let unsupportedDryRun = "This tool action does not support dry_run"
+
+    static func acceptsLegacyDryRun(tool: String, action: String?) -> Bool {
+        tool == "homekit_automations"
+            && ["create", "create_time", "create_presence", "delete", "add_condition", "edit"].contains(action ?? "")
+    }
+
     // Canonical stdio descriptors. Update the reviewed XCTest fixture after editing.
     // Check/regenerate: node scripts/check-mcp-schema-parity.mjs [--write]
     static let allToolsJSON: Data = Data(#"""

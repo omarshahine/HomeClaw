@@ -30,6 +30,27 @@ final class SocketServer: @unchecked Sendable {
     private var intentionallyStopped = false
     private let watchdogInterval: TimeInterval = 30
 
+    // An explicit preview may reach only read operations or handlers that honor
+    // dry_run. New write commands must opt in after implementing a preview.
+    private static let dryRunSafeCommands: Set<String> = [
+        // Reads retain their existing behavior when sent a dry_run flag.
+        "mcp_tools", "status", "list_homes", "list_accessories", "list_all_accessories",
+        "get_lock_state", "get_accessory", "list_rooms", "list_scenes", "get_scene",
+        "device_map", "search", "get_config", "events", "event_log_stats",
+        "list_triggers", "list_groups", "list_automations", "get_automation", "webhook_log",
+        "webhook_log_stats",
+        // These handlers preview without changing the home.
+        "control", "preview_control", "delete_scene", "rename_scene", "assign_rooms", "rename",
+        "create_group", "add_to_group", "remove_from_group", "rename_group", "delete_group",
+        "set_display_as", "create_room", "rename_room", "remove_room", "remove_accessory",
+        "create_zone", "remove_zone", "add_room_to_zone", "remove_room_from_zone", "import_scene",
+        "create_automation", "create_time_automation", "create_presence_automation",
+        "delete_automation", "update_automation", "edit_automation", "add_automation_condition",
+        // These handlers default to a preview and reject dry_run combined with apply.
+        "migrate_automation_actions", "append_automation_event", "retarget_automation_event",
+        "edit_automation_threshold",
+    ]
+
     static func sceneUpdateReplacement(for command: String) -> Bool? {
         switch command {
         case "update_scene": true
@@ -784,6 +805,11 @@ final class SocketServer: @unchecked Sendable {
             dryRun = parsed
         } else {
             dryRun = false
+        }
+
+        if dryRun, !Self.dryRunSafeCommands.contains(command),
+           Self.sceneUpdateReplacement(for: command) == nil {
+            return encodeResponse(success: false, error: "Command '\(command)' does not support dry_run")
         }
 
         let hk = HomeKitManager.shared

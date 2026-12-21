@@ -33,6 +33,10 @@ enum ToolHandlers {
             return error("home_id must not be blank")
         }
         guard validateArguments(args, tool: name, isHTTP: isHTTP) else { return error("Invalid arguments") }
+        if dryRunValue(args, tool: name) == true,
+           !MCPToolDescriptors.allowsDryRun(tool: name, action: string(args, "action")) {
+            return error(MCPToolDescriptors.unsupportedDryRun)
+        }
 
         do {
             let result: Any = try await { () async throws -> Any in
@@ -158,10 +162,7 @@ enum ToolHandlers {
         if let boolean = jsonBoolean(value) { return boolean }
         // These legacy Node actions recognize the exact string "true" as preview
         // and "false" as apply. Consent-sensitive actions still require booleans.
-        guard tool == "homekit_automations",
-              let action = string(args, "action"),
-              ["create", "create_time", "create_presence", "delete", "add_condition", "edit"].contains(action)
-        else { return nil }
+        guard MCPToolDescriptors.acceptsLegacyDryRun(tool: tool, action: string(args, "action")) else { return nil }
         return legacyBooleanString(value)
     }
 
