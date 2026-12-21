@@ -291,6 +291,27 @@ final class MCPSocketRelayTests: XCTestCase {
         }
     }
 
+    func testRawSceneTriggerRejectsDryRunWithoutExecuting() async throws {
+        let recorder = RecordingControl()
+
+        for preview: Any in [true, "TrUe"] {
+            let reply = try await request("trigger_scene", [
+                "id": "fixture", "home": "Annex", "dry_run": preview,
+            ], homeRouting: recorder)
+            XCTAssertEqual(reply["success"] as? Bool, false)
+            XCTAssertEqual(reply["error"] as? String, "Command 'trigger_scene' does not support dry_run")
+            XCTAssertTrue(recorder.homeScopes.isEmpty)
+        }
+
+        for apply: Any? in [nil, false, "FaLsE"] {
+            var args: [String: Any] = ["id": "fixture", "home": "Annex"]
+            args["dry_run"] = apply
+            let reply = try await request("trigger_scene", args, homeRouting: recorder)
+            XCTAssertEqual(reply["success"] as? Bool, true)
+        }
+        XCTAssertEqual(recorder.homeScopes, ["ANNEX-ID", "ANNEX-ID", "ANNEX-ID"])
+    }
+
     func testRawControlValidatesDryRunBeforeDispatch() async throws {
         let args = ["id": "fixture", "characteristic": "power", "value": "on"]
         let control = RecordingControl()
