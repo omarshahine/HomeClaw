@@ -93,15 +93,22 @@ struct MCPCommand: ParsableCommand {
         await server.setHandler(for: CallTool.self) { params, _ in
             do {
                 let arguments = params.arguments ?? [:]
-                // Older relay apps can ignore dry_run for migrations.
-                if params.name == "homekit_automations", arguments["action"] == .string("migrate_actions"),
-                   let dryRun = arguments["dry_run"] {
-                    guard dryRun == .bool(true) || dryRun == .bool(false) else {
+                if let dryRun = arguments["dry_run"] {
+                    let action = arguments["action"]?.stringValue
+                    let legacy = MCPToolDescriptors.acceptsLegacyDryRun(tool: params.name, action: action)
+                    guard dryRun == .bool(true) || dryRun == .bool(false)
+                            || (legacy && (dryRun == .string("true") || dryRun == .string("false"))) else {
                         throw CommandFailure("dry_run must be a boolean")
                     }
-                    let apply = arguments["apply"]
-                    if dryRun == .bool(true), apply == .bool(true) || apply == .string("true") {
-                        throw CommandFailure("apply and dry_run cannot both be true")
+                    if dryRun == .bool(true) || dryRun == .string("true") {
+                        guard MCPToolDescriptors.allowsDryRun(tool: params.name, action: action) else {
+                            throw CommandFailure(MCPToolDescriptors.unsupportedDryRun)
+                        }
+                        // Older relay apps can ignore dry_run for migrations.
+                        if params.name == "homekit_automations", action == "migrate_actions",
+                           arguments["apply"] == .bool(true) || arguments["apply"] == .string("true") {
+                            throw CommandFailure("apply and dry_run cannot both be true")
+                        }
                     }
                 }
                 let request: Value = [

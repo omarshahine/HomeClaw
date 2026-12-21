@@ -47,7 +47,7 @@ struct MCPCommandTests {
             switch message {
             case ["command": "mcp_tools"]:
                 return Data(#"{"success":true,"data":[{"name":"fixture","inputSchema":{"type":"object"}}]}"#.utf8)
-            case ["command": "mcp_call", "args": ["name": "fixture", "arguments": ["dry_run": true, "items": [1, "two"]]]]:
+            case ["command": "mcp_call", "args": ["name": "homekit_accessories", "arguments": ["action": "control", "dry_run": true]]]:
                 return Data(#"{"success":true,"data":{"ready":true}}"#.utf8)
             case ["command": "mcp_call", "args": ["name": "fixture", "arguments": [:]]]:
                 return Data(#"{"success":false,"error":"unverified","error_code":"write_unknown"}"#.utf8)
@@ -62,7 +62,7 @@ struct MCPCommandTests {
         _ = try await client.connect(transport: local)
         let list = try await client.listTools()
         #expect(list.tools.map(\.name) == ["fixture"])
-        let ok = try await client.callTool(name: "fixture", arguments: ["dry_run": true, "items": [1, "two"]])
+        let ok = try await client.callTool(name: "homekit_accessories", arguments: ["action": "control", "dry_run": true])
         #expect(!ok.isError)
         let text = try #require(ok.content.first?.textValue)
         #expect(try JSONDecoder().decode(Value.self, from: Data(text.utf8)) == ["ready": true])
@@ -72,6 +72,87 @@ struct MCPCommandTests {
         #expect(failed.structuredContent == ["error": "unverified", "error_code": "write_unknown"])
         await client.disconnect()
         await server.stop()
+    }
+
+    @Test func rejectsUnsupportedWritePreviewsBeforeRelay() async throws {
+        let server = await MCPCommand.makeServer { data in
+            let message = try JSONDecoder().decode(Value.self, from: data)
+            let arguments = message.objectValue?["args"]?.objectValue?["arguments"]?.objectValue
+            #expect(arguments?["dry_run"] == .bool(false))
+            return Data(#"{"success":true,"data":"forwarded"}"#.utf8)
+        }
+        let (local, remote) = InMemoryTransport.makePair()
+        try await server.start(transport: remote)
+        let client = Client(name: "fixture", version: "1")
+        _ = try await client.connect(transport: local)
+
+        for (tool, action) in [
+            ("homekit_scenes", "trigger"), ("homekit_automations", "enable"),
+            ("homekit_automations", "disable"), ("homekit_config", "set"),
+            ("homekit_webhook", "setup"), ("homekit_webhook", "test"), ("homekit_webhook", "reset"),
+        ] {
+            let result = try await client.callTool(
+                name: tool, arguments: ["action": .string(action), "dry_run": true]
+            )
+            #expect(result.isError)
+            #expect(result.content.first?.textValue == "This tool action does not support dry_run")
+        }
+        let malformed = try await client.callTool(
+            name: "homekit_accessories", arguments: ["action": "control", "dry_run": 1]
+        )
+        #expect(malformed.isError)
+        #expect(malformed.content.first?.textValue == "dry_run must be a boolean")
+        let allowed = try await client.callTool(
+            name: "homekit_scenes", arguments: ["action": "trigger", "dry_run": false]
+        )
+        #expect(!allowed.isError)
+        #expect(allowed.content.first?.textValue == "forwarded")
+        await client.disconnect()
+        await server.stop()
+    }
+
+    @Test func supportedWriteToolsRelayPreviewsWithoutApplying() async throws {
+        let home = MockHome()
+        let server = await MCPCommand.makeServer { try await home.exchange($0) }
+        let (local, remote) = InMemoryTransport.makePair()
+        try await server.start(transport: remote)
+        let client = Client(name: "fixture", version: "1")
+        _ = try await client.connect(transport: local)
+
+        let previews = [
+            ("homekit_accessories", "control"),
+            ("homekit_scenes", "update"),
+            ("homekit_manage", "create_room"),
+            ("homekit_automations", "delete"),
+        ]
+        for (tool, action) in previews {
+            let result = try await client.callTool(name: tool, arguments: ["action": .string(action), "dry_run": true])
+            #expect(!result.isError)
+            #expect(result.content.first?.textValue == "preview")
+        }
+        #expect(await home.previewedActions == previews.map { "\($0.0)/\($0.1)" })
+        #expect(await home.writes == 0)
+        await client.disconnect()
+        await server.stop()
+    }
+
+    private actor MockHome {
+        private(set) var previewedActions: [String] = []
+        private(set) var writes = 0
+
+        func exchange(_ data: Data) throws -> Data {
+            let message = try JSONDecoder().decode(Value.self, from: data)
+            let envelope = message.objectValue?["args"]?.objectValue
+            let arguments = envelope?["arguments"]?.objectValue
+            if arguments?["dry_run"] == .bool(true) {
+                let tool = try #require(envelope?["name"]?.stringValue)
+                let action = try #require(arguments?["action"]?.stringValue)
+                previewedActions.append("\(tool)/\(action)")
+                return Data(#"{"success":true,"data":"preview"}"#.utf8)
+            }
+            writes += 1
+            return Data(#"{"success":true,"data":"applied"}"#.utf8)
+        }
     }
 
     @Test func listsToolsBeforeAppStartsAndCallsAfterItConnects() async throws {

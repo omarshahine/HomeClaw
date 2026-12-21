@@ -36,7 +36,7 @@ final class SocketServer: @unchecked Sendable {
         // Reads retain their existing behavior when sent a dry_run flag.
         "mcp_tools", "status", "list_homes", "list_accessories", "list_all_accessories",
         "get_lock_state", "get_accessory", "list_rooms", "list_scenes", "get_scene",
-        "refresh_cache", "device_map", "search", "get_config", "events", "event_log_stats",
+        "device_map", "search", "get_config", "events", "event_log_stats",
         "list_triggers", "list_groups", "list_automations", "get_automation", "webhook_log",
         "webhook_log_stats",
         // These handlers preview without changing the home.

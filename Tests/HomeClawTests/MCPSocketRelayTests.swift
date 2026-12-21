@@ -312,6 +312,31 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(recorder.homeScopes, ["ANNEX-ID", "ANNEX-ID", "ANNEX-ID"])
     }
 
+    func testRawCacheRefreshRejectsDryRun() async throws {
+        let reply = try await request("refresh_cache", ["dry_run": true])
+        XCTAssertEqual(reply["success"] as? Bool, false)
+        XCTAssertEqual(reply["error"] as? String, "Command 'refresh_cache' does not support dry_run")
+    }
+
+    func testMCPRejectsUnsupportedWritePreviewsBeforeDispatch() async throws {
+        // If the guard regresses, missing IDs and invalid configuration keep
+        // these requests from invoking HomeKit writes or changing settings.
+        let requests: [(String, [String: Any])] = [
+            ("homekit_scenes", ["action": "trigger"]),
+            ("homekit_automations", ["action": "enable"]),
+            ("homekit_automations", ["action": "disable"]),
+            ("homekit_config", ["action": "set", "accessory_filter_mode": "invalid"]),
+            ("homekit_webhook", ["action": "setup", "url": ""]),
+        ]
+        for (tool, args) in requests {
+            var arguments = args
+            arguments["dry_run"] = true
+            let reply = try await request("mcp_call", ["name": tool, "arguments": arguments])
+            XCTAssertEqual(reply["success"] as? Bool, false, tool)
+            XCTAssertEqual(reply["error"] as? String, "This tool action does not support dry_run", tool)
+        }
+    }
+
     func testRawControlValidatesDryRunBeforeDispatch() async throws {
         let args = ["id": "fixture", "characteristic": "power", "value": "on"]
         let control = RecordingControl()

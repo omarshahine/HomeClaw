@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const { TOOLS, failurePayload } = await import('../openclaw/src/index.ts');
+const { TOOLS, cliArguments, failurePayload } = await import('../openclaw/src/index.ts');
 
 function cliError(stdout, stderr = 'Error: migrate-actions: 1 set(s) failed') {
 	return Object.assign(new Error('Command failed: homeclaw-cli automations migrate-actions'), { stdout, stderr, code: 1 });
@@ -61,4 +61,17 @@ test('set keeps the unconfirmed result distinct from success', () => {
 	const payload = failurePayload(cliError(JSON.stringify(report), 'Error: Write unconfirmed'), true);
 	assert.equal(payload.success, false);
 	assert.equal(payload.report.error_code, 'write_unconfirmed');
+});
+
+test('write tools reject dry runs they cannot forward to the CLI', () => {
+	const trigger = TOOLS.find((tool) => tool.name === 'homekit_trigger');
+	const migrate = TOOLS.find((tool) => tool.name === 'homekit_automations_migrate_actions');
+	assert.throws(() => cliArguments(trigger, { scene: 'Fixture', dry_run: true }), /does not support dry_run/);
+	assert.throws(() => cliArguments(migrate, { apply: true, dry_run: true }), /does not support dry_run/);
+	assert.deepEqual(cliArguments(trigger, { scene: 'Fixture', dry_run: false }), ['trigger', 'Fixture', '--json']);
+	for (const tool of TOOLS.filter((tool) => tool.optional)) {
+		assert.throws(() => cliArguments(tool, { dry_run: null }), /dry_run must be a boolean/, tool.name);
+	}
+	const removeScene = TOOLS.find((tool) => tool.name === 'homekit_delete_scene');
+	assert.ok(cliArguments(removeScene, { scene: 'Fixture', dry_run: true }).includes('--dry-run'));
 });
