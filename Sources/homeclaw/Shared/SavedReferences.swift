@@ -122,9 +122,12 @@ enum SavedReferenceResolver {
         // A home without accessories may still be loading, so it says nothing about what was removed.
         let filledHomes = Set(live.filter { $0.kind == .accessory }.compactMap(\.details.homeID))
         /// HomeKit may not list a look-alike for a while. Forget it only when it is seen to differ.
-        func remembered(_ kind: SavedReferenceKind, _ ids: [String], _ details: SavedReferenceDetails) -> [String] {
+        func remembered(
+            _ kind: SavedReferenceKind, _ ids: [String], _ details: SavedReferenceDetails,
+            unless differs: (SavedReferenceDetails, SavedReferenceDetails) -> Bool
+        ) -> [String] {
             ids.filter { id in
-                byID[Request(kind: kind, id: id).storageKey].map { couldBeSame(details, $0.details) } ?? true
+                byID[Request(kind: kind, id: id).storageKey].map { !differs(details, $0.details) } ?? true
             }
         }
 
@@ -136,7 +139,10 @@ enum SavedReferenceResolver {
                 targets[request] = current
             } else if var details {
                 let found = candidates(request.kind, details)
-                details.lookalikeIDs = remembered(request.kind, details.lookalikeIDs, details)
+                // The saved accessory may be any of these. If one is renamed or moved, it can be the
+                // right one, so only different hardware rules it out.
+                details.lookalikeIDs = remembered(
+                    request.kind, details.lookalikeIDs, details, unless: { !couldBeSameHardware($0, $1) })
                 if request.kind == .accessory, let id = details.homeID, filledHomes.contains(id) {
                     details.isRemoved = true
                 }
@@ -179,7 +185,8 @@ enum SavedReferenceResolver {
             details.manufacturer = details.manufacturer ?? old?.manufacturer
             details.model = details.model ?? old?.model
             details.serial = details.serial ?? old?.serial
-            let earlier = remembered(target.kind, old?.lookalikeIDs ?? [], details).filter { $0 != target.id }
+            let earlier = remembered(target.kind, old?.lookalikeIDs ?? [], details, unless: { !couldBeSame($0, $1) })
+                .filter { $0 != target.id }
             let current = candidates(target.kind, details).map(\.id).filter { $0 != target.id }
             details.lookalikeIDs = Set(earlier + current).sorted()
             outcomes[request] = .found(id: target.id, details: details)
@@ -190,10 +197,15 @@ enum SavedReferenceResolver {
     /// Whether two sets of details could describe one object. A value that is unknown on
     /// either side, for example because HomeKit has not loaded it yet, rules nothing out.
     private static func couldBeSame(_ a: SavedReferenceDetails, _ b: SavedReferenceDetails) -> Bool {
-        func agree(_ x: String?, _ y: String?) -> Bool { x == nil || y == nil || x == y }
-        return a.home == b.home && a.name == b.name && agree(a.room, b.room)
-            && agree(a.manufacturer, b.manufacturer) && agree(a.model, b.model) && agree(a.serial, b.serial)
+        a.home == b.home && a.name == b.name && agree(a.room, b.room) && couldBeSameHardware(a, b)
     }
+
+    /// The details that a user cannot change.
+    private static func couldBeSameHardware(_ a: SavedReferenceDetails, _ b: SavedReferenceDetails) -> Bool {
+        agree(a.manufacturer, b.manufacturer) && agree(a.model, b.model) && agree(a.serial, b.serial)
+    }
+
+    private static func agree(_ x: String?, _ y: String?) -> Bool { x == nil || y == nil || x == y }
 
     /// Every value must be equal, including the ones that are missing.
     private static func isExactMatch(_ saved: SavedReferenceDetails, _ live: SavedReferenceDetails) -> Bool {

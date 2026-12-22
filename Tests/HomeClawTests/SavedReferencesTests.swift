@@ -291,6 +291,18 @@ final class SavedReferencesTests: XCTestCase {
         }
     }
 
+    /// The renamed one may be the allowed one, so the other must not get its permission.
+    func testRenamingOneOfTwoLookalikesAfterARestartDoesNotChooseTheOther() {
+        for changed in [accessory("NEW-2", "Lamp 2"), accessory("NEW-2", "Lamp", room: "Room 2")] {
+            try? FileManager.default.removeItem(at: configFile)
+            let config = allowedLamp()
+            config.see([home("H2", "Home A"), accessory("NEW-1", "Lamp"), accessory("NEW-2", "Lamp")])
+            let live = [home("H2", "Home A"), accessory("NEW-1", "Lamp"), changed]
+            config.see(live)
+            assertNothingPassed(config, live)
+        }
+    }
+
     /// With no network at login, HomeKit can show a home long before its accessories.
     func testHomeThatStaysEmptyAfterARestartRecoversWhenItLoads() {
         let config = allowlist(["OLD", "OLD-F"], [
