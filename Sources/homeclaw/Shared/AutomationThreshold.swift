@@ -61,6 +61,25 @@ enum AutomationThreshold {
             && Double(text)?.isFinite == true
     }
 
+    /// Convert an integral decimal spelling to digits without rounding through a float.
+    static func integerText(_ text: String) -> String? {
+        guard let match = text.wholeMatch(of: /([+-]?)([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?/) else {
+            return nil
+        }
+        let fraction = match.3 ?? ""
+        let digits = match.2 + fraction
+        guard !digits.isEmpty else { return nil }
+        let significant = digits.drop(while: { $0 == "0" })
+        if significant.isEmpty { return "0" }
+        guard let exponent = Int(match.4 ?? "0") else { return nil }
+        let (shift, overflow) = exponent.subtractingReportingOverflow(fraction.count)
+        guard !overflow, shift > -significant.count, shift <= 20 else { return nil }
+        let sign = match.1 == "-" ? "-" : ""
+        if shift >= 0 { return sign + significant + String(repeating: "0", count: shift) }
+        guard significant.suffix(-shift).allSatisfy({ $0 == "0" }) else { return nil }
+        return sign + significant.dropLast(-shift)
+    }
+
     /// Validate and normalize the requested bounds.
     ///
     /// `format`/`minimum`/`maximum`/`valid` come from the trigger characteristic's

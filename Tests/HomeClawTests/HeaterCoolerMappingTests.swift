@@ -187,6 +187,17 @@ final class HeaterCoolerMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testHVACActionsRejectValuesThatRoundToAnInteger() {
+        for raw in ["1e-400", "-1e-400", "2.00000000000000001"] {
+            XCTAssertNil(HomeKitManager.parseActionValue(raw, property: "target_heating_cooling"), raw)
+        }
+        for (raw, expected) in [("0", 0), ("-0e-400", 0), ("2.0", 2), ("20e-1", 2)] {
+            XCTAssertEqual(HomeKitManager.parseActionValue(raw, property: "target_heating_cooling") as? NSNumber,
+                           NSNumber(value: expected), raw)
+        }
+    }
+
+    @MainActor
     func testHVACActionValidValuesApplyToNamesAndNumbers() {
         let property = "target_heating_cooling"
         for raw in ["cool", "2", "2.0"] {

@@ -5489,9 +5489,7 @@ final class HomeKitManager: NSObject, Observable {
            CharacteristicMapper.hvacModes[type] != nil {
             let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             let value: NSNumber
-            if let integer = Int(token) {
-                value = NSNumber(value: integer)
-            } else if let number = Double(token), let integer = Int(exactly: number) {
+            if let digits = AutomationThreshold.integerText(token), let integer = Int(digits) {
                 value = NSNumber(value: integer)
             } else if let mode = CharacteristicMapper.namedHVACMode(token, characteristicType: type) {
                 value = NSNumber(value: mode)
