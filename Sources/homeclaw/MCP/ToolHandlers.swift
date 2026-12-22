@@ -92,7 +92,9 @@ enum ToolHandlers {
                 case "homekit_config":
                     switch string(args, "action") ?? "get" {
                     case "get": return SocketServer.configSummary()
-                    case "set": return try await setConfig(args, config: .shared)
+                    case "set":
+                        hk.refreshSavedReferences()
+                        return try await setConfig(args, config: .shared)
                     default: throw HomeKitManager.ControlError.invalidArgument("unknown config action")
                     }
                 case "homekit_events":
@@ -389,8 +391,7 @@ enum ToolHandlers {
             config.defaultHomeID = await HomeKitManager.resolvedDefaultHomeID(home)
         }
         if let mode, !mode.isEmpty { config.filterMode = mode }
-        // The legacy stdio handler omits an empty array. Clearing the stored list
-        // here would make allowlist mode show every accessory.
+        // The legacy stdio handler omits an empty array, so it leaves the stored list as it is.
         if let ids = args["allowed_accessory_ids"] as? [String], !ids.isEmpty {
             config.setAllowedAccessories(ids)
         }

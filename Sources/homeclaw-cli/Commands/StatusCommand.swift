@@ -36,6 +36,7 @@ struct Status: ParsableCommand {
         print("  Homes:       \(homes)")
         print("  Accessories: \(accessories)")
         print("  CLI Socket:  \(SocketClient.socketPath)")
+        configurationWarningLines(status).forEach { print($0) }
 
         // Webhook circuit breaker status
         if let webhook = status["webhook"] as? [String: Any] {

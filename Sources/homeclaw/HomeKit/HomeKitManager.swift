@@ -322,6 +322,7 @@ final class HomeKitManager: NSObject, Observable {
     private var reachability = ReachabilityTracker()
     private var menuPushTask: Task<Void, Never>?
     private var hydrationRetryTask: Task<Void, Never>?
+    private var savedReferenceTask: Task<Void, Never>?
 
     private(set) var homes: [HMHome] = []
 
@@ -354,6 +355,39 @@ final class HomeKitManager: NSObject, Observable {
         manager.delegate = self
         homeManager = manager
         AppLogger.homekit.info("HMHomeManager created, waiting for homes...")
+
+        // HomeKit does not report every rename or room move. Keep the saved details
+        // current so they still match if the ids change at the next restart.
+        savedReferenceTask = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(300))
+                refreshSavedReferences()
+            }
+        }
+    }
+
+    // MARK: - Saved References
+
+    /// Updates the ids saved in the configuration from the current HomeKit objects.
+    func refreshSavedReferences() {
+        guard !Self.isDemoMode else { return }
+        HomeClawConfig.shared.updateLiveReferences(homes.flatMap { home in
+            [LiveReference(kind: .home, id: home.uniqueIdentifier.uuidString,
+                           details: SavedReferenceDetails(home: home.name, name: home.name))]
+                + home.accessories.map { accessory in
+                    LiveReference(
+                        kind: .accessory, id: accessory.uniqueIdentifier.uuidString,
+                        details: SavedReferenceDetails(
+                            home: home.name, name: accessory.name, room: accessory.room?.name,
+                            manufacturer: accessory.manufacturer, model: accessory.model,
+                            serial: AccessoryModel.serialNumber(of: accessory),
+                            homeID: home.uniqueIdentifier.uuidString))
+                }
+                + allActionSets(in: home).map { entry in
+                    LiveReference(kind: .scene, id: entry.actionSet.uniqueIdentifier.uuidString,
+                                  details: SavedReferenceDetails(home: home.name, name: entry.actionSet.name))
+                }
+        })
     }
 
     // MARK: - Readiness
@@ -382,6 +416,15 @@ final class HomeKitManager: NSObject, Observable {
     }
 
     var isReady: Bool { homesReady }
+
+    /// Accessories that the current filter exposes, across all homes.
+    var exposedAccessoryCount: Int {
+        if Self.isDemoMode {
+            let config = HomeClawConfig.shared
+            return config.filterMode == "allowlist" ? config.allowedIDs?.count ?? 0 : totalAccessoryCount
+        }
+        return filterAccessories(homes.flatMap(\.accessories)).count
+    }
 
     var totalAccessoryCount: Int {
         if Self.isDemoMode { return DemoFixtures.demoAccessoryCount }
@@ -5691,6 +5734,7 @@ final class HomeKitManager: NSObject, Observable {
     func listAllAccessories() async -> [[String: Any]] {
         await waitForReady()
         if Self.isDemoMode { return DemoFixtures.allAccessoriesWithHome() }
+        refreshSavedReferences()
         let bridgeMetadata = BridgeMetadata(homes: homes)
         return homes.flatMap { home in
             home.accessories.map { accessory in
@@ -5876,6 +5920,8 @@ final class HomeKitManager: NSObject, Observable {
         isWarmingCache = true
         defer { isWarmingCache = false }
 
+        // Accessories can load after their home. Match saved ids before filtering.
+        refreshSavedReferences()
         let start = Date()
         let allAccessories = homes.flatMap(\.accessories)
         let filtered = filterAccessories(allAccessories)
@@ -6050,18 +6096,16 @@ final class HomeKitManager: NSObject, Observable {
 
     private func filterAccessories(_ accessories: [HMAccessory]) -> [HMAccessory] {
         let config = HomeClawConfig.shared
-        guard config.filterMode == "allowlist",
-              let allowed = config.allowedIDs
-        else { return accessories }
+        guard config.filterMode == "allowlist" else { return accessories }
+        // No list means nothing was selected, so nothing is exposed.
+        let allowed = config.allowedIDs ?? []
         return accessories.filter { allowed.contains($0.uniqueIdentifier.uuidString) }
     }
 
     private func isAccessoryAllowed(_ accessory: HMAccessory) -> Bool {
         let config = HomeClawConfig.shared
-        guard config.filterMode == "allowlist",
-              let allowed = config.allowedIDs
-        else { return true }
-        return allowed.contains(accessory.uniqueIdentifier.uuidString)
+        guard config.filterMode == "allowlist" else { return true }
+        return config.allowedIDs?.contains(accessory.uniqueIdentifier.uuidString) == true
     }
 
     /// Resolve explicit socket selectors to a stable identity before dispatch.
@@ -6663,6 +6707,8 @@ extension HomeKitManager: HMHomeManagerDelegate {
     nonisolated func homeManagerDidUpdateHomes(_ manager: HMHomeManager) {
         Task { @MainActor in
             homes = manager.homes
+            // Before anything can read the filter or default home with the new ids.
+            refreshSavedReferences()
             let homeNames = manager.homes.map(\.name)
             AppLogger.homekit.info(
                 "HomeKit updated: \(manager.homes.count) home(s) [\(homeNames.joined(separator: ", "))], \(self.totalAccessoryCount) accessory(ies)"

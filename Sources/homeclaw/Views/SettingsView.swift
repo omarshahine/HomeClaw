@@ -183,6 +183,7 @@ private struct HomeKitSettingsView: View {
     @State private var accessoryCount = 0
     @State private var homes: [HomeInfo] = []
     @State private var selectedDefaultHome: String = ""
+    @State private var defaultHomeIsUnresolved = false
     @State private var isLoaded = false
 
     struct HomeInfo: Identifiable {
@@ -230,6 +231,16 @@ private struct HomeKitSettingsView: View {
                         .onChange(of: selectedDefaultHome) { _, newValue in
                             guard !newValue.isEmpty else { return }
                             HomeClawConfig.shared.defaultHomeID = newValue
+                            updateDefaultHomeNote()
+                        }
+
+                        if defaultHomeIsUnresolved {
+                            Label(
+                                "The saved active home was not found, so HomeClaw uses the primary home. Choose a home to fix this.",
+                                systemImage: "exclamationmark.triangle.fill"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.orange)
                         }
 
                         Text("All commands operate on the selected home.")
@@ -274,8 +285,13 @@ private struct HomeKitSettingsView: View {
             selectedDefaultHome = homes[0].id
             HomeClawConfig.shared.defaultHomeID = selectedDefaultHome
         }
+        updateDefaultHomeNote()
 
         isLoaded = true
+    }
+
+    private func updateDefaultHomeNote() {
+        defaultHomeIsUnresolved = HomeClawConfig.shared.unresolvedReferences.contains { $0.setting == .defaultHome }
     }
 }
 
@@ -284,6 +300,7 @@ private struct HomeKitSettingsView: View {
 private struct DeviceFilterSettingsView: View {
     @State private var filterMode = "all"
     @State private var allAccessories: [AccessoryItem] = []
+    @State private var missingCount = 0
     @State private var selectedHome = ""
     @State private var searchText = ""
     @State private var errorMessage: String?
@@ -418,6 +435,24 @@ private struct DeviceFilterSettingsView: View {
                 .disabled(filterMode == "all")
                 .opacity(filterMode == "all" ? 0.5 : 1.0)
 
+                if missingCount > 0 {
+                    HStack {
+                        Label(
+                            "Saved accessories not found: \(missingCount). They stay hidden. Select them again if they are listed above.",
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        Spacer()
+                        Button("Remove Missing") {
+                            HomeClawConfig.shared.removeUnresolvedAllowedAccessories()
+                            updateMissingCount()
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 6)
+                }
+
                 // Bottom toolbar
                 HStack {
                     Button("Select All") { setAll(true) }
@@ -497,8 +532,13 @@ private struct DeviceFilterSettingsView: View {
             guard !Task.isCancelled else { return }
             let ids = allAccessories.filter(\.isAllowed).map(\.id)
             HomeClawConfig.shared.filterMode = filterMode
-            HomeClawConfig.shared.setAllowedAccessories(ids)
+            HomeClawConfig.shared.setAllowedAccessories(ids, among: Set(allAccessories.map(\.id)))
+            updateMissingCount()
         }
+    }
+
+    private func updateMissingCount() {
+        missingCount = HomeClawConfig.shared.unresolvedReferences.count { $0.setting == .allowedAccessory }
     }
 
     // MARK: - Data Loading
@@ -530,9 +570,11 @@ private struct DeviceFilterSettingsView: View {
                 room: dict["room"] as? String ?? "",
                 homeName: dict["home_name"] as? String ?? "",
                 stateSummary: DeviceMap.stateSummary(from: state, category: category, reachable: reachable),
-                isAllowed: allowedIDs.isEmpty || allowedIDs.contains(id)
+                // Everything starts selected when the user has not limited access yet.
+                isAllowed: allowedIDs.contains(id) || (currentMode == "all" && allowedIDs.isEmpty)
             )
         }
+        updateMissingCount()
 
         // Default to first home
         if selectedHome.isEmpty, let firstName = homeNames.first {
@@ -695,6 +737,7 @@ private struct WebhookSettingsView: View {
     // Per-trigger wake mode: keyed by scene ID or accessory ID → "now" or "next-heartbeat"
     @State private var wakeModes: [String: String] = [:]
 
+    @State private var unresolvedTriggerCount = 0
     @State private var enabledSceneIDs: Set<String> = []
     @State private var enabledAccessoryIDs: Set<String> = []
     /// Tracks enabled per-characteristic triggers as "accessoryID:characteristic" compound keys.
@@ -1118,6 +1161,13 @@ private struct WebhookSettingsView: View {
                     Button("Select All") { selectAll(true) }
                     Button("Deselect All") { selectAll(false) }
                     Spacer()
+                    if unresolvedTriggerCount > 0 {
+                        Label("Triggers with a missing target: \(unresolvedTriggerCount)",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .help("These triggers do not fire. See them with homeclaw-cli triggers list.")
+                    }
                     Text("\(enabledCount) of \(totalCount) triggering webhooks")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -1129,6 +1179,9 @@ private struct WebhookSettingsView: View {
         .task {
             await loadSettings()
             loadCircuitState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .savedReferencesDidRecover)) { _ in
+            Task { await loadTriggers() }
         }
         .onReceive(
             NotificationCenter.default.publisher(for: .webhookCircuitStateDidChange)
@@ -1392,41 +1445,12 @@ private struct WebhookSettingsView: View {
             webhookToken = webhook.token
         }
 
-        let triggers = config.webhookTriggers
-        enabledSceneIDs = Set(triggers.compactMap(\.sceneID).filter { !$0.isEmpty })
-        // Accessory-level triggers (no characteristic filter)
-        enabledAccessoryIDs = Set(
-            triggers
-                .filter { $0.accessoryID != nil && ($0.characteristic == nil || $0.characteristic?.isEmpty == true) }
-                .compactMap(\.accessoryID)
-        )
-        // Per-characteristic triggers
-        enabledCharacteristics = Set(
-            triggers.compactMap { trigger -> String? in
-                guard let accID = trigger.accessoryID, !accID.isEmpty,
-                      let char = trigger.characteristic, !char.isEmpty
-                else { return nil }
-                return "\(accID):\(char)"
-            }
-        )
+        await loadTriggers()
+    }
 
-        // Load per-trigger wake modes
-        for trigger in triggers {
-            let mode = trigger.wakeMode ?? "next-heartbeat"
-            if let sceneID = trigger.sceneID, !sceneID.isEmpty {
-                wakeModes[sceneID] = mode
-            }
-            if let accID = trigger.accessoryID, !accID.isEmpty {
-                if let char = trigger.characteristic, !char.isEmpty {
-                    wakeModes["\(accID):\(char)"] = mode
-                } else {
-                    wakeModes[accID] = mode
-                }
-            }
-        }
-
+    @MainActor
+    private func loadTriggers() async {
         let hk = HomeKitManager.shared
-
         // Load scenes with home name
         let sceneList = await hk.listScenes()
         allScenes = sceneList.map { SceneItem(
@@ -1458,6 +1482,16 @@ private struct WebhookSettingsView: View {
                 characteristics: chars
             )
         }
+
+        // The lists wait for HomeKit, which can replace saved ids. Read the triggers after that,
+        // so a recovered trigger is shown as selected and is not added twice.
+        let config = HomeClawConfig.shared
+        let selection = WebhookTriggerSelection(config.webhookTriggers)
+        enabledSceneIDs = selection.sceneIDs
+        enabledAccessoryIDs = selection.accessoryIDs
+        enabledCharacteristics = selection.characteristics
+        wakeModes = selection.wakeModes
+        unresolvedTriggerCount = config.unresolvedReferences.count { $0.setting == .webhookTrigger }
 
         if selectedHome.isEmpty, let firstName = homeNames.first {
             selectedHome = firstName

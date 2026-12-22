@@ -978,6 +978,7 @@ final class SocketServer: @unchecked Sendable {
                 result = Self.configSummary()
 
             case "set_config":
+                hk.refreshSavedReferences()
                 if let homeID = args["default_home_id"] as? String {
                     HomeClawConfig.shared.defaultHomeID = await HomeKitManager.resolvedDefaultHomeID(homeID)
                 }
@@ -1064,6 +1065,7 @@ final class SocketServer: @unchecked Sendable {
                 result = HomeEventLogger.shared.logStats()
 
             case "list_triggers":
+                hk.refreshSavedReferences()
                 let triggers = HomeClawConfig.shared.webhookTriggers
                 result = ["triggers": triggers.map { triggerToDict($0) }] as [String: Any]
 
@@ -1085,6 +1087,7 @@ final class SocketServer: @unchecked Sendable {
                 trigger.agentName = args["agent_name"] as? String
                 trigger.agentDeliver = args["agent_deliver"] as? Bool
                     ?? (args["agent_deliver"] as? String).map { $0 == "true" }
+                hk.refreshSavedReferences()
                 HomeClawConfig.shared.addWebhookTrigger(trigger)
                 result = triggerToDict(trigger)
 
@@ -1100,27 +1103,30 @@ final class SocketServer: @unchecked Sendable {
                 guard let id = args["id"] as? String else {
                     return encodeResponse(success: false, error: "Missing 'id' argument")
                 }
-                guard var trigger = HomeClawConfig.shared.webhookTriggers.first(where: { $0.id == id }) else {
+                let updated = HomeClawConfig.shared.updateWebhookTrigger(
+                    id: id, refresh: { hk.refreshSavedReferences() }
+                ) { trigger in
+                    if let v = args["label"] as? String { trigger.label = v }
+                    if let v = args["enabled"] as? Bool { trigger.enabled = v }
+                    else if let v = (args["enabled"] as? String).map({ $0 == "true" }) { trigger.enabled = v }
+                    if let v = args["accessory_id"] as? String { trigger.accessoryID = v.isEmpty ? nil : v }
+                    if let v = args["scene_name"] as? String { trigger.sceneName = v.isEmpty ? nil : v }
+                    if let v = args["scene_id"] as? String { trigger.sceneID = v.isEmpty ? nil : v }
+                    if let v = args["characteristic"] as? String { trigger.characteristic = v.isEmpty ? nil : v }
+                    if let v = args["value"] as? String { trigger.value = v.isEmpty ? nil : v }
+                    if let v = args["message"] as? String { trigger.message = v.isEmpty ? nil : v }
+                    if let v = args["action"] as? String { trigger.action = v.isEmpty ? nil : v }
+                    if let v = args["wake_mode"] as? String { trigger.wakeMode = v.isEmpty ? nil : v }
+                    if let v = args["agent_prompt"] as? String { trigger.agentPrompt = v.isEmpty ? nil : v }
+                    if let v = args["agent_id"] as? String { trigger.agentId = v.isEmpty ? nil : v }
+                    if let v = args["agent_name"] as? String { trigger.agentName = v.isEmpty ? nil : v }
+                    if let v = args["agent_deliver"] as? Bool { trigger.agentDeliver = v }
+                    else if let v = args["agent_deliver"] as? String { trigger.agentDeliver = v == "true" }
+                }
+                guard let updated else {
                     return encodeResponse(success: false, error: "Trigger not found: \(id)")
                 }
-                if let v = args["label"] as? String { trigger.label = v }
-                if let v = args["enabled"] as? Bool { trigger.enabled = v }
-                else if let v = (args["enabled"] as? String).map({ $0 == "true" }) { trigger.enabled = v }
-                if let v = args["accessory_id"] as? String { trigger.accessoryID = v.isEmpty ? nil : v }
-                if let v = args["scene_name"] as? String { trigger.sceneName = v.isEmpty ? nil : v }
-                if let v = args["scene_id"] as? String { trigger.sceneID = v.isEmpty ? nil : v }
-                if let v = args["characteristic"] as? String { trigger.characteristic = v.isEmpty ? nil : v }
-                if let v = args["value"] as? String { trigger.value = v.isEmpty ? nil : v }
-                if let v = args["message"] as? String { trigger.message = v.isEmpty ? nil : v }
-                if let v = args["action"] as? String { trigger.action = v.isEmpty ? nil : v }
-                if let v = args["wake_mode"] as? String { trigger.wakeMode = v.isEmpty ? nil : v }
-                if let v = args["agent_prompt"] as? String { trigger.agentPrompt = v.isEmpty ? nil : v }
-                if let v = args["agent_id"] as? String { trigger.agentId = v.isEmpty ? nil : v }
-                if let v = args["agent_name"] as? String { trigger.agentName = v.isEmpty ? nil : v }
-                if let v = args["agent_deliver"] as? Bool { trigger.agentDeliver = v }
-                else if let v = args["agent_deliver"] as? String { trigger.agentDeliver = v == "true" }
-                HomeClawConfig.shared.updateWebhookTrigger(trigger)
-                result = triggerToDict(trigger)
+                result = triggerToDict(updated)
 
             case "delete_scene":
                 // 'name' accepts a scene name or UUID; 'id' is an alias so scene
@@ -1945,22 +1951,15 @@ final class SocketServer: @unchecked Sendable {
     @MainActor
     static func configSummary() -> [String: Any] {
         let hk = HomeKitManager.shared
+        hk.refreshSavedReferences()
         let homesList = hk.currentHomeSummaries()
         let allCount = hk.totalAccessoryCount
-        let filteredCount: Int
-        if HomeClawConfig.shared.filterMode == "allowlist",
-           let allowed = HomeClawConfig.shared.allowedIDs
-        {
-            filteredCount = allowed.count
-        } else {
-            filteredCount = allCount
-        }
         return [
             "config": HomeClawConfig.shared.toDict(),
             "homekit_ready": hk.isReady,
             "available_homes": homesList,
             "total_accessories": allCount,
-            "filtered_accessories": filteredCount,
+            "filtered_accessories": hk.exposedAccessoryCount,
         ]
     }
 
@@ -1978,6 +1977,8 @@ final class SocketServer: @unchecked Sendable {
             "accessories": hk.totalAccessoryCount,
             "cache": cacheInfo,
             "webhook": webhookStatus(),
+            "config_warnings": HomeClawConfig.shared.warnings,
+            "unresolved_references": HomeClawConfig.shared.unresolvedReferences.map(\.dictionary),
         ]
     }
 
@@ -2089,6 +2090,9 @@ final class SocketServer: @unchecked Sendable {
         if let v = t.agentId { dict["agent_id"] = v }
         if let v = t.agentName { dict["agent_name"] = v }
         if let v = t.agentDeliver { dict["agent_deliver"] = v }
+        if let unresolved = HomeClawConfig.shared.unresolvedReferences.first(where: { $0.triggerID == t.id }) {
+            dict["unresolved_reason"] = unresolved.reason.rawValue
+        }
         return dict
     }
 
