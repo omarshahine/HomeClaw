@@ -6,7 +6,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const read = name => JSON.parse(readFileSync(new URL(`../${name}`, import.meta.url), 'utf8'));
 
 /** Fail closed on new advisories, paths, consumers, or expired exceptions. */
-export function auditViolations({ report, explanation, policy, manifest, plugin, now = new Date() }) {
+export function auditViolations({ report, explanation, promzardExplanation, policy, manifest, plugin, now = new Date() }) {
   const failures = [];
   if (!(now < new Date(policy.expires))) failures.push(`Tar exception expired: ${policy.expires}`);
   if (manifest.dependencies?.npm || !manifest.devDependencies?.npm
@@ -51,8 +51,31 @@ export function auditViolations({ report, explanation, policy, manifest, plugin,
             || validScoped.some(entry => entry.advisories.includes(via.url?.replace('https://github.com/advisories/', ''))
               && tar.nodes.every(node => entry.paths.includes(node)))))) covered.add('tar');
   }
+  // One advisory in the npm init prompt, at one path, with one consumer.
+  // Unlike the policy file, these identities are fixed here on purpose.
+  const prompt = policy.promzardException;
+  if (prompt && vulnerabilities.promzard) {
+    const added = new Date(prompt.added);
+    const expires = new Date(prompt.expires);
+    const path = 'node_modules/npm/node_modules/promzard';
+    const consumer = 'node_modules/npm/node_modules/init-package-json';
+    const only = (list, value) => list?.length === 1 && list[0] === value;
+    const finding = vulnerabilities.promzard;
+    const meta = vulnerabilities['init-package-json'];
+    const entry = promzardExplanation?.[0];
+    if (added <= now && now < expires && expires <= new Date(policy.expires)
+        && prompt.reason?.trim() && prompt.upgradeBlocker?.trim()
+        && only(finding.nodes, path) && finding.via?.length === 1
+        && finding.via[0].name === 'promzard'
+        && finding.via[0].url === 'https://github.com/advisories/GHSA-fc4x-77cm-c82f'
+        && promzardExplanation?.length === 1 && entry.name === 'promzard' && entry.dev === true
+        && entry.location === path && only(entry.dependents?.map(edge => edge.from?.location), consumer)
+        && only(meta?.nodes, consumer) && only(meta?.via, 'promzard')) {
+      covered.add('promzard').add('init-package-json');
+    }
+  }
   // npm/OpenClaw meta-vulnerabilities are waived only when every contributing
-  // advisory is the already-covered tar finding, at these exact tool paths.
+  // advisory is an already-covered finding above, at these exact tool paths.
   const metaPaths = [
     ['libnpmdiff', ['node_modules/npm/node_modules/libnpmdiff']],
     ['node-gyp', ['node_modules/npm/node_modules/node-gyp']],
@@ -87,10 +110,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const policy = read('scripts/npm-audit-exceptions.json');
     const report = query(['audit', '--json'], [0, 1]);
     const explanation = query(['explain', 'tar', '--json'], [0]);
-    const failures = auditViolations({ report, explanation, policy, manifest: read('package.json'), plugin: read('openclaw/package.json') });
+    const promzardExplanation = report.vulnerabilities?.promzard
+      ? query(['explain', 'promzard', '--json'], [0]) : [];
+    const failures = auditViolations({ report, explanation, promzardExplanation, policy, manifest: read('package.json'), plugin: read('openclaw/package.json') });
     if (failures.length) throw new Error(failures.join('\n'));
     const scopedReviews = (policy.scopedAdvisories ?? []).map(entry => entry.reviewBy);
-    console.log(`Audit passed; only enumerated development-tool tar advisories excepted until ${policy.expires}.`
+    console.log(`Audit passed; only enumerated development-tool advisories excepted until ${policy.expires}.`
       + (scopedReviews.length ? ` Scoped exceptions require review by ${scopedReviews.sort()[0]}.` : '')
       + ` ${policy.issue}`);
   } catch (error) {

@@ -50,5 +50,12 @@
       "reason": "Both advisories require extracting an attacker-supplied archive through the async tar API. These copies belong only to the development npm toolchain and OpenClaw host SDK; neither is shipped with HomeClaw or its packed plugin, and no HomeClaw runtime path invokes them on archive input. Development installs use the locked registry dependencies and the integrity-pinned vendor rebuild sources. This exception does not cover applications that install or extract untrusted archives with these developer tools.",
       "upgradeBlocker": "First patched version is tar 8.0.0. Its create API returns a Web ReadableStream without on, pipe or concat; the pinned pacote and libnpmdiff consumers require those Node stream methods. Latest npm 12.2.3 and pacote 22.0.2 still require tar 7. Recheck compatible parent releases by the review date; do not extend this exception automatically."
     }
-  ]
+  ],
+  "promzardException": {
+    "advisory": "GHSA-fc4x-77cm-c82f",
+    "added": "2026-12-22T00:00:00Z",
+    "expires": "2027-01-04T23:59:59Z",
+    "reason": "promzard asks the questions of the interactive npm init command. It is bundled in the development-only npm package, is not in the HomeClaw app or the packed plugin, and no HomeClaw script or workflow runs npm init. The advisory needs an attacker who controls property names in the context object given to promzard.",
+    "upgradeBlocker": "Every promzard release up to 4.0.0, the latest, is affected and no fixed version exists. Remove this exception when npm bundles a fixed version."
+  }
 }

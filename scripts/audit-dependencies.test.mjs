@@ -117,3 +117,51 @@ for (const [label, change] of [
     assert.ok(auditViolations(input).length > 0);
   });
 }
+
+function promzardFixture() {
+  const input = fixture();
+  const path = 'node_modules/npm/node_modules/promzard';
+  const consumer = 'node_modules/npm/node_modules/init-package-json';
+  input.policy.promzardException = {
+    added: '2026-12-05T00:00:00Z', expires: '2027-01-04T23:59:59Z',
+    reason: 'Development-only prompt.', upgradeBlocker: 'No fixed version.',
+  };
+  input.promzardExplanation = [{ name: 'promzard', dev: true, location: path, dependents: [{ from: { location: consumer } }] }];
+  Object.assign(input.report.vulnerabilities, {
+    promzard: { nodes: [path], via: [{ name: 'promzard', url: 'https://github.com/advisories/GHSA-fc4x-77cm-c82f' }] },
+    'init-package-json': { nodes: [consumer], via: ['promzard'] },
+    npm: { nodes: ['node_modules/npm'], via: ['init-package-json', 'tar'] },
+  });
+  return input;
+}
+
+test('the promzard exception covers its one advisory and the npm findings it causes', () => {
+  assert.deepEqual(auditViolations(promzardFixture()), []);
+});
+
+for (const [label, change] of [
+  ['no exception', f => { delete f.policy.promzardException; }],
+  ['expiry reached', f => { f.now = new Date('2027-01-05T00:00:00Z'); f.policy.expires = '2027-02-01T00:00:00Z'; }],
+  ['expiry after the shared one', f => { f.policy.promzardException.expires = '2027-01-05T00:00:00Z'; }],
+  ['future added date', f => { f.policy.promzardException.added = '2026-12-07T00:00:00Z'; }],
+  ['invalid expiry', f => { f.policy.promzardException.expires = 'invalid'; }],
+  ['missing reason', f => { delete f.policy.promzardException.reason; }],
+  ['missing blocker', f => { delete f.policy.promzardException.upgradeBlocker; }],
+  ['different advisory', f => { f.report.vulnerabilities.promzard.via[0].url = 'https://github.com/advisories/GHSA-other'; }],
+  ['second advisory', f => { f.report.vulnerabilities.promzard.via.push({ name: 'promzard', url: 'https://github.com/advisories/GHSA-other' }); }],
+  ['different path', f => { f.report.vulnerabilities.promzard.nodes = ['node_modules/promzard']; }],
+  ['second path', f => { f.report.vulnerabilities.promzard.nodes.push('node_modules/promzard'); }],
+  ['second installed copy', f => { f.promzardExplanation.push({ ...f.promzardExplanation[0], location: 'node_modules/promzard' }); }],
+  ['shipped dependency', f => { f.promzardExplanation[0].dev = false; }],
+  ['missing explanation', f => { delete f.promzardExplanation; }],
+  ['other consumer', f => { f.promzardExplanation[0].dependents.push({ from: { location: 'openclaw' } }); }],
+  ['other init-package-json advisory', f => { f.report.vulnerabilities['init-package-json'].via.push({ name: 'init-package-json', url: 'https://github.com/advisories/GHSA-other' }); }],
+  ['other init-package-json path', f => { f.report.vulnerabilities['init-package-json'].nodes = ['node_modules/init-package-json']; }],
+  ['other vulnerable package', f => { f.report.vulnerabilities.read = { nodes: ['node_modules/npm/node_modules/read'], via: [{ name: 'read' }] }; }],
+]) {
+  test(`promzard exception rejects ${label}`, () => {
+    const input = promzardFixture();
+    change(input);
+    assert.ok(auditViolations(input).length > 0);
+  });
+}
