@@ -2217,7 +2217,7 @@ final class HomeKitManager: NSObject, Observable {
                 )
             } else {
                 guard let triggerValue else {
-                    throw ControlError.writeFailed("'trigger_value' is required when 'characteristic' is specified")
+                    throw ControlError.writeFailed("'trigger_value' must be provided as a string when 'characteristic' is specified")
                 }
                 guard let parsed = CharacteristicMapper.parseValue(triggerValue, for: triggerChar),
                       let nsCopying = (parsed as AnyObject) as? NSCopying else {
