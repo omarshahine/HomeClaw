@@ -16,6 +16,7 @@ import XCTest
 final class DemoThresholdAutomationTests: XCTestCase {
     private func create(
         characteristic: String = "current_light_level",
+        triggerType: String = "threshold",
         triggerValue: String? = nil,
         thresholdMin: String? = nil,
         thresholdMax: String? = nil,
@@ -24,7 +25,7 @@ final class DemoThresholdAutomationTests: XCTestCase {
         try XCTUnwrap(DemoFixtures.createAutomation(
             name: "Guest bath at dusk",
             accessoryID: DemoFixtures.accessories[0].id,
-            triggerType: "threshold",
+            triggerType: triggerType,
             pressType: nil,
             serviceIndex: nil,
             characteristic: characteristic,
@@ -53,6 +54,27 @@ final class DemoThresholdAutomationTests: XCTestCase {
         let detail = try XCTUnwrap(DemoFixtures.getAutomation(id: id))
         let events = try XCTUnwrap(detail["events"] as? [[String: Any]])
         return try XCTUnwrap(events.first { $0["type"] as? String == "threshold" })
+    }
+
+    func testTemperatureEventsExposeNativeNumbers() throws {
+        let threshold = try create(characteristic: "current_temperature", thresholdMin: "19.5", thresholdMax: "22.25")
+        let thresholdID = try XCTUnwrap(threshold["id"] as? String)
+        defer { try? remove(thresholdID) }
+        let range = try thresholdEvent(id: thresholdID)
+        XCTAssertEqual(range["min"] as? Double, 19.5)
+        XCTAssertEqual(range["max"] as? Double, 22.25)
+
+        let equality = try create(
+            characteristic: "target_temperature", triggerType: "characteristic", triggerValue: "21.5"
+        )
+        let equalityID = try XCTUnwrap(equality["id"] as? String)
+        defer { try? remove(equalityID) }
+        let detail = try XCTUnwrap(DemoFixtures.getAutomation(id: equalityID))
+        let events = try XCTUnwrap(detail["events"] as? [[String: Any]])
+        let event = try XCTUnwrap(events.first)
+        XCTAssertEqual(event["trigger_value"] as? Double, 21.5)
+        XCTAssertEqual(event["trigger_value_display"] as? String, HomeClawConfig.shared.formatTemperature(21.5))
+        XCTAssertEqual(event["press_type"] as? String, "target_temperature = 21.5")
     }
 
     func testDemoCreateEchoesNativeBounds() throws {

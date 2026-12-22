@@ -1391,6 +1391,14 @@ enum DemoFixtures {
         /// get shape — events[] + action_sets[].
         @MainActor
         func detailDict() -> [String: Any] {
+            let temperatureType = characteristic
+                .flatMap { CharacteristicMapper.characteristicType(forName: $0) }
+                .flatMap { CharacteristicMapper.isCelsiusTemperature($0) ? $0 : nil }
+            func temperatureNumber(_ text: String) -> NSNumber? {
+                guard temperatureType != nil else { return nil }
+                return AutomationThreshold.finiteNumber(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                    .map { NSNumber(value: $0) }
+            }
             var events: [[String: Any]] = []
             switch triggerType {
             case "time":
@@ -1398,17 +1406,21 @@ enum DemoFixtures {
             case "presence":
                 events.append(["type": "presence", "trigger_type": "presence", "summary": presenceSummary ?? "on presence change"])
             case "characteristic":
-                events.append(["accessory": accessoryName ?? "?", "press_type": "\(characteristic ?? "?") = \(triggerValue ?? "?")"])
+                var event: [String: Any] = [
+                    "accessory": accessoryName ?? "?",
+                    "press_type": "\(characteristic ?? "?") = \(triggerValue ?? "?")",
+                ]
+                if let temperatureType, let triggerValue, let number = temperatureNumber(triggerValue) {
+                    event["type"] = "characteristic"
+                    event["trigger_type"] = "characteristic"
+                    event["characteristic"] = characteristic
+                    event["trigger_value"] = AccessoryModel.automationEventValue(number, charType: temperatureType)
+                    event["trigger_value_display"] = CharacteristicMapper.formatValue(number, for: temperatureType)
+                }
+                events.append(event)
             case "threshold":
-                // Field names and wording follow the live read in
-                // `AccessoryModel.automationDetail`: the summary is the range alone ("≤ 20"),
-                // because the characteristic has its own field, and the bounds sit next to it.
-                // The values are native units, where live renders them with
-                // `CharacteristicMapper.formatValue` ("68°F"): a demo accessory carries no
-                // characteristic type, so there is no unit to format against, and inventing one
-                // would be worse than reporting the number. Like every other demo event kind,
-                // this one carries no UUID, so an `edit_threshold` `event_id` has to come from
-                // a live home rather than a preview.
+                // Demo events have no HomeKit event UUID. Keep Celsius bounds numeric
+                // like live readback and preserve the existing text for other sensors.
                 var thresholdEvent: [String: Any] = [
                     "type": "threshold",
                     "trigger_type": "threshold",
@@ -1416,8 +1428,8 @@ enum DemoFixtures {
                     "characteristic": characteristic ?? "?",
                     "summary": AutomationThreshold.describeRange(min: thresholdMin, max: thresholdMax),
                 ]
-                if let thresholdMin { thresholdEvent["min"] = thresholdMin }
-                if let thresholdMax { thresholdEvent["max"] = thresholdMax }
+                if let thresholdMin { thresholdEvent["min"] = temperatureNumber(thresholdMin) as Any? ?? thresholdMin }
+                if let thresholdMax { thresholdEvent["max"] = temperatureNumber(thresholdMax) as Any? ?? thresholdMax }
                 events.append(thresholdEvent)
             default:
                 var e: [String: Any] = ["accessory": accessoryName ?? "?", "press_type": pressType ?? "single"]
