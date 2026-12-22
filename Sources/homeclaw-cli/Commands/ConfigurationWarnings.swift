@@ -11,7 +11,7 @@ func configurationWarningLines(_ data: [String: Any]) -> [String] {
         let count = references.count(where: isIncluded)
         guard count > 5 else { return }
         references.removeAll(where: isIncluded)
-        references.append(["id": "Allow list", "message": "\(count) \(message) The JSON output lists each one."])
+        references.append(["id": "Allow list", "message": "\(count) \(message) `homeclaw-cli config --json` lists each one."])
     }
     summarize({ isAllowed($0) && !isWaiting($0) }, "selected accessories do not match exactly one accessory in HomeKit "
         + "now and stay hidden. Select them again to expose them.")

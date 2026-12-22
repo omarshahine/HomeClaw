@@ -85,23 +85,30 @@ import Foundation
         expect(events.first?["previous_value"] as? String, "false", "The event has the value from before")
         expect(WebhookReceiver.count, 1, "The trigger of the recovered accessory fires once")
 
-        // The door becomes reachable. One of its values does not load at first.
+        // The door becomes reachable. It opens after its contact was read, while HomeClaw still reads
+        // another value, which does not load at first.
+        new[1].value("late").onRead = { [door = new[1]] in
+            door.value("late").onRead = {}
+            change(door, "contact", to: "open")
+        }
         new[1].isReachable = true
         manager.accessoryDidUpdateReachability(new[1])
         await wait { new[1].value("late").isNotificationEnabled && manager.recoveredIsEmpty }
         await settle()
         expect(config.allowedIDs, [new[0].id, new[1].id], "It recovers as soon as it is reachable")
         expect(new[0].value("motion").reads, 1, "Only the recovered accessory is read")
-        expect(events.count, 1, "Its first read is not an event")
+        expect(events.count, 2, "Its first read is not an event, but a change during that read is one")
+        expect(events.contains { $0["previous_value"] as? String == "closed" }, true, "That event has the value from before")
+        expect(WebhookReceiver.count, 2, "The change during the read fires the trigger")
         change(new[1], "late", to: "1")
         await settle()
-        expect(events.count, 1, "A first value that comes late is not an event")
+        expect(events.count, 2, "A first value that comes late is not an event")
         change(new[1], "late", to: "2")
-        change(new[1], "contact", to: "open")
-        await wait { WebhookReceiver.count == 3 }
+        change(new[1], "contact", to: "closed")
+        await wait { WebhookReceiver.count == 4 }
         await settle()
-        expect(events.count, 3, "Later changes are events")
-        expect(WebhookReceiver.count, 3, "Its trigger fires")
+        expect(events.count, 4, "Later changes are events")
+        expect(WebhookReceiver.count, 4, "Its trigger fires")
 
         // The next full read keeps the values instead of dropping them because the list changed.
         let state = CharacteristicCache.shared.cachedState(for: new[1].id)
@@ -109,7 +116,7 @@ import Foundation
         await Task.yield()
         expect(CharacteristicCache.shared.cachedState(for: new[1].id), state, "The cache knows the recovered accessories")
         await settle()
-        expect(WebhookReceiver.count, 3, "Reading everything again fires nothing")
+        expect(WebhookReceiver.count, 4, "Reading everything again fires nothing")
 
         print(failures == 0 ? "PASS" : "FAIL: \(failures)")
         exit(failures == 0 ? 0 : 1)

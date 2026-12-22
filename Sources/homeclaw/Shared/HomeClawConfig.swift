@@ -226,13 +226,15 @@ final class HomeClawConfig: @unchecked Sendable {
     func setAllowedAccessories(_ ids: [String]) {
         config.allowedAccessoryIDs = ids.isEmpty ? nil : ids
         reconcileReferences()
+        // A waiting id and the only accessory that it may be are one selection. Keep the accessory, so
+        // that removing it later is enough to hide it.
+        let allowed = Set(config.allowedAccessoryIDs ?? [])
+        let double = Set(waitingAccessories.filter { $0.candidateID.map(allowed.contains) ?? false }.map(\.id))
+        if !double.isEmpty {
+            config.allowedAccessoryIDs?.removeAll(where: double.contains)
+            reconcileReferences()
+        }
         save()
-    }
-
-    /// Saves a selection made from a list of `known` accessories. Saved ids outside that
-    /// list are kept: the user could not see them, so did not deselect them.
-    func setAllowedAccessories(_ selected: [String], among known: Set<String>) {
-        setAllowedAccessories(selected + (config.allowedAccessoryIDs ?? []).filter { !known.contains($0) })
     }
 
     /// One accessory in a list where the user selects what is exposed.
@@ -245,26 +247,32 @@ final class HomeClawConfig: @unchecked Sendable {
         var isChosen = false
 
         var isWaiting: Bool { isAllowed && !isChosen && !waitingIDs.isEmpty }
+
+        /// Call this after the list was saved, so that a later save does not repeat this choice.
+        mutating func didSave() {
+            if isChosen { waitingIDs = [] }
+            isChosen = false
+        }
     }
 
-    /// Saves the list. `removing` are saved ids without a row that the user deselected as well.
+    /// Saves what the user switched, on top of the current selection: that can have changed after the
+    /// list was read. `removing` are saved ids without a row that the user deselected as well.
     func setAllowedAccessories(_ rows: [AllowListRow], removing: Set<String> = []) {
-        let saved = Set(config.allowedAccessoryIDs ?? [])
-        let selected = rows.filter(\.isAllowed).flatMap { row -> [String] in
-            guard row.isWaiting else { return [row.id] }
-            let waiting = row.waitingIDs.filter(saved.contains)
-            // If none is left, it was confirmed after the list was read, or removed.
-            return waiting.isEmpty && saved.contains(row.id) ? [row.id] : waiting
-        }
-        // Switching an accessory on or off also decides about each waiting one that it may be. Otherwise
-        // one that was switched off could be exposed when its serial number arrives.
-        let switched = Set(rows.filter(\.isChosen).map(\.id))
-        let settled = waitingAccessories.filter { reference in
+        let saved = config.allowedAccessoryIDs ?? []
+        let chosen = rows.filter(\.isChosen)
+        let switchedOff = Set(chosen.filter { !$0.isAllowed }.map(\.id))
+        // One that was switched off must not be exposed when its serial number arrives, so also remove
+        // each waiting id that it may be. Switching one on does not end the wait for another one.
+        let hidden = waitingAccessories.filter { reference in
             let key = SavedReferenceResolver.Request(kind: .accessory, id: reference.id).storageKey
             let possible = (config.savedReferences?[key]?.lookalikeIDs ?? []) + [reference.candidateID].compactMap { $0 }
-            return possible.contains(where: switched.contains)
+            return possible.contains(where: switchedOff.contains)
         }.map(\.id)
-        setAllowedAccessories(selected, among: removing.union(settled).union(rows.flatMap { [$0.id] + $0.waitingIDs }))
+        let removed = removing.union(switchedOff).union(hidden).union(chosen.flatMap(\.waitingIDs))
+        let kept = saved.filter { !removed.contains($0) }
+        // With nothing saved, the rows that start selected are part of the selection too.
+        let selected = (saved.isEmpty ? rows : chosen).filter { $0.isAllowed && !$0.isWaiting }.map(\.id)
+        setAllowedAccessories(kept + selected.filter { !kept.contains($0) })
     }
 
     /// Selected accessories that are not exposed yet, because HomeClaw waits for a serial number.

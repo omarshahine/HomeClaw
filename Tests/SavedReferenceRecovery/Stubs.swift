@@ -16,12 +16,15 @@ final class HMCharacteristic: @unchecked Sendable {
     var reads = 0
     /// Tells HomeClaw about a value, as the delegate of the accessory.
     var notify: () -> Void = {}
+    /// Runs when a read starts.
+    var onRead: () -> Void = {}
 
     init(_ type: String, _ deviceValue: Any?) { characteristicType = type; self.deviceValue = deviceValue }
 
     /// HomeKit also reports a value that was read to the delegate, before it completes the read.
     func readValue(_ completion: @escaping @Sendable (Error?) -> Void) {
         reads += 1
+        onRead()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.005) { [self] in
             guard deviceValue != nil else { return completion(CocoaError(.fileReadUnknown)) }
             value = deviceValue

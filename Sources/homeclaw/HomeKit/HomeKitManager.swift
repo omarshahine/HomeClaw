@@ -327,8 +327,8 @@ final class HomeKitManager: NSObject, Observable {
     /// Accessories that the allow list exposes again and whose values were not read yet.
     private var recoveredAccessoryIDs: Set<String> = []
     private var isWarmingRecovered = false
-    /// The recovered accessory that is read now.
-    private var warmingAccessoryID: String?
+    /// Characteristics of the recovered accessory that is read now whose first read is not complete.
+    private var unreadCharacteristicIDs: Set<UUID> = []
     /// "accessoryID:characteristic" of values that did not load after a recovery.
     private var missingFirstValues: Set<String> = []
 
@@ -431,9 +431,11 @@ final class HomeKitManager: NSObject, Observable {
         // An unreachable one stays in the list until it becomes reachable.
         while let accessory = nextRecoveredAccessory() {
             let id = accessory.uniqueIdentifier.uuidString
-            warmingAccessoryID = id
-            defer { warmingAccessoryID = nil }
-            await warm(accessory) { name, value in
+            unreadCharacteristicIDs = Set(accessory.services.flatMap(\.characteristics).map(\.uniqueIdentifier))
+            defer { unreadCharacteristicIDs = [] }
+            await warm(accessory) { characteristic, name, value in
+                // From here on, an update of this one is a change, also while the others are read.
+                unreadCharacteristicIDs.remove(characteristic.uniqueIdentifier)
                 guard let value else {
                     // A button has no value between two presses, so its next update is a press.
                     if name != "input_event" { missingFirstValues.insert("\(id):\(name)") }
@@ -459,9 +461,11 @@ final class HomeKitManager: NSObject, Observable {
     }
 
     /// Whether an update only tells the first value of a recovered accessory, and so is not a change.
-    private func isFirstValue(_ name: String, of accessoryID: String, previous: String?) -> Bool {
+    private func isFirstValue(
+        _ name: String, of accessoryID: String, characteristicID: UUID, previous: String?
+    ) -> Bool {
         let wasMissing = missingFirstValues.remove("\(accessoryID):\(name)") != nil
-        return warmingAccessoryID == accessoryID
+        return unreadCharacteristicIDs.contains(characteristicID)
             || (previous == nil && (wasMissing || recoveredAccessoryIDs.contains(accessoryID)))
     }
 
@@ -6013,7 +6017,7 @@ final class HomeKitManager: NSObject, Observable {
             guard accessory.isReachable else { continue }
 
             var state: [String: String] = [:]
-            await warm(accessory) { name, value in state[name] = value ?? "--" }
+            await warm(accessory) { _, name, value in state[name] = value ?? "--" }
             if !state.isEmpty {
                 cache.setValues(for: accessory.uniqueIdentifier.uuidString, state: state)
             }
@@ -6033,13 +6037,13 @@ final class HomeKitManager: NSObject, Observable {
 
     /// Reads the interesting values of an accessory and subscribes to their changes. Reports each
     /// value once it is read, or nil if the accessory gave none and HomeKit holds none.
-    private func warm(_ accessory: HMAccessory, report: (String, String?) -> Void) async {
+    private func warm(_ accessory: HMAccessory, report: (HMCharacteristic, String, String?) -> Void) async {
         for service in accessory.services {
             for characteristic in service.characteristics {
                 let name = CharacteristicMapper.name(for: characteristic.characteristicType)
                 guard AccessoryModel.isInterestingState(name) else { continue }
                 let succeeded = await readValueWithTimeout(characteristic).succeeded
-                report(name, succeeded || characteristic.value != nil
+                report(characteristic, name, succeeded || characteristic.value != nil
                     ? CharacteristicMapper.formatValue(characteristic.value, for: characteristic.characteristicType)
                     : nil)
                 // Subscribe to push notifications so the delegate callback fires
@@ -6873,7 +6877,8 @@ extension HomeKitManager: HMAccessoryDelegate {
 
             // Capture previous value before updating the cache
             let previousValue = cache.cachedState(for: accessoryID)?[name]
-            let isFirst = isFirstValue(name, of: accessoryID, previous: previousValue)
+            let isFirst = isFirstValue(
+                name, of: accessoryID, characteristicID: characteristic.uniqueIdentifier, previous: previousValue)
 
             // Update the single value in the cache
             var state = cache.cachedState(for: accessoryID) ?? [:]

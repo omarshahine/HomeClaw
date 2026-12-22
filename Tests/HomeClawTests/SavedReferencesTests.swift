@@ -256,7 +256,7 @@ final class SavedReferencesTests: XCTestCase {
         config.see(paired, now: start)
         config.see(paired, now: start + .seconds(300))
         assertNothingPassed(config, paired)
-        config.setAllowedAccessories(["PAIRED"], among: ["PAIRED"])
+        config.setAllowedAccessories([.init(id: "PAIRED", isAllowed: true, isChosen: true)])
         XCTAssertEqual(exposed(config, paired), ["PAIRED"])
 
         let live = [home("H2", "Home A"), accessory("NEW", "Lamp")]
@@ -377,7 +377,7 @@ final class SavedReferencesTests: XCTestCase {
             config.see(both)
             assertNothingPassed(config, both)
             if selectsAgain {
-                config.setAllowedAccessories(["NEW-1"], among: ["NEW-1", "NEW-2"])
+                config.setAllowedAccessories([.init(id: "NEW-1", isAllowed: true, isChosen: true), .init(id: "NEW-2", isAllowed: false)])
                 XCTAssertEqual(exposed(config, both), ["NEW-1"])
             }
             for live in [
@@ -736,41 +736,94 @@ final class SavedReferencesTests: XCTestCase {
         XCTAssertEqual(config.allowedIDs, ["NEW"])
     }
 
-    /// A client can save the new id while the old one still waits. Deselecting the row must remove both.
-    func testDeselectingAnAllowedCandidateAlsoRemovesTheWaitingID() {
-        let config = waitingConfig()
-        config.setAllowedAccessories(["OLD", "NEW"])
-        config.setAllowedAccessories([.init(id: "NEW", isAllowed: false, isChosen: true), .init(id: "FAN", isAllowed: false)])
+    /// A client can save the new id while the old one still waits. They are one selection, so removing
+    /// the new id, in Settings or by a client, must be enough.
+    func testRemovingAnAllowedCandidateAlsoRemovesTheWaitingID() {
         let live = [home("H2", "Home A"), accessory("NEW", "Lamp"), accessory("FAN", "Fan")]
-        config.see(live)
-        XCTAssertEqual(exposed(config, live), [])
+        let removals: [(HomeClawConfig) -> Void] = [
+            { $0.setAllowedAccessories([.init(id: "NEW", isAllowed: false, isChosen: true), .init(id: "FAN", isAllowed: false)]) },
+            { config in config.setAllowedAccessories((config.allowedIDs ?? []).filter { $0 != "NEW" }) },
+        ]
+        for remove in removals {
+            let config = waitingConfig()
+            config.setAllowedAccessories(["OLD", "NEW", "FAN"])
+            XCTAssertEqual(config.allowedIDs, ["NEW", "FAN"])
+            XCTAssertEqual(config.waitingAccessories, [])
+            remove(config)
+            config.see(live)
+            XCTAssertEqual(exposed(config, live), ["FAN"])
+        }
+    }
+
+    /// `OLD` waits, and `NEW` and `TWIN` may both be it, so neither is shown as selected.
+    private func twoCandidates() -> HomeClawConfig {
+        let config = waitingConfig()
+        config.see([
+            home("H2", "Home A"), notRead(accessory("NEW", "Lamp", serial: nil)), notRead(accessory("TWIN", "Lamp", serial: nil)),
+        ])
+        return config
+    }
+
+    /// The list was read before the recovery and is saved after it.
+    func testSavingAnotherChangeKeepsAnAccessoryThatRecoveredMeanwhile() {
+        let config = twoCandidates()
+        config.see([home("H2", "Home A"), accessory("NEW", "Lamp"), accessory("TWIN", "Lamp", serial: "S2")])
+        XCTAssertEqual(config.allowedIDs, ["NEW"])
+        config.setAllowedAccessories([
+            .init(id: "NEW", isAllowed: false), .init(id: "TWIN", isAllowed: false), .init(id: "FAN", isAllowed: true, isChosen: true),
+        ])
+        XCTAssertEqual(config.allowedIDs, ["NEW", "FAN"])
+    }
+
+    /// In mode `all` everything starts selected, so the first change must save the others too.
+    func testFirstChangeSavesTheRowsThatStartSelected() {
+        let config = load()
+        var list: [HomeClawConfig.AllowListRow] = [.init(id: "A", isAllowed: true), .init(id: "B", isAllowed: true)]
+        list[0].isAllowed = false
+        list[0].isChosen = true
+        config.setAllowedAccessories(list)
+        XCTAssertEqual(config.allowedIDs, ["B"])
+    }
+
+    func testAChoiceIsSavedOnce() {
+        let config = load()
+        var list: [HomeClawConfig.AllowListRow] = [
+            .init(id: "A", isAllowed: true, isChosen: true), .init(id: "B", isAllowed: false),
+        ]
+        config.setAllowedAccessories(list)
+        for index in list.indices { list[index].didSave() }
+        // A client replaces the selection while the list is open.
+        config.setAllowedAccessories(["C"])
+        list[1].isAllowed = true
+        list[1].isChosen = true
+        config.setAllowedAccessories(list)
+        XCTAssertEqual(config.allowedIDs, ["B", "C"])
     }
 
     /// Two may match and one is allowed itself. After it was deselected, the other is ruled out.
     func testDeselectingOneOfTwoCandidatesNeverExposesItLater() {
-        let config = waitingConfig()
-        config.see([
-            home("H2", "Home A"), notRead(accessory("NEW", "Lamp", serial: nil)), notRead(accessory("TWIN", "Lamp", serial: nil)),
-        ])
-        config.setAllowedAccessories(["OLD", "NEW"])
-        config.setAllowedAccessories([.init(id: "NEW", isAllowed: false, isChosen: true), .init(id: "TWIN", isAllowed: false)])
-        let live = [home("H2", "Home A"), accessory("NEW", "Lamp"), accessory("TWIN", "Lamp", serial: "S2")]
-        config.see(live)
-        XCTAssertEqual(exposed(config, live), [])
+        // It can also be switched on and off again before the list is saved.
+        for ids in [["OLD", "NEW"], ["OLD"]] {
+            let config = twoCandidates()
+            config.setAllowedAccessories(ids)
+            config.setAllowedAccessories([.init(id: "NEW", isAllowed: false, isChosen: true), .init(id: "TWIN", isAllowed: false)])
+            let live = [home("H2", "Home A"), accessory("NEW", "Lamp"), accessory("TWIN", "Lamp", serial: "S2")]
+            config.see(live)
+            XCTAssertEqual(exposed(config, live), [])
+        }
     }
 
-    /// Two may match, for example because one of them never gives a serial number.
-    func testChoosingOneOfTwoCandidatesEndsTheWait() {
-        let config = waitingConfig()
-        config.see([
-            home("H2", "Home A"), notRead(accessory("NEW", "Lamp", serial: nil)), notRead(accessory("TWIN", "Lamp", serial: nil)),
-        ])
-        let other = HomeClawConfig.AllowListRow(id: "FAN", isAllowed: true, isChosen: true)
-        config.setAllowedAccessories([.init(id: "NEW", isAllowed: false), .init(id: "TWIN", isAllowed: false), other])
-        XCTAssertEqual(config.allowedIDs, ["FAN", "OLD"])
-        config.setAllowedAccessories([.init(id: "NEW", isAllowed: true, isChosen: true), .init(id: "TWIN", isAllowed: false), other])
-        XCTAssertEqual(config.allowedIDs, ["NEW", "FAN"])
-        XCTAssertEqual(config.waitingAccessories, [])
+    /// The saved accessory can be the other one, so it must not be lost.
+    func testChoosingOneOfTwoCandidatesKeepsTheWait() {
+        for (new, twin, expected) in [("S1", "S2", ["NEW"]), ("S2", "S1", ["NEW", "TWIN"])] {
+            let config = twoCandidates()
+            config.setAllowedAccessories([.init(id: "NEW", isAllowed: true, isChosen: true), .init(id: "TWIN", isAllowed: false)])
+            XCTAssertEqual(config.allowedIDs, ["OLD", "NEW"])
+            XCTAssertEqual(config.waitingAccessories.map(\.id), ["OLD"])
+            let live = [home("H2", "Home A"), accessory("NEW", "Lamp", serial: new), accessory("TWIN", "Lamp", serial: twin)]
+            config.see(live)
+            XCTAssertEqual(exposed(config, live).sorted(), expected)
+        }
     }
 
     func testWebhookTabShowsAWaitingTriggerAtItsAccessory() {
@@ -816,10 +869,10 @@ final class SavedReferencesTests: XCTestCase {
         ])
         config.see([home("H2", "Home A"), accessory("NEW-1", "Lamp")])
         // Deselecting the visible accessory must not expose everything or drop the other one.
-        config.setAllowedAccessories([], among: ["NEW-1"])
+        config.setAllowedAccessories([.init(id: "NEW-1", isAllowed: false, isChosen: true)])
         XCTAssertEqual(config.allowedIDs, ["OLD-2"])
 
-        config.setAllowedAccessories(["NEW-1"], among: ["NEW-1"])
+        config.setAllowedAccessories([.init(id: "NEW-1", isAllowed: true, isChosen: true)])
         XCTAssertEqual(config.allowedIDs, ["NEW-1", "OLD-2"])
         config.see([home("H2", "Home A"), accessory("NEW-1", "Lamp"), accessory("NEW-2", "Fan")])
         XCTAssertEqual(config.allowedIDs, ["NEW-1", "NEW-2"])

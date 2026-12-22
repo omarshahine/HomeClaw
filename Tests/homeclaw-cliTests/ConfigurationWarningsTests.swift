@@ -41,6 +41,7 @@ struct ConfigurationWarningsTests {
         #expect(lines(224).count == 2)
         #expect(lines(224)[0].hasSuffix("H: Not found."))
         #expect(lines(224)[1].contains("224 selected accessories"))
+        #expect(lines(224)[1].contains("`homeclaw-cli config --json` lists each one"), "The JSON of `config --list-devices` does not")
     }
 
     @Test("Accessories that wait for a serial number are counted apart")

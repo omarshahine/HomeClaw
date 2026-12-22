@@ -577,6 +577,7 @@ private struct DeviceFilterSettingsView: View {
         HomeClawConfig.shared.filterMode = filterMode
         HomeClawConfig.shared.setAllowedAccessories(allAccessories.map(\.row), removing: removedIDs)
         removedIDs = []
+        for index in allAccessories.indices { allAccessories[index].row.didSave() }
         updateCounts()
     }
 
