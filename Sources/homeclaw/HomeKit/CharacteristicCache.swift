@@ -18,7 +18,8 @@ final class CharacteristicCache: @unchecked Sendable {
     struct CacheData: Codable {
         /// accessoryID -> {characteristicName: formattedValue}
         var values: [String: [String: String]] = [:]
-        /// SHA256 of sorted accessory UUIDs — stable across restarts
+        /// SHA256 of sorted accessory UUIDs. HomeKit can change these when the Mac
+        /// restarts; the cache is then invalidated and warmed again.
         var deviceHash: String?
         /// When the cache was last fully warmed
         var lastWarmed: Date?
@@ -115,7 +116,7 @@ final class CharacteristicCache: @unchecked Sendable {
 
     // MARK: - Device Hash
 
-    /// Computes a stable SHA256 hash from sorted accessory UUIDs.
+    /// Computes a SHA256 hash from sorted accessory UUIDs.
     static func computeDeviceHash(accessoryIDs: [String]) -> String {
         let sorted = accessoryIDs.sorted()
         let joined = sorted.joined(separator: ",")

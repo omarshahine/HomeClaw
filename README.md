@@ -1151,6 +1151,28 @@ An unreachable accessory whose node id is missing from `dns-sd` output has dropp
 
 The `--since` flag accepts ISO 8601 timestamps or duration shorthand: `1h`, `30m`, `2d`.
 
+### HomeKit ids can change
+
+HomeKit can give every home, room, accessory, service, scene and automation a new id when the Mac restarts. This was seen on more than one Mac. Apple documents the id only as "a unique identifier" and does not promise that it stays the same. HomeClaw reports the ids unchanged, so an id you saved from `list --json`, `device-map`, an event or an MCP tool can stop working after a restart.
+
+If you write a client or script:
+
+- Use an id only during the session in which you read it. Read the list again after a restart, or when an id returns "not found".
+- Save the home name, room name and accessory name instead, and look up the id from them. Accept the result only if exactly one accessory matches. Users can rename things, so handle "no match" too.
+- Most commands also accept a name in place of an id. Add `--home` or `home_id` when you have more than one home; it accepts a home name.
+- For Matter accessories you can also compare [`matter_node_id`](#matter-node-ids).
+- Do not use the serial number from `get --json` as a key. Accessories behind one bridge often share it.
+
+HomeClaw's own settings recover without action from you. With each id in the default home, the allow list and webhook triggers, HomeClaw saves the names (and, for an accessory, the manufacturer, model and serial number). If the id is gone, HomeClaw looks for exactly one item with the same details and saves its new id. If none or several match, HomeClaw keeps the setting and does not guess:
+
+| Setting | Until you fix it |
+|---------|------------------|
+| Default home | Commands without a home use the primary home |
+| Allow list | The accessory stays hidden |
+| Webhook trigger | The trigger does not fire |
+
+`homeclaw-cli status` and `homeclaw-cli config` show each such setting, and their JSON output (also `homekit_status` and `homekit_config` over stdio MCP) lists them in `unresolved_references`. A setting saved by an older version is completed the first time HomeClaw runs while its id still works. If the id had already changed by then, choose the home or accessory once more.
+
 ## Webhook
 
 HomeClaw pushes HomeKit events to [OpenClaw](https://openclaw.ai) via **mapped webhooks**. Only accessories and scenes with configured triggers fire webhooks -- untriggered events are logged to disk but not pushed. Reachability changes are opt-in: they fire only triggers whose characteristic is `reachable` (optionally with value `false` for drops only, and an accessory id for one device). Accessory triggers without that characteristic are not fired by reachability changes, so a flapping accessory does not flood them. A dedicated HomeClaw agent receives all events, classifies them by severity, and escalates noteworthy ones to the main agent.
@@ -1428,6 +1450,8 @@ homeclaw-cli config --filter-mode allowlist
 homeclaw-cli config --allow-accessories "uuid1,uuid2,uuid3"
 homeclaw-cli config --list-devices  # shows allowed/filtered status
 ```
+
+The allow list keeps working when [HomeKit ids change](#homekit-ids-can-change). An entry that no longer matches exactly one accessory stays hidden.
 
 ## Building
 

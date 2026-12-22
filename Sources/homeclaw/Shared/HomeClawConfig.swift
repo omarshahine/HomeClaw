@@ -12,6 +12,10 @@ final class HomeClawConfig: @unchecked Sendable {
     private let configDir: URL
     private let configFile: URL
     private var config: ConfigData
+    /// What HomeKit reported last. Nil until HomeKit has loaded.
+    private var liveReferences: [LiveReference]?
+    /// Saved homes, accessories and scenes that match nothing in HomeKit now.
+    private(set) var unresolvedReferences: [UnresolvedReference] = []
 
     struct WebhookConfig: Codable, Sendable {
         var enabled: Bool
@@ -30,7 +34,7 @@ final class HomeClawConfig: @unchecked Sendable {
     ///
     /// When `characteristic` and `value` are set alongside `accessoryID`,
     /// both conditions must match (AND logic).
-    struct WebhookTrigger: Codable, Sendable, Identifiable {
+    struct WebhookTrigger: Codable, Equatable, Sendable, Identifiable {
         var id: String                 // Unique trigger ID (UUID string)
         var label: String              // Human-readable label, e.g. "Front door unlocked"
         var enabled: Bool
@@ -81,6 +85,9 @@ final class HomeClawConfig: @unchecked Sendable {
         var webhook: WebhookConfig?
         var eventLog: EventLogConfig?
         var webhookTriggers: [WebhookTrigger]?
+        /// Details for finding the ids above again after HomeKit changes them,
+        /// keyed by `SavedReferenceResolver.Request.storageKey`.
+        var savedReferences: [String: SavedReferenceDetails]?
     }
 
     /// Sandbox-safe config directory under Application Support.
@@ -127,6 +134,7 @@ final class HomeClawConfig: @unchecked Sendable {
         get { config.defaultHomeID }
         set {
             config.defaultHomeID = newValue
+            reconcileReferences()
             save()
         }
     }
@@ -146,7 +154,100 @@ final class HomeClawConfig: @unchecked Sendable {
 
     func setAllowedAccessories(_ ids: [String]) {
         config.allowedAccessoryIDs = ids.isEmpty ? nil : ids
+        reconcileReferences()
         save()
+    }
+
+    /// Saves a selection made from a list of `known` accessories. Saved ids outside that
+    /// list are kept: the user could not see them, so did not deselect them.
+    func setAllowedAccessories(_ selected: [String], among known: Set<String>) {
+        setAllowedAccessories(selected + (config.allowedAccessoryIDs ?? []).filter { !known.contains($0) })
+    }
+
+    /// Removes allowed ids that match no accessory now. Does nothing when no other id is
+    /// left, because an empty list exposes every accessory.
+    func removeUnresolvedAllowedAccessories() {
+        let unresolved = Set(unresolvedReferences.filter { $0.setting == .allowedAccessory }.map(\.id))
+        let remaining = (config.allowedAccessoryIDs ?? []).filter { !unresolved.contains($0) }
+        guard !remaining.isEmpty else { return }
+        setAllowedAccessories(remaining)
+    }
+
+    // MARK: - Saved HomeKit references
+
+    /// Finds saved ids again after HomeKit changed them, and refreshes the saved details
+    /// of the ids that still match.
+    func updateLiveReferences(_ live: [LiveReference]) {
+        // No homes means HomeKit has not loaded, not that every saved id is gone.
+        guard live.contains(where: { $0.kind == .home }) else { return }
+        liveReferences = live
+        if reconcileReferences() { save() }
+    }
+
+    /// Returns whether `config` changed. Unresolved ids and their details are kept as they are.
+    @discardableResult
+    private func reconcileReferences() -> Bool {
+        guard let liveReferences else { return false }
+        typealias Request = SavedReferenceResolver.Request
+        var uses: [(setting: UnresolvedReference.Setting, request: Request, triggerID: String?)] = []
+        if let id = config.defaultHomeID, !id.isEmpty {
+            uses.append((.defaultHome, Request(kind: .home, id: id), nil))
+        }
+        for id in config.allowedAccessoryIDs ?? [] {
+            uses.append((.allowedAccessory, Request(kind: .accessory, id: id), nil))
+        }
+        for trigger in config.webhookTriggers ?? [] {
+            if let id = trigger.accessoryID, !id.isEmpty {
+                uses.append((.webhookTrigger, Request(kind: .accessory, id: id), trigger.id))
+            }
+            if let id = trigger.sceneID, !id.isEmpty {
+                uses.append((.webhookTrigger, Request(kind: .scene, id: id), trigger.id))
+            }
+        }
+
+        let saved = config.savedReferences ?? [:]
+        let outcomes = SavedReferenceResolver.resolve(Set(uses.map(\.request)), saved: saved, live: liveReferences)
+        func currentID(_ kind: SavedReferenceKind, _ id: String) -> String {
+            if case .found(let current, _)? = outcomes[Request(kind: kind, id: id)] { return current }
+            return id
+        }
+
+        var updated: [String: SavedReferenceDetails] = [:]
+        for (request, outcome) in outcomes {
+            switch outcome {
+            case .found(let id, let details): updated[Request(kind: request.kind, id: id).storageKey] = details
+            case .unresolved: updated[request.storageKey] = saved[request.storageKey]
+            }
+        }
+        let home = config.defaultHomeID.map { currentID(.home, $0) }
+        var seen: Set<String> = []
+        let allowed = config.allowedAccessoryIDs?.map { currentID(.accessory, $0) }.filter { seen.insert($0).inserted }
+        let triggers = config.webhookTriggers?.map { trigger in
+            var trigger = trigger
+            trigger.accessoryID = trigger.accessoryID.map { currentID(.accessory, $0) }
+            trigger.sceneID = trigger.sceneID.map { currentID(.scene, $0) }
+            return trigger
+        }
+
+        let unresolved = uses.compactMap { use -> UnresolvedReference? in
+            guard case .unresolved(let reason)? = outcomes[use.request] else { return nil }
+            return UnresolvedReference(
+                setting: use.setting, kind: use.request.kind, id: use.request.id, reason: reason,
+                details: saved[use.request.storageKey], triggerID: use.triggerID)
+        }
+        if unresolved != unresolvedReferences {
+            AppLogger.app.warning("Saved HomeKit references that match nothing now: \(unresolved.count)")
+            unresolvedReferences = unresolved
+        }
+
+        guard home != config.defaultHomeID || allowed != config.allowedAccessoryIDs
+            || triggers != config.webhookTriggers || updated != saved
+        else { return false }
+        config.defaultHomeID = home
+        config.allowedAccessoryIDs = allowed
+        config.webhookTriggers = triggers
+        config.savedReferences = updated.isEmpty ? nil : updated
+        return true
     }
 
     /// Temperature display unit: "F" or "C".
@@ -227,6 +328,7 @@ final class HomeClawConfig: @unchecked Sendable {
         get { config.webhookTriggers ?? [] }
         set {
             config.webhookTriggers = newValue.isEmpty ? nil : newValue
+            reconcileReferences()
             save()
         }
     }
@@ -268,6 +370,7 @@ final class HomeClawConfig: @unchecked Sendable {
         if let ids = config.allowedAccessoryIDs, !ids.isEmpty {
             dict["allowed_accessory_ids"] = ids
         }
+        dict["unresolved_references"] = unresolvedReferences.map(\.dictionary)
         dict["temperature_unit"] = temperatureUnit
         if let webhook = config.webhook {
             var whDict: [String: Any] = [

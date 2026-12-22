@@ -67,6 +67,9 @@ struct ListTriggers: ParsableCommand {
             } else if let sceneName = trigger["scene_name"] as? String {
                 details.append("scene: \(sceneName)")
             }
+            if let reason = trigger["unresolved_reason"] as? String {
+                details.append("target not found in HomeKit: \(reason)")
+            }
             if let char = trigger["characteristic"] as? String {
                 details.append("characteristic: \(char)")
             }

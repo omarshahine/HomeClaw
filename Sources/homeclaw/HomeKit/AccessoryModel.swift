@@ -31,6 +31,18 @@ enum AccessoryModel {
         }
     }
 
+    /// The serial number HomeKit already holds. This performs no read. It is not a unique
+    /// key: accessories behind one bridge often share it.
+    static func serialNumber(of accessory: HMAccessory) -> String? {
+        for service in accessory.services where service.serviceType == HMServiceTypeAccessoryInformation {
+            for characteristic in service.characteristics
+            where CharacteristicMapper.name(for: characteristic.characteristicType) == "serial_number" {
+                if let value = characteristic.value as? String, !value.isEmpty { return value }
+            }
+        }
+        return nil
+    }
+
     /// Summary of a home.
     static func homeSummary(_ home: HMHome) -> [String: Any] {
         [

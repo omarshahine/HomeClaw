@@ -978,6 +978,7 @@ final class SocketServer: @unchecked Sendable {
                 result = await Self.configSummary()
 
             case "set_config":
+                hk.refreshSavedReferences()
                 if let homeID = args["default_home_id"] as? String {
                     HomeClawConfig.shared.defaultHomeID = await HomeKitManager.resolvedDefaultHomeID(homeID)
                 }
@@ -1064,6 +1065,7 @@ final class SocketServer: @unchecked Sendable {
                 result = HomeEventLogger.shared.logStats()
 
             case "list_triggers":
+                hk.refreshSavedReferences()
                 let triggers = HomeClawConfig.shared.webhookTriggers
                 result = ["triggers": triggers.map { triggerToDict($0) }] as [String: Any]
 
@@ -1085,6 +1087,7 @@ final class SocketServer: @unchecked Sendable {
                 trigger.agentName = args["agent_name"] as? String
                 trigger.agentDeliver = args["agent_deliver"] as? Bool
                     ?? (args["agent_deliver"] as? String).map { $0 == "true" }
+                hk.refreshSavedReferences()
                 HomeClawConfig.shared.addWebhookTrigger(trigger)
                 result = triggerToDict(trigger)
 
@@ -1119,6 +1122,7 @@ final class SocketServer: @unchecked Sendable {
                 if let v = args["agent_name"] as? String { trigger.agentName = v.isEmpty ? nil : v }
                 if let v = args["agent_deliver"] as? Bool { trigger.agentDeliver = v }
                 else if let v = args["agent_deliver"] as? String { trigger.agentDeliver = v == "true" }
+                hk.refreshSavedReferences()
                 HomeClawConfig.shared.updateWebhookTrigger(trigger)
                 result = triggerToDict(trigger)
 
@@ -1945,21 +1949,14 @@ final class SocketServer: @unchecked Sendable {
     @MainActor
     static func configSummary() async -> [String: Any] {
         let hk = HomeKitManager.shared
+        hk.refreshSavedReferences()
         let homesList = await hk.listHomes()
         let allCount = hk.totalAccessoryCount
-        let filteredCount: Int
-        if HomeClawConfig.shared.filterMode == "allowlist",
-           let allowed = HomeClawConfig.shared.allowedIDs
-        {
-            filteredCount = allowed.count
-        } else {
-            filteredCount = allCount
-        }
         return [
             "config": HomeClawConfig.shared.toDict(),
             "available_homes": homesList,
             "total_accessories": allCount,
-            "filtered_accessories": filteredCount,
+            "filtered_accessories": hk.exposedAccessoryCount,
         ]
     }
 
@@ -1977,6 +1974,7 @@ final class SocketServer: @unchecked Sendable {
             "accessories": hk.totalAccessoryCount,
             "cache": cacheInfo,
             "webhook": webhookStatus(),
+            "unresolved_references": HomeClawConfig.shared.unresolvedReferences.map(\.dictionary),
         ]
     }
 
@@ -2088,6 +2086,9 @@ final class SocketServer: @unchecked Sendable {
         if let v = t.agentId { dict["agent_id"] = v }
         if let v = t.agentName { dict["agent_name"] = v }
         if let v = t.agentDeliver { dict["agent_deliver"] = v }
+        if let unresolved = HomeClawConfig.shared.unresolvedReferences.first(where: { $0.triggerID == t.id }) {
+            dict["unresolved_reason"] = unresolved.reason.rawValue
+        }
         return dict
     }
 

@@ -1,0 +1,285 @@
+import XCTest
+@testable import HomeClaw
+
+/// Replays a HomeKit id change against saved configuration, without HomeKit.
+@MainActor
+final class SavedReferencesTests: XCTestCase {
+    private var directory: URL!
+    private var configFile: URL { directory.appendingPathComponent("config.json") }
+
+    override func setUp() async throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("homeclaw-refs-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: directory) }
+
+    // MARK: - Fixtures
+
+    private func home(_ id: String, _ name: String) -> LiveReference {
+        LiveReference(kind: .home, id: id, details: .init(home: name, name: name))
+    }
+
+    private func accessory(
+        _ id: String, _ name: String, room: String? = "Room 1", home: String = "Home A",
+        model: String? = "Model 1", serial: String? = "S1"
+    ) -> LiveReference {
+        LiveReference(kind: .accessory, id: id, details: .init(
+            home: home, name: name, room: room, manufacturer: "Maker", model: model, serial: serial))
+    }
+
+    private func scene(_ id: String, _ name: String, home: String = "Home A") -> LiveReference {
+        LiveReference(kind: .scene, id: id, details: .init(home: home, name: name))
+    }
+
+    private func load() -> HomeClawConfig { HomeClawConfig(directory: directory) }
+
+    private func writeOldConfig(_ fields: [String: Any]) throws {
+        try JSONSerialization.data(withJSONObject: fields.merging(["configVersion": 2]) { old, _ in old })
+            .write(to: configFile)
+    }
+
+    /// The same check `HomeKitManager.filterAccessories` makes.
+    private func exposed(_ config: HomeClawConfig, _ live: [LiveReference]) -> [String] {
+        guard config.filterMode == "allowlist", let allowed = config.allowedIDs else {
+            return live.filter { $0.kind == .accessory }.map(\.id)
+        }
+        return live.filter { $0.kind == .accessory && allowed.contains($0.id) }.map(\.id)
+    }
+
+    // MARK: - Default home
+
+    func testOldConfigMigratesThenRecoversDefaultHomeAfterRestart() throws {
+        try writeOldConfig(["defaultHomeID": "OLD-B", "temperatureUnit": "C"])
+        load().updateLiveReferences([home("OLD-A", "Home A"), home("OLD-B", "Home B")])
+
+        let config = load()
+        XCTAssertEqual(config.defaultHomeID, "OLD-B", "Migration must not change the saved id")
+        config.updateLiveReferences([home("NEW-A", "Home A"), home("NEW-B", "Home B")])
+        XCTAssertEqual(config.defaultHomeID, "NEW-B")
+        XCTAssertEqual(config.unresolvedReferences, [])
+        XCTAssertEqual(load().defaultHomeID, "NEW-B", "The new id must be on disk")
+        XCTAssertEqual(load().temperatureUnit, "C")
+    }
+
+    func testOldConfigWithStaleIDIsKeptAndReported() throws {
+        let stale = UUID().uuidString
+        try writeOldConfig(["defaultHomeID": stale])
+        let config = load()
+        config.updateLiveReferences([home("NEW-A", "Home A")])
+        XCTAssertEqual(config.defaultHomeID, stale)
+        XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.noSavedDetails])
+        XCTAssertEqual(load().defaultHomeID, stale)
+
+        // HomeKit can return to an earlier set of ids.
+        config.updateLiveReferences([home(stale, "Home A")])
+        XCTAssertEqual(config.unresolvedReferences, [])
+        config.updateLiveReferences([home("NEW-A", "Home A")])
+        XCTAssertEqual(config.defaultHomeID, "NEW-A")
+    }
+
+    func testTwoHomesWithTheSameNameAreNotGuessed() {
+        let config = load()
+        config.updateLiveReferences([home("OLD-A", "Home A")])
+        config.defaultHomeID = "OLD-A"
+        config.updateLiveReferences([home("NEW-1", "Home A"), home("NEW-2", "Home A")])
+        XCTAssertEqual(config.defaultHomeID, "OLD-A")
+        XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.ambiguous])
+    }
+
+    func testRenamedHome() {
+        let config = load()
+        config.updateLiveReferences([home("OLD-A", "Home A"), home("OLD-B", "Home B")])
+        config.defaultHomeID = "OLD-B"
+
+        // Renamed while the id was still valid: the new name is saved and used.
+        config.updateLiveReferences([home("OLD-A", "Home A"), home("OLD-B", "Cabin")])
+        config.updateLiveReferences([home("MID-A", "Home A"), home("MID-B", "Cabin")])
+        XCTAssertEqual(config.defaultHomeID, "MID-B")
+
+        // Renamed and renumbered while HomeClaw did not run: nothing matches.
+        config.updateLiveReferences([home("NEW-A", "Home A"), home("NEW-B", "Lodge")])
+        XCTAssertEqual(config.defaultHomeID, "MID-B")
+        XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.notFound])
+    }
+
+    func testDefaultHomeSavedAsNameBecomesID() {
+        let config = load()
+        config.defaultHomeID = "home b"
+        config.updateLiveReferences([home("ID-A", "Home A"), home("ID-B", "Home B")])
+        XCTAssertEqual(config.defaultHomeID, "ID-B")
+    }
+
+    // MARK: - Allow list
+
+    private func allowlist(_ ids: [String], _ live: [LiveReference]) -> HomeClawConfig {
+        let config = load()
+        config.updateLiveReferences(live)
+        config.filterMode = "allowlist"
+        config.setAllowedAccessories(ids)
+        return config
+    }
+
+    func testAllowlistFollowsIDsAndExposesNothingElse() {
+        let config = allowlist(["OLD-1"], [
+            home("H", "Home A"), accessory("OLD-1", "Lamp"), accessory("OLD-2", "Lock"),
+        ])
+        let live = [home("H2", "Home A"), accessory("NEW-1", "Lamp"), accessory("NEW-2", "Lock")]
+        XCTAssertEqual(exposed(config, live), [], "Before recovery, stale ids must expose nothing")
+        config.updateLiveReferences(live)
+        XCTAssertEqual(exposed(config, live), ["NEW-1"])
+    }
+
+    func testStaleAllowlistWithoutDetailsFailsClosed() throws {
+        try writeOldConfig(["accessoryFilterMode": "allowlist", "allowedAccessoryIDs": ["OLD-1", "OLD-2"]])
+        let config = load()
+        let live = [home("H", "Home A"), accessory("NEW-1", "Lamp"), accessory("NEW-2", "Lock")]
+        config.updateLiveReferences(live)
+        XCTAssertEqual(exposed(config, live), [])
+        XCTAssertEqual(config.allowedIDs, ["OLD-1", "OLD-2"])
+        XCTAssertEqual(config.unresolvedReferences.count, 2)
+    }
+
+    func testAccessoryIsNotMatchedWhenAnyDetailDiffers() {
+        for changed in [
+            accessory("NEW", "Lamp 2"), accessory("NEW", "Lamp", room: "Room 2"), accessory("NEW", "Lamp", room: nil),
+            accessory("NEW", "Lamp", home: "Home B"), accessory("NEW", "Lamp", model: "Model 2"),
+            accessory("NEW", "Lamp", serial: "S2"), accessory("NEW", "Lamp", serial: nil),
+        ] {
+            let config = allowlist(["OLD"], [home("H", "Home A"), accessory("OLD", "Lamp")])
+            let live = [home("H", "Home A"), home("HB", "Home B"), changed]
+            config.updateLiveReferences(live)
+            XCTAssertEqual(exposed(config, live), [], "\(changed.details)")
+            XCTAssertEqual(config.allowedIDs, ["OLD"])
+            XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.notFound])
+        }
+    }
+
+    func testSameNameInAnotherRoomIsStillUnique() {
+        let config = allowlist(["OLD-1"], [
+            home("H", "Home A"), accessory("OLD-1", "Lamp"), accessory("OLD-2", "Lamp", room: "Room 2"),
+        ])
+        config.updateLiveReferences([
+            home("H", "Home A"), accessory("NEW-1", "Lamp"), accessory("NEW-2", "Lamp", room: "Room 2"),
+        ])
+        XCTAssertEqual(config.allowedIDs, ["NEW-1"])
+    }
+
+    /// Only one of two identical accessories was allowed. If the allowed one is gone after
+    /// the restart, the other must not take its place.
+    func testRemainingTwinIsNotAllowed() {
+        let config = allowlist(["OLD-1"], [
+            home("H", "Home A"), accessory("OLD-1", "Lamp"), accessory("OLD-2", "Lamp"),
+        ])
+        for live in [
+            [home("H", "Home A"), accessory("NEW-1", "Lamp"), accessory("NEW-2", "Lamp")],
+            [home("H", "Home A"), accessory("NEW-2", "Lamp")],
+        ] {
+            config.updateLiveReferences(live)
+            XCTAssertEqual(exposed(config, live), [])
+            XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.ambiguous])
+        }
+    }
+
+    func testTwoSavedIDsCannotBecomeOneAccessory() {
+        let details = accessory("", "Lamp").details
+        let first = SavedReferenceResolver.Request(kind: .accessory, id: "OLD-1")
+        let second = SavedReferenceResolver.Request(kind: .accessory, id: "OLD-2")
+        let outcomes = SavedReferenceResolver.resolve(
+            [first, second], saved: [first.storageKey: details, second.storageKey: details],
+            live: [accessory("NEW", "Lamp")])
+        XCTAssertEqual(outcomes, [first: .unresolved(.ambiguous), second: .unresolved(.ambiguous)])
+    }
+
+    func testHardwareDetailsUnknownWhenSavedDoNotBlockAMatch() {
+        let config = allowlist(["OLD"], [home("H", "Home A"), accessory("OLD", "Lamp", serial: nil)])
+        config.updateLiveReferences([home("H", "Home A"), accessory("NEW", "Lamp")])
+        XCTAssertEqual(config.allowedIDs, ["NEW"])
+        // The serial number is known now, so another device no longer matches.
+        config.updateLiveReferences([home("H", "Home A"), accessory("NEXT", "Lamp", serial: "S2")])
+        XCTAssertEqual(config.allowedIDs, ["NEW"])
+    }
+
+    func testSettingsSaveKeepsMissingAccessories() {
+        let config = allowlist(["OLD-1", "OLD-2"], [
+            home("H", "Home A"), accessory("OLD-1", "Lamp"), accessory("OLD-2", "Fan"),
+        ])
+        config.updateLiveReferences([home("H", "Home A"), accessory("NEW-1", "Lamp")])
+        // Deselecting the visible accessory must not expose everything or drop the other one.
+        config.setAllowedAccessories([], among: ["NEW-1"])
+        XCTAssertEqual(config.allowedIDs, ["OLD-2"])
+        config.removeUnresolvedAllowedAccessories()
+        XCTAssertEqual(config.allowedIDs, ["OLD-2"], "The list must not become empty")
+
+        config.setAllowedAccessories(["NEW-1"], among: ["NEW-1"])
+        XCTAssertEqual(config.allowedIDs, ["NEW-1", "OLD-2"])
+        config.updateLiveReferences([home("H", "Home A"), accessory("NEW-1", "Lamp"), accessory("NEW-2", "Fan")])
+        XCTAssertEqual(config.allowedIDs, ["NEW-1", "NEW-2"])
+    }
+
+    func testRemoveMissingKeepsAccessoriesThatMatch() {
+        let config = allowlist(["ID-1", "GONE"], [home("H", "Home A"), accessory("ID-1", "Lamp")])
+        config.removeUnresolvedAllowedAccessories()
+        XCTAssertEqual(config.allowedIDs, ["ID-1"])
+        XCTAssertEqual(config.unresolvedReferences, [])
+    }
+
+    // MARK: - Webhook triggers
+
+    func testTriggersFollowAccessoryAndSceneIDs() {
+        let config = load()
+        config.updateLiveReferences([home("H", "Home A"), accessory("OLD", "Lamp"), scene("OLD-S", "Evening")])
+        var lamp = HomeClawConfig.WebhookTrigger.create(label: "Lamp")
+        lamp.accessoryID = "OLD"
+        lamp.wakeMode = "now"
+        var evening = HomeClawConfig.WebhookTrigger.create(label: "Evening")
+        evening.sceneID = "OLD-S"
+        config.webhookTriggers = [lamp, evening]
+
+        config.updateLiveReferences([home("H", "Home A"), accessory("NEW", "Lamp"), scene("NEW-S", "Evening")])
+        lamp.accessoryID = "NEW"
+        evening.sceneID = "NEW-S"
+        XCTAssertEqual(config.webhookTriggers, [lamp, evening])
+
+        config.updateLiveReferences([home("H", "Home A"), accessory("LAST", "Lamp")])
+        XCTAssertEqual(config.webhookTriggers.map(\.sceneID), [nil, "NEW-S"])
+        XCTAssertEqual(config.unresolvedReferences.map(\.triggerID), [evening.id])
+        XCTAssertNil(config.unresolvedReferences[0].dictionary["name"])
+    }
+
+    // MARK: - Unchanged behavior and output
+
+    func testUnchangedIDsDoNotRewriteTheFile() throws {
+        let live = [home("H", "Home A"), accessory("ID-1", "Lamp")]
+        let config = allowlist(["ID-1"], live)
+        config.defaultHomeID = "H"
+        try FileManager.default.removeItem(at: configFile)
+        config.updateLiveReferences(live)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: configFile.path))
+        XCTAssertEqual(config.allowedIDs, ["ID-1"])
+        XCTAssertEqual(config.defaultHomeID, "H")
+    }
+
+    func testEmptyHomeKitSnapshotIsIgnored() {
+        let config = allowlist(["ID-1"], [home("H", "Home A"), accessory("ID-1", "Lamp")])
+        config.updateLiveReferences([])
+        XCTAssertEqual(config.unresolvedReferences, [])
+        // The home loads before its accessories.
+        config.updateLiveReferences([home("H2", "Home A")])
+        config.updateLiveReferences([home("H2", "Home A"), accessory("ID-2", "Lamp")])
+        XCTAssertEqual(config.allowedIDs, ["ID-2"])
+    }
+
+    func testConfigOutputReportsUnresolvedAndKeepsExistingFields() throws {
+        let config = allowlist(["OLD"], [home("H", "Home A"), accessory("OLD", "Lamp")])
+        XCTAssertEqual((config.toDict()["unresolved_references"] as? [Any])?.count, 0)
+        config.updateLiveReferences([home("H", "Home A")])
+        let output = config.toDict()
+        XCTAssertEqual(output["allowed_accessory_ids"] as? [String], ["OLD"])
+        let entry = try XCTUnwrap((output["unresolved_references"] as? [[String: Any]])?.first)
+        XCTAssertEqual(entry["setting"] as? String, "allowed_accessory_ids")
+        XCTAssertEqual(entry["reason"] as? String, "not_found")
+        XCTAssertEqual(entry["name"] as? String, "Lamp")
+        XCTAssertNil(entry["serial"])
+    }
+}
