@@ -401,6 +401,10 @@ final class HomeKitManager: NSObject, Observable {
 
     func listHomes() async -> [[String: Any]] {
         await waitForReady()
+        return currentHomeSummaries()
+    }
+
+    func currentHomeSummaries() -> [[String: Any]] {
         if Self.isDemoMode { return DemoFixtures.homeSummaries() }
         let activeHomes = filteredHomes(homeID: nil)
         let activeID = activeHomes.first?.uniqueIdentifier
@@ -2213,7 +2217,7 @@ final class HomeKitManager: NSObject, Observable {
                 )
             } else {
                 guard let triggerValue else {
-                    throw ControlError.writeFailed("'trigger_value' is required when 'characteristic' is specified")
+                    throw ControlError.writeFailed("'trigger_value' must be provided as a string when 'characteristic' is specified")
                 }
                 guard let parsed = CharacteristicMapper.parseValue(triggerValue, for: triggerChar),
                       let nsCopying = (parsed as AnyObject) as? NSCopying else {
@@ -6070,12 +6074,17 @@ final class HomeKitManager: NSObject, Observable {
             throw ControlError.homeNotFound(selector)
         }
         await waitForReady()
-        let matches = filteredHomes(homeID: selector)
-        guard let home = matches.first else { throw ControlError.homeNotFound(selector) }
-        guard matches.count == 1 else {
+        return try Self.requireUniqueSocketHome(
+            selector, matchingIDs: filteredHomes(homeID: selector).map { $0.uniqueIdentifier.uuidString }
+        )
+    }
+
+    static func requireUniqueSocketHome(_ selector: String, matchingIDs: [String]) throws -> String {
+        guard let id = matchingIDs.first else { throw ControlError.homeNotFound(selector) }
+        guard matchingIDs.count == 1 else {
             throw ControlError.invalidArgument("Home '\(selector)' matches multiple homes. Use a home UUID.")
         }
-        return home.uniqueIdentifier.uuidString
+        return id
     }
 
     private func filteredHomes(homeID: String?) -> [HMHome] {

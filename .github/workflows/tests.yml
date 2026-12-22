@@ -46,6 +46,9 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Smoke test the Swift MCP executable with a synthetic socket
+        run: node scripts/test-mcp-stdio.mjs "$(swift build --show-bin-path)/homeclaw-cli" --swiftpm
+
       - name: Check patched npm security and workspace compatibility
         run: |
           npm ls --all

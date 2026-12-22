@@ -32,10 +32,16 @@ struct MCPCommand: ParsableCommand {
     private static func serve(testSocketID: UInt64?) async throws {
         let testPath: String?
         if let testSocketID {
+            #if SWIFT_PACKAGE && DEBUG
+            // CI's package build has no App Group entitlement. Keep its
+            // synthetic listener separate from every production socket.
+            testPath = "/tmp/homeclaw-mcp-\(getuid())-\(testSocketID).sock"
+            #else
             guard let group = FileManager.default.containerURL(
                 forSecurityApplicationGroupIdentifier: "group.com.shahine.homeclaw"
             ) else { throw SocketClient.ClientError.appNotRunning }
             testPath = group.appendingPathComponent("mcp-\(testSocketID).sock").path
+            #endif
         } else {
             testPath = nil
         }

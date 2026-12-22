@@ -62,23 +62,35 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertNil(limited["cache"])
     }
 
-    func testConfigGetMatchesSocketSummary() async throws {
-        // Skip the readiness wait because the test host never starts HomeKit.
-        func summary(_ line: String) async throws -> NSDictionary {
-            let task = Task { @MainActor in await SocketServer.shared.processRequest(Data(line.utf8)) }
-            task.cancel()
-            let data = Data((await task.value).utf8)
-            let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? NSDictionary)
+    func testConfigGetMatchesSocketSummaryBeforeHomeKitIsReady() async throws {
+        XCTAssertFalse(HomeKitManager.shared.isReady)
+        func summary(_ command: String, _ args: [String: Any] = [:]) async throws -> NSDictionary {
+            let completed = expectation(description: command + " returned without waiting for HomeKit")
+            let data = try JSONSerialization.data(withJSONObject: ["command": command, "args": args])
+            let task = Task { @MainActor in
+                defer { completed.fulfill() }
+                return await SocketServer.shared.processRequest(data)
+            }
+            let result = await XCTWaiter.fulfillment(of: [completed], timeout: 2)
+            XCTAssertEqual(result, .completed)
+            guard result == .completed else {
+                task.cancel()
+                throw CancellationError()
+            }
+            let response = Data((await task.value).utf8)
+            let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: response) as? NSDictionary)
+            XCTAssertEqual(reply["success"] as? Bool, true)
             return try XCTUnwrap(reply["data"] as? NSDictionary)
         }
-        let direct = try await summary(#"{"command":"get_config"}"#)
-        let implicit = try await summary(#"{"command":"mcp_call","args":{"name":"homekit_config"}}"#)
-        let explicit = try await summary(#"{"command":"mcp_call","args":{"name":"homekit_config","arguments":{"action":"get"}}}"#)
+        let direct = try await summary("get_config")
+        let implicit = try await summary("mcp_call", ["name": "homekit_config"])
+        let explicit = try await summary("mcp_call", ["name": "homekit_config", "arguments": ["action": "get"]])
         XCTAssertEqual(implicit, direct)
         XCTAssertEqual(explicit, direct)
         XCTAssertNotNil(implicit["config"] as? NSDictionary)
-        XCTAssertNotNil(implicit["available_homes"] as? NSArray)
-        XCTAssertNotNil(implicit["total_accessories"] as? Int)
+        XCTAssertEqual(implicit["homekit_ready"] as? Bool, false)
+        XCTAssertEqual(implicit["available_homes"] as? NSArray, [])
+        XCTAssertEqual(implicit["total_accessories"] as? Int, 0)
         XCTAssertNotNil(implicit["filtered_accessories"] as? Int)
     }
 
@@ -124,6 +136,18 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(ToolHandlers.eventLimit(args), 1500)
         XCTAssertFalse(ToolHandlers.validateArguments(args, tool: "homekit_events", isHTTP: true))
         XCTAssertFalse(ToolHandlers.validateArguments(["limit": 0], tool: "homekit_events"))
+    }
+
+    func testLocalEventLimitAcceptsLegacyPositiveIntegerStringsOnly() {
+        for value in ["8", "1500"] {
+            let args = ["limit": value]
+            XCTAssertTrue(ToolHandlers.validateArguments(args, tool: "homekit_events"))
+            XCTAssertFalse(ToolHandlers.validateArguments(args, tool: "homekit_events", isHTTP: true))
+            XCTAssertEqual(ToolHandlers.eventLimit(args), Int(value))
+        }
+        for value in ["0", "-1", "1.5", "all", ""] {
+            XCTAssertFalse(ToolHandlers.validateArguments(["limit": value], tool: "homekit_events"), value)
+        }
     }
 
     func testAutomationDryRunMatchesLegacyStringAndBooleanForms() {

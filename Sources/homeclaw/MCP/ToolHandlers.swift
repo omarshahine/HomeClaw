@@ -91,7 +91,7 @@ enum ToolHandlers {
                 case "homekit_manage": return try await manage(args, hk: hk)
                 case "homekit_config":
                     switch string(args, "action") ?? "get" {
-                    case "get": return await SocketServer.configSummary()
+                    case "get": return SocketServer.configSummary()
                     case "set": return try await setConfig(args, config: .shared)
                     default: throw HomeKitManager.ControlError.invalidArgument("unknown config action")
                     }
@@ -122,12 +122,14 @@ enum ToolHandlers {
     static func validateArguments(_ args: [String: Any], tool: String, isHTTP: Bool = false) -> Bool {
         let integerKeys = ["press_type", "service_index", "limit", "duration_seconds"]
         for key in integerKeys where args[key] != nil {
+            // The legacy local event tool forwarded positive integer strings.
+            if key == "limit", tool == "homekit_events", !isHTTP, args[key] is String { continue }
             guard let number = args[key] as? NSNumber, String(cString: number.objCType) != "c", String(cString: number.objCType) != "C", number.doubleValue.rounded() == number.doubleValue else { return false }
         }
         if let press = args["press_type"] as? NSNumber, !(0...2).contains(press.intValue) { return false }
         if let index = args["service_index"] as? NSNumber, index.intValue < 1 { return false }
         if args["limit"] != nil {
-            guard let limit = int(args, "limit"), limit >= 1 else { return false }
+            guard let limit = requestedEventLimit(args), limit >= 1 else { return false }
             if limit > 1000 && (tool != "homekit_events" || isHTTP) { return false }
         }
         if let duration = args["duration_seconds"] as? NSNumber, !(1...86400).contains(duration.intValue) { return false }
@@ -396,7 +398,11 @@ enum ToolHandlers {
     }
 
     static func eventLimit(_ args: [String: Any]) -> Int {
-        int(args, "limit") ?? (args["limit"] as? String).flatMap(Int.init) ?? 100
+        requestedEventLimit(args) ?? 100
+    }
+
+    private static func requestedEventLimit(_ args: [String: Any]) -> Int? {
+        int(args, "limit") ?? (args["limit"] as? String).flatMap(Int.init)
     }
 
     @MainActor
