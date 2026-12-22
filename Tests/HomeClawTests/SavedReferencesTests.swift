@@ -746,6 +746,19 @@ final class SavedReferencesTests: XCTestCase {
         XCTAssertEqual(exposed(config, live), [])
     }
 
+    /// Two may match and one is allowed itself. After it was deselected, the other is ruled out.
+    func testDeselectingOneOfTwoCandidatesNeverExposesItLater() {
+        let config = waitingConfig()
+        config.see([
+            home("H2", "Home A"), notRead(accessory("NEW", "Lamp", serial: nil)), notRead(accessory("TWIN", "Lamp", serial: nil)),
+        ])
+        config.setAllowedAccessories(["OLD", "NEW"])
+        config.setAllowedAccessories([.init(id: "NEW", isAllowed: false, isChosen: true), .init(id: "TWIN", isAllowed: false)])
+        let live = [home("H2", "Home A"), accessory("NEW", "Lamp"), accessory("TWIN", "Lamp", serial: "S2")]
+        config.see(live)
+        XCTAssertEqual(exposed(config, live), [])
+    }
+
     /// Two may match, for example because one of them never gives a serial number.
     func testChoosingOneOfTwoCandidatesEndsTheWait() {
         let config = waitingConfig()
