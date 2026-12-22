@@ -736,6 +736,16 @@ final class SavedReferencesTests: XCTestCase {
         XCTAssertEqual(config.allowedIDs, ["NEW"])
     }
 
+    /// A client can save the new id while the old one still waits. Deselecting the row must remove both.
+    func testDeselectingAnAllowedCandidateAlsoRemovesTheWaitingID() {
+        let config = waitingConfig()
+        config.setAllowedAccessories(["OLD", "NEW"])
+        config.setAllowedAccessories([.init(id: "NEW", isAllowed: false, isChosen: true), .init(id: "FAN", isAllowed: false)])
+        let live = [home("H2", "Home A"), accessory("NEW", "Lamp"), accessory("FAN", "Fan")]
+        config.see(live)
+        XCTAssertEqual(exposed(config, live), [])
+    }
+
     /// Two may match, for example because one of them never gives a serial number.
     func testChoosingOneOfTwoCandidatesEndsTheWait() {
         let config = waitingConfig()

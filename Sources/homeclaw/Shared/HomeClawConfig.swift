@@ -258,10 +258,13 @@ final class HomeClawConfig: @unchecked Sendable {
         }
         // Several accessories may match a waiting one, so no row stands for it. Choosing one of them settles it.
         let chosen = Set(rows.filter { $0.isAllowed && $0.isChosen }.map(\.id))
-        let settled = waitingAccessories.map(\.id).filter { id in
-            let key = SavedReferenceResolver.Request(kind: .accessory, id: id).storageKey
+        let switched = Set(rows.filter(\.isChosen).map(\.id))
+        let settled = waitingAccessories.filter { reference in
+            // The row of its only candidate stands for it, also if that one was already allowed itself.
+            if let candidate = reference.candidateID, switched.contains(candidate) { return true }
+            let key = SavedReferenceResolver.Request(kind: .accessory, id: reference.id).storageKey
             return config.savedReferences?[key]?.lookalikeIDs.contains(where: chosen.contains) == true
-        }
+        }.map(\.id)
         setAllowedAccessories(selected, among: removing.union(settled).union(rows.flatMap { [$0.id] + $0.waitingIDs }))
     }
 
