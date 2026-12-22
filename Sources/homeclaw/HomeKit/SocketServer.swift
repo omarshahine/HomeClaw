@@ -975,7 +975,7 @@ final class SocketServer: @unchecked Sendable {
                 )
 
             case "get_config":
-                result = await Self.configSummary()
+                result = Self.configSummary()
 
             case "set_config":
                 if let homeID = args["default_home_id"] as? String {
@@ -1943,9 +1943,9 @@ final class SocketServer: @unchecked Sendable {
     }
 
     @MainActor
-    static func configSummary() async -> [String: Any] {
+    static func configSummary() -> [String: Any] {
         let hk = HomeKitManager.shared
-        let homesList = await hk.listHomes()
+        let homesList = hk.currentHomeSummaries()
         let allCount = hk.totalAccessoryCount
         let filteredCount: Int
         if HomeClawConfig.shared.filterMode == "allowlist",

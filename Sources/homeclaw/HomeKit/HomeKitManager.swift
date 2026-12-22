@@ -401,6 +401,10 @@ final class HomeKitManager: NSObject, Observable {
 
     func listHomes() async -> [[String: Any]] {
         await waitForReady()
+        return currentHomeSummaries()
+    }
+
+    func currentHomeSummaries() -> [[String: Any]] {
         if Self.isDemoMode { return DemoFixtures.homeSummaries() }
         let activeHomes = filteredHomes(homeID: nil)
         let activeID = activeHomes.first?.uniqueIdentifier

@@ -91,7 +91,7 @@ enum ToolHandlers {
                 case "homekit_manage": return try await manage(args, hk: hk)
                 case "homekit_config":
                     switch string(args, "action") ?? "get" {
-                    case "get": return await SocketServer.configSummary()
+                    case "get": return SocketServer.configSummary()
                     case "set": return try await setConfig(args, config: .shared)
                     default: throw HomeKitManager.ControlError.invalidArgument("unknown config action")
                     }
