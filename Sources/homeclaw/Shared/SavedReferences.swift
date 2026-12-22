@@ -158,7 +158,10 @@ enum SavedReferenceResolver {
                 if request.kind == .accessory, let id = details.homeID, settledHomes.contains(id) {
                     details.isRemoved = true
                 }
-                if found.count > 1 || (found.count == 1 && details.lookalikeIDs.contains { $0 != found[0].id }) {
+                // An accessory can be the only one left once the hardware details of the others have
+                // loaded. Homes and scenes have none, so the one that is left may be the look-alike.
+                let hasLookalike = details.lookalikeIDs.contains { request.kind != .accessory || $0 != found.first?.id }
+                if found.count > 1 || (found.count == 1 && hasLookalike) {
                     details.lookalikeIDs = Set(details.lookalikeIDs + found.map(\.id)).sorted()
                     outcomes[request] = .unresolved(.ambiguous, details: details)
                 } else if let only = found.first, isExactMatch(details, only.details),

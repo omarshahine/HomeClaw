@@ -86,6 +86,28 @@ final class SavedReferencesTests: XCTestCase {
         XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.ambiguous])
     }
 
+    /// HomeKit lists only the other home of that name for a moment, without a restart.
+    func testOtherHomeWithTheSameNameNeverReplacesAMissingOne() {
+        let config = load()
+        let both = [
+            home("A", "Home A"), home("B", "Home A"), scene("SCENE-A", "Evening"), scene("SCENE-B", "Evening"),
+        ]
+        config.see(both)
+        var evening = HomeClawConfig.WebhookTrigger.create(label: "Evening")
+        evening.sceneID = "SCENE-A"
+        config.webhookTriggers = [evening]
+        config.defaultHomeID = "A"
+        for config in [config, load()] {
+            config.see([home("B", "Home A"), scene("SCENE-B", "Evening")])
+            XCTAssertEqual(config.defaultHomeID, "A")
+            XCTAssertEqual(config.webhookTriggers.map(\.sceneID), ["SCENE-A"])
+            XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.ambiguous, .ambiguous])
+        }
+        config.see(both)
+        XCTAssertEqual(config.defaultHomeID, "A")
+        XCTAssertEqual(config.unresolvedReferences, [])
+    }
+
     func testRenamedHome() {
         let config = load()
         config.see([home("OLD-A", "Home A"), home("OLD-B", "Home B")])
