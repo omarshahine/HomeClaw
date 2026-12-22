@@ -247,7 +247,6 @@ final class SavedReferencesTests: XCTestCase {
             [gone, equal],                                                         // removed, restart with an equal one
             [gone, [home("H2", "Home A")], equal],                                 // removed, restart, added
             [gone, [home("H", "Home A"), accessory("FAN", "Lamp")], equal],        // another one renamed, restart
-            [[home("H", "Home A")], equal],                                        // it was the only accessory
         ] {
             try? FileManager.default.removeItem(at: configFile)
             _ = allowedLamp([accessory("FAN", "Fan")])
@@ -262,7 +261,10 @@ final class SavedReferencesTests: XCTestCase {
     /// Removed while HomeClaw did not run, so only the view after the restart shows it.
     func testAccessoryMissingAfterARestartIsNotMatchedLater() {
         let config = allowedLamp()
-        config.see([home("H2", "Home A")], isSettled: true)
+        let partial = [home("H2", "Home A"), accessory("NEW-F", "Fan")]
+        let start = SuspendingClock.now
+        config.see(partial, now: start)
+        config.see(partial, now: start + .seconds(300))
         let live = [home("H2", "Home A"), accessory("NEW", "Lamp")]
         config.see(live)
         assertNothingPassed(config, live)
@@ -287,6 +289,45 @@ final class SavedReferencesTests: XCTestCase {
                 assertNothingPassed(restarted, live)
             }
         }
+    }
+
+    /// With no network at login, HomeKit can show a home long before its accessories.
+    func testHomeThatStaysEmptyAfterARestartRecoversWhenItLoads() {
+        let config = allowlist(["OLD", "OLD-F"], [
+            home("H", "Home A"), accessory("OLD", "Lamp"), accessory("OLD-F", "Fan"),
+        ])
+        config.webhookTriggers = [trigger(on: "OLD")]
+        let empty = [home("H2", "Home A")]
+        let start = SuspendingClock.now
+        config.see(empty, now: start)
+        config.see(empty, now: start + .seconds(3600))
+        // The 5 minutes start with the first accessory, not with the home.
+        config.see(empty + [accessory("NEW-F", "Fan")], now: start + .seconds(3601))
+        config.see(empty + [accessory("NEW-F", "Fan")], now: start + .seconds(3900))
+        let live = empty + [accessory("NEW-F", "Fan"), accessory("NEW", "Lamp")]
+        config.see(live, now: start + .seconds(3901))
+        XCTAssertEqual(Set(exposed(config, live)), ["NEW", "NEW-F"])
+        XCTAssertEqual(config.webhookTriggers.map(\.accessoryID), ["NEW"])
+        XCTAssertEqual(config.unresolvedReferences, [])
+    }
+
+    func testEmptyHomeMarksNothingAndARestartStillRecovers() {
+        let config = allowedLamp()
+        let start = SuspendingClock.now
+        config.see([home("H", "Home A"), accessory("OLD", "Lamp")], now: start)
+        config.see([home("H", "Home A")], now: start + .seconds(600))
+        config.see([home("H", "Home A")], now: start + .seconds(1200))
+        // The Mac restarts now, and again while the home is still empty.
+        for id in ["H2", "H3"] {
+            let empty = load()
+            empty.see([home(id, "Home A")], now: start)
+            empty.see([home(id, "Home A")], now: start + .seconds(600))
+        }
+        let restarted = load()
+        let live = [home("H4", "Home A"), accessory("NEW", "Lamp")]
+        restarted.see(live)
+        XCTAssertEqual(exposed(restarted, live), ["NEW"])
+        XCTAssertEqual(restarted.webhookTriggers.map(\.accessoryID), ["NEW"])
     }
 
     func testPartialLoadDoesNotLoseThePermission() {
@@ -508,12 +549,12 @@ final class SavedReferencesTests: XCTestCase {
 
 private extension HomeClawConfig {
     /// Reports `live` as HomeKit does: each accessory carries the id of its home.
-    func see(_ live: [LiveReference], isSettled: Bool = false) {
+    func see(_ live: [LiveReference], now: SuspendingClock.Instant = .now) {
         updateLiveReferences(live.map { item in
             guard item.kind == .accessory, item.details.homeID == nil else { return item }
             var details = item.details
             details.homeID = live.first { $0.kind == .home && $0.details.name == details.home }?.id
             return LiveReference(kind: item.kind, id: item.id, details: details)
-        }, isSettled: isSettled)
+        }, now: now)
     }
 }

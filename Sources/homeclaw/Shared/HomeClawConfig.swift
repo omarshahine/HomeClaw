@@ -22,6 +22,8 @@ final class HomeClawConfig: @unchecked Sendable {
     private var liveReferences: [LiveReference]?
     /// Every saved id that matches nothing in HomeKit now, whether or not it is in use.
     private var allUnresolvedReferences: [UnresolvedReference] = []
+    /// When each home, by id, was first seen with accessories. Starts again if it becomes empty.
+    private var homesFilledSince: [String: SuspendingClock.Instant] = [:]
     /// Saved homes, accessories and scenes that match nothing in HomeKit now. The allow list
     /// counts only while it is in use: in mode `all` its accessories are not hidden.
     var unresolvedReferences: [UnresolvedReference] {
@@ -235,12 +237,16 @@ final class HomeClawConfig: @unchecked Sendable {
     // MARK: - Saved HomeKit references
 
     /// Finds saved ids again after HomeKit changed them, and refreshes the saved details
-    /// of the ids that still match. `isSettled` means HomeKit has had time to load everything.
-    func updateLiveReferences(_ live: [LiveReference], isSettled: Bool = false) {
+    /// of the ids that still match.
+    func updateLiveReferences(_ live: [LiveReference], now: SuspendingClock.Instant = .now) {
         // No homes means HomeKit has not loaded, not that every saved id is gone.
         guard live.contains(where: { $0.kind == .home }) else { return }
         liveReferences = live
-        guard reconcileReferences(isSettled: isSettled) else { return }
+        let filled = Set(live.filter { $0.kind == .accessory }.compactMap(\.details.homeID))
+        homesFilledSince = Dictionary(uniqueKeysWithValues: filled.map { ($0, homesFilledSince[$0] ?? now) })
+        // HomeKit does not say when a home is complete. Give it 5 minutes from its first accessory.
+        let settled = homesFilledSince.filter { now - $0.value >= .seconds(300) }
+        guard reconcileReferences(settledHomes: Set(settled.keys)) else { return }
         // No user asked for this save, so it must not replace an edit made by hand.
         guard (try? Data(contentsOf: configFile)) == knownFileContents else {
             AppLogger.app.warning("config.json changed on disk. HomeClaw did not save refreshed HomeKit ids over it")
@@ -251,7 +257,7 @@ final class HomeClawConfig: @unchecked Sendable {
 
     /// Returns whether `config` changed. Unresolved ids and their details are kept as they are.
     @discardableResult
-    private func reconcileReferences(isSettled: Bool = false) -> Bool {
+    private func reconcileReferences(settledHomes: Set<String> = []) -> Bool {
         guard let liveReferences else { return false }
         typealias Request = SavedReferenceResolver.Request
         var uses: [(setting: UnresolvedReference.Setting, request: Request, triggerID: String?)] = []
@@ -271,7 +277,7 @@ final class HomeClawConfig: @unchecked Sendable {
         }
 
         let saved = config.savedReferences ?? [:]
-        let outcomes = SavedReferenceResolver.resolve(Set(uses.map(\.request)), saved: saved, live: liveReferences, isSettled: isSettled)
+        let outcomes = SavedReferenceResolver.resolve(Set(uses.map(\.request)), saved: saved, live: liveReferences, settledHomes: settledHomes)
         func currentID(_ kind: SavedReferenceKind, _ id: String) -> String {
             if case .found(let current, _)? = outcomes[Request(kind: kind, id: id)] { return current }
             return id

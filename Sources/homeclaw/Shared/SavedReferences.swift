@@ -103,10 +103,10 @@ enum SavedReferenceResolver {
         case unresolved(Reason, details: SavedReferenceDetails? = nil)
     }
 
-    /// - Parameter isSettled: Whether HomeKit has had time to load everything. An accessory
-    ///   that is still missing then does not get matched later.
+    /// - Parameter settledHomes: Ids of homes that have listed accessories for long enough to be
+    ///   complete. An accessory that is still missing there does not get matched later.
     static func resolve(
-        _ requests: Set<Request>, saved: [String: SavedReferenceDetails], live: [LiveReference], isSettled: Bool = false
+        _ requests: Set<Request>, saved: [String: SavedReferenceDetails], live: [LiveReference], settledHomes: Set<String> = []
     ) -> [Request: Outcome] {
         let byID = Dictionary(
             live.map { (Request(kind: $0.kind, id: $0.id).storageKey, $0) }, uniquingKeysWith: { first, _ in first })
@@ -119,6 +119,8 @@ enum SavedReferenceResolver {
             guard let id = details.homeID else { return true }
             return byID[Request(kind: .home, id: id).storageKey] != nil
         }
+        // A home without accessories may still be loading, so it says nothing about what was removed.
+        let filledHomes = Set(live.filter { $0.kind == .accessory }.compactMap(\.details.homeID))
         /// HomeKit may not list a look-alike for a while. Forget it only when it is seen to differ.
         func remembered(_ kind: SavedReferenceKind, _ ids: [String], _ details: SavedReferenceDetails) -> [String] {
             ids.filter { id in
@@ -135,15 +137,19 @@ enum SavedReferenceResolver {
             } else if var details {
                 let found = candidates(request.kind, details)
                 details.lookalikeIDs = remembered(request.kind, details.lookalikeIDs, details)
-                if request.kind == .accessory, homeIsUnchanged(details) { details.isRemoved = true }
+                if request.kind == .accessory, let id = details.homeID, filledHomes.contains(id) {
+                    details.isRemoved = true
+                }
                 if found.count > 1 || (found.count == 1 && details.lookalikeIDs.contains { $0 != found[0].id }) {
                     details.lookalikeIDs = Set(details.lookalikeIDs + found.map(\.id)).sorted()
                     outcomes[request] = .unresolved(.ambiguous, details: details)
-                } else if let only = found.first, isExactMatch(details, only.details), !details.isRemoved {
+                } else if let only = found.first, isExactMatch(details, only.details),
+                          request.kind != .accessory || !(details.isRemoved || homeIsUnchanged(details)) {
                     targets[request] = only
                 } else {
-                    if isSettled, request.kind == .accessory,
-                       live.contains(where: { $0.kind == .home && $0.details.name == details.home }) {
+                    if request.kind == .accessory, live.contains(where: {
+                        $0.kind == .home && $0.details.name == details.home && settledHomes.contains($0.id)
+                    }) {
                         details.isRemoved = true
                     }
                     outcomes[request] = .unresolved(.notFound, details: details)

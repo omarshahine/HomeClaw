@@ -361,7 +361,7 @@ final class HomeKitManager: NSObject, Observable {
         savedReferenceTask = Task { @MainActor in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(300))
-                refreshSavedReferences(isSettled: true)
+                refreshSavedReferences()
             }
         }
     }
@@ -369,7 +369,7 @@ final class HomeKitManager: NSObject, Observable {
     // MARK: - Saved References
 
     /// Updates the ids saved in the configuration from the current HomeKit objects.
-    func refreshSavedReferences(isSettled: Bool = false) {
+    func refreshSavedReferences() {
         guard !Self.isDemoMode else { return }
         HomeClawConfig.shared.updateLiveReferences(homes.flatMap { home in
             [LiveReference(kind: .home, id: home.uniqueIdentifier.uuidString,
@@ -387,7 +387,7 @@ final class HomeKitManager: NSObject, Observable {
                     LiveReference(kind: .scene, id: entry.actionSet.uniqueIdentifier.uuidString,
                                   details: SavedReferenceDetails(home: home.name, name: entry.actionSet.name))
                 }
-        }, isSettled: isSettled)
+        })
     }
 
     // MARK: - Readiness
