@@ -208,7 +208,7 @@ struct Config: ParsableCommand {
         }
         print("  Filter mode:   \(mode)")
         print("  Accessories:   \(filteredCount) of \(totalCount) exposed")
-        unresolvedReferenceLines(config).forEach { print($0) }
+        configurationWarningLines(config).forEach { print($0) }
 
         // Webhook status
         if let webhook = config["webhook"] as? [String: Any] {
@@ -284,7 +284,7 @@ struct Config: ParsableCommand {
                 let id = acc["id"] as? String ?? "?"
                 let name = acc["name"] as? String ?? "Unknown"
                 let category = acc["category"] as? String ?? ""
-                let isAllowed = mode == "all" || allowedIDs.isEmpty || allowedIDs.contains(id)
+                let isAllowed = mode == "all" || allowedIDs.contains(id)
                 let marker = isAllowed ? "\u{2611}" : "\u{2610}"
                 if isAllowed { allowedCount += 1 }
                 print("    \(marker) \(name)  (\(category))  [\(id)]")
@@ -341,6 +341,6 @@ struct Config: ParsableCommand {
         if let ids = config["allowed_accessory_ids"] as? [String] {
             print("  Allowed accessories: \(ids.count)")
         }
-        unresolvedReferenceLines(config).forEach { print($0) }
+        configurationWarningLines(config).forEach { print($0) }
     }
 }

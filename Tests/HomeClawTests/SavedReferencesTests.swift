@@ -41,10 +41,9 @@ final class SavedReferencesTests: XCTestCase {
 
     /// The same check `HomeKitManager.filterAccessories` makes.
     private func exposed(_ config: HomeClawConfig, _ live: [LiveReference]) -> [String] {
-        guard config.filterMode == "allowlist", let allowed = config.allowedIDs else {
-            return live.filter { $0.kind == .accessory }.map(\.id)
-        }
-        return live.filter { $0.kind == .accessory && allowed.contains($0.id) }.map(\.id)
+        let accessories = live.filter { $0.kind == .accessory }.map(\.id)
+        guard config.filterMode == "allowlist" else { return accessories }
+        return accessories.filter { config.allowedIDs?.contains($0) == true }
     }
 
     // MARK: - Default home
@@ -138,6 +137,10 @@ final class SavedReferencesTests: XCTestCase {
         XCTAssertEqual(exposed(config, live), [])
         XCTAssertEqual(config.allowedIDs, ["OLD-1", "OLD-2"])
         XCTAssertEqual(config.unresolvedReferences.count, 2)
+        XCTAssertEqual(config.warnings.map { $0["code"] }, ["stale_allow_list"])
+        config.removeUnresolvedAllowedAccessories()
+        XCTAssertEqual(exposed(config, live), [], "An emptied list must expose nothing")
+        XCTAssertEqual(config.warnings.map { $0["code"] }, ["empty_allow_list"])
     }
 
     func testAccessoryIsNotMatchedWhenAnyDetailDiffers() {
@@ -221,8 +224,6 @@ final class SavedReferencesTests: XCTestCase {
         // Deselecting the visible accessory must not expose everything or drop the other one.
         config.setAllowedAccessories([], among: ["NEW-1"])
         XCTAssertEqual(config.allowedIDs, ["OLD-2"])
-        config.removeUnresolvedAllowedAccessories()
-        XCTAssertEqual(config.allowedIDs, ["OLD-2"], "The list must not become empty")
 
         config.setAllowedAccessories(["NEW-1"], among: ["NEW-1"])
         XCTAssertEqual(config.allowedIDs, ["NEW-1", "OLD-2"])

@@ -12,6 +12,10 @@ final class HomeClawConfig: @unchecked Sendable {
     private let configDir: URL
     private let configFile: URL
     private var config: ConfigData
+    /// Copies of configuration files that could not be read, newest last. Reported until deleted.
+    private var unreadableBackups: [String] = []
+    /// Set when an unreadable file could not be copied. Saving would destroy the only copy.
+    private var savingIsBlocked = false
     /// What HomeKit reported last. Nil until HomeKit has loaded.
     private var liveReferences: [LiveReference]?
     /// Saved homes, accessories and scenes that match nothing in HomeKit now.
@@ -112,7 +116,14 @@ final class HomeClawConfig: @unchecked Sendable {
             config = decoded
         } else {
             config = ConfigData()
+            if FileManager.default.fileExists(atPath: configFile.path) {
+                savingIsBlocked = !Self.backUpUnreadableFile(configFile)
+                // The user may have limited what is exposed. Expose nothing until they choose again.
+                config.accessoryFilterMode = "allowlist"
+            }
         }
+        unreadableBackups = ((try? FileManager.default.contentsOfDirectory(atPath: configDir.path)) ?? [])
+            .filter { $0.hasPrefix(Self.unreadablePrefix) }.sorted()
 
         // Migrate v1 → v2: strip /hooks/wake or /hooks/agent suffix from webhook URL
         // so the stored URL is a base URL and endpoint paths are constructed in code.
@@ -128,6 +139,48 @@ final class HomeClawConfig: @unchecked Sendable {
             config.configVersion = 2
             save()
         }
+    }
+
+    private static let unreadablePrefix = "config.unreadable-"
+
+    private static func backUpUnreadableFile(_ file: URL) -> Bool {
+        let time = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
+        let backup = file.deletingLastPathComponent()
+            .appendingPathComponent("\(unreadablePrefix)\(time)-\(UUID().uuidString.prefix(8)).json")
+        do {
+            try FileManager.default.copyItem(at: file, to: backup)
+            AppLogger.app.error("config.json could not be read. A copy was kept as \(backup.lastPathComponent)")
+            return true
+        } catch {
+            AppLogger.app.error("config.json could not be read or copied: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    /// Problems with the configuration that change what HomeClaw does, for status and config output.
+    var warnings: [[String: String]] {
+        var result: [[String: String]] = []
+        func add(_ code: String, _ message: String) { result.append(["code": code, "message": message]) }
+        if savingIsBlocked {
+            add("config_unreadable", "config.json could not be read or copied. HomeClaw uses default settings, "
+                + "exposes no accessory, and does not save changes. Repair or move the file, then restart HomeClaw.")
+        }
+        if let backup = unreadableBackups.last {
+            add("config_unreadable", "config.json could not be read, so HomeClaw started with default settings and "
+                + "exposed no accessory. The old file was kept next to it as \(backup). Choose your settings again, "
+                + "then delete that file and restart HomeClaw to clear this message.")
+        }
+        if filterMode == "allowlist" {
+            let saved = config.allowedAccessoryIDs ?? []
+            if saved.isEmpty {
+                add("empty_allow_list", "No accessory is exposed: the filter mode is allowlist and no accessory is "
+                    + "selected. Select accessories, or set the filter mode to all.")
+            } else if Set(unresolvedReferences.filter { $0.setting == .allowedAccessory }.map(\.id)).isSuperset(of: saved) {
+                add("stale_allow_list", "No accessory is exposed: none of the selected accessories was found in "
+                    + "HomeKit. Select them again, or set the filter mode to all.")
+            }
+        }
+        return result
     }
 
     var defaultHomeID: String? {
@@ -164,13 +217,10 @@ final class HomeClawConfig: @unchecked Sendable {
         setAllowedAccessories(selected + (config.allowedAccessoryIDs ?? []).filter { !known.contains($0) })
     }
 
-    /// Removes allowed ids that match no accessory now. Does nothing when no other id is
-    /// left, because an empty list exposes every accessory.
+    /// Removes allowed ids that match no accessory now.
     func removeUnresolvedAllowedAccessories() {
         let unresolved = Set(unresolvedReferences.filter { $0.setting == .allowedAccessory }.map(\.id))
-        let remaining = (config.allowedAccessoryIDs ?? []).filter { !unresolved.contains($0) }
-        guard !remaining.isEmpty else { return }
-        setAllowedAccessories(remaining)
+        setAllowedAccessories((config.allowedAccessoryIDs ?? []).filter { !unresolved.contains($0) })
     }
 
     // MARK: - Saved HomeKit references
@@ -370,6 +420,7 @@ final class HomeClawConfig: @unchecked Sendable {
         if let ids = config.allowedAccessoryIDs, !ids.isEmpty {
             dict["allowed_accessory_ids"] = ids
         }
+        dict["config_warnings"] = warnings
         dict["unresolved_references"] = unresolvedReferences.map(\.dictionary)
         dict["temperature_unit"] = temperatureUnit
         if let webhook = config.webhook {
@@ -437,6 +488,7 @@ final class HomeClawConfig: @unchecked Sendable {
     }
 
     private func save() {
+        guard !savingIsBlocked else { return }
         do {
             try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(config)

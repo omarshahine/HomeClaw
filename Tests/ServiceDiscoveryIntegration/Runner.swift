@@ -74,6 +74,12 @@ import Foundation
         let output: [String: Any] = ["list": selectedList, "rooms": selectedRooms, "map": selectedMap, "search": selectedSearch]
         let serialized = String(data: try JSONSerialization.data(withJSONObject: output), encoding: .utf8)!
         try check("Selected Only list/rooms/search/map leak no excluded channel names", !serialized.contains("厨房灯") && !serialized.contains("餐厅灯") && selectedSearch.isEmpty && selectedList.count == 1 && devices(selectedMap).count == 1)
+        for empty in [nil, Set<String>()] {
+            HomeClawConfig.shared.allowedIDs = empty
+            let list = await manager.listAccessories(), found = await manager.searchAccessories(query: "WS04")
+            let map = await manager.deviceMap()
+            try check("Selected Only with an empty selection exposes nothing", list.isEmpty && found.isEmpty && devices(map).isEmpty)
+        }
         try JSONSerialization.data(withJSONObject: ["checks": checks, "list": list, "search": search, "map": map], options: [.prettyPrinted, .sortedKeys]).write(to: out.appendingPathComponent("results.json"))
         print("PASS \(checks.count) production discovery checks; only in-memory doubles, no HomeKit framework or I/O")
     }

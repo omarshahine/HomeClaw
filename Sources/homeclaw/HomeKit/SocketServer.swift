@@ -1974,6 +1974,7 @@ final class SocketServer: @unchecked Sendable {
             "accessories": hk.totalAccessoryCount,
             "cache": cacheInfo,
             "webhook": webhookStatus(),
+            "config_warnings": HomeClawConfig.shared.warnings,
             "unresolved_references": HomeClawConfig.shared.unresolvedReferences.map(\.dictionary),
         ]
     }

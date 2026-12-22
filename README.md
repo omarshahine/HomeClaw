@@ -1453,6 +1453,10 @@ homeclaw-cli config --list-devices  # shows allowed/filtered status
 
 The allow list keeps working when [HomeKit ids change](#homekit-ids-can-change). An entry that no longer matches exactly one accessory stays hidden.
 
+In `allowlist` mode with nothing selected, or when none of the selected accessories can be found, no accessory is exposed. `homeclaw-cli status` and `homeclaw-cli config` say why, and their JSON output lists the reason in `config_warnings`.
+
+If `config.json` cannot be read, HomeClaw keeps a copy next to it (`config.unreadable-<time>.json`), starts with default settings, and exposes no accessory until you choose the filter mode or accessories again. `status` shows this until you delete the copy and restart HomeClaw.
+
 ## Building
 
 The build script uses XcodeGen to generate the Xcode project and `xcodebuild` to compile all targets (HomeClaw Catalyst app, macOSBridge bundle, homeclaw-cli tool):

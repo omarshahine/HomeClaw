@@ -205,6 +205,10 @@ import Foundation
         home.executions = []
         HomeClawConfig.shared.allowedIDs = [targetLamp.uniqueIdentifier.uuidString, unscoped.uniqueIdentifier.uuidString]
         try inspect("selected-only-other-room-excluded", manager.buildMenuData(), disabled: Set(wanted[2...5].map(\.uniqueIdentifier)))
+        for empty in [nil, Set<String>()] {
+            HomeClawConfig.shared.allowedIDs = empty
+            try require((manager.buildMenuData()["rooms"] as! [Any]).isEmpty, "An empty selection exposed accessories")
+        }
         HomeClawConfig.shared.allowedIDs = nil
         try inspect("selected-only-selection-unavailable", manager.buildMenuData(), disabled: Set((wanted + [builtinControl]).map(\.uniqueIdentifier)))
 

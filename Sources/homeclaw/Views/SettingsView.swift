@@ -448,8 +448,6 @@ private struct DeviceFilterSettingsView: View {
                             HomeClawConfig.shared.removeUnresolvedAllowedAccessories()
                             updateMissingCount()
                         }
-                        // An empty list would expose every accessory.
-                        .disabled(!allAccessories.contains(where: \.isAllowed))
                     }
                     .padding(.horizontal, 12)
                     .padding(.top, 6)
@@ -572,7 +570,8 @@ private struct DeviceFilterSettingsView: View {
                 room: dict["room"] as? String ?? "",
                 homeName: dict["home_name"] as? String ?? "",
                 stateSummary: DeviceMap.stateSummary(from: state, category: category, reachable: reachable),
-                isAllowed: allowedIDs.isEmpty || allowedIDs.contains(id)
+                // Everything starts selected when the user has not limited access yet.
+                isAllowed: allowedIDs.contains(id) || (currentMode == "all" && allowedIDs.isEmpty)
             )
         }
         updateMissingCount()

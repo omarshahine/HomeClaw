@@ -1,0 +1,32 @@
+import Testing
+@testable import homeclaw_cli
+
+@Suite("Configuration warnings")
+struct ConfigurationWarningsTests {
+    @Test("Old apps and healthy configurations print nothing")
+    func nothingToReport() {
+        #expect(configurationWarningLines([:]).isEmpty)
+        #expect(configurationWarningLines(["unresolved_references": [[String: Any]]()]).isEmpty)
+    }
+
+    @Test("Configuration warnings come first")
+    func warnings() {
+        let lines = configurationWarningLines([
+            "config_warnings": [["code": "empty_allow_list", "message": "No accessory is exposed."]],
+            "unresolved_references": [["id": "A", "message": "Not found."]],
+        ])
+        #expect(lines.count == 2)
+        #expect(lines[0].hasSuffix("No accessory is exposed."))
+    }
+
+    @Test("Each entry names the saved item, or the trigger that uses it")
+    func entries() {
+        let lines = configurationWarningLines(["unresolved_references": [
+            ["id": "A", "home": "Home A", "room": "Room 1", "name": "Lamp", "message": "Not found."],
+            ["id": "B", "trigger_id": "T", "message": "Does not fire."],
+        ]])
+        #expect(lines.count == 2)
+        #expect(lines[0].hasSuffix("Home A / Room 1 / Lamp: Not found."))
+        #expect(lines[1].hasSuffix("T: Does not fire."))
+    }
+}

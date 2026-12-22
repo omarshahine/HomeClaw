@@ -420,7 +420,7 @@ final class HomeKitManager: NSObject, Observable {
     var exposedAccessoryCount: Int {
         if Self.isDemoMode {
             let config = HomeClawConfig.shared
-            return config.filterMode == "allowlist" ? config.allowedIDs?.count ?? totalAccessoryCount : totalAccessoryCount
+            return config.filterMode == "allowlist" ? config.allowedIDs?.count ?? 0 : totalAccessoryCount
         }
         return filterAccessories(homes.flatMap(\.accessories)).count
     }
@@ -6068,18 +6068,16 @@ final class HomeKitManager: NSObject, Observable {
 
     private func filterAccessories(_ accessories: [HMAccessory]) -> [HMAccessory] {
         let config = HomeClawConfig.shared
-        guard config.filterMode == "allowlist",
-              let allowed = config.allowedIDs
-        else { return accessories }
+        guard config.filterMode == "allowlist" else { return accessories }
+        // No list means nothing was selected, so nothing is exposed.
+        let allowed = config.allowedIDs ?? []
         return accessories.filter { allowed.contains($0.uniqueIdentifier.uuidString) }
     }
 
     private func isAccessoryAllowed(_ accessory: HMAccessory) -> Bool {
         let config = HomeClawConfig.shared
-        guard config.filterMode == "allowlist",
-              let allowed = config.allowedIDs
-        else { return true }
-        return allowed.contains(accessory.uniqueIdentifier.uuidString)
+        guard config.filterMode == "allowlist" else { return true }
+        return config.allowedIDs?.contains(accessory.uniqueIdentifier.uuidString) == true
     }
 
     /// Resolve explicit socket selectors to a stable identity before dispatch.
