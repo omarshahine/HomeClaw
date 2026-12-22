@@ -137,6 +137,18 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertFalse(ToolHandlers.validateArguments(["limit": 0], tool: "homekit_events"))
     }
 
+    func testLocalEventLimitAcceptsLegacyPositiveIntegerStringsOnly() {
+        for value in ["8", "1500"] {
+            let args = ["limit": value]
+            XCTAssertTrue(ToolHandlers.validateArguments(args, tool: "homekit_events"))
+            XCTAssertFalse(ToolHandlers.validateArguments(args, tool: "homekit_events", isHTTP: true))
+            XCTAssertEqual(ToolHandlers.eventLimit(args), Int(value))
+        }
+        for value in ["0", "-1", "1.5", "all", ""] {
+            XCTAssertFalse(ToolHandlers.validateArguments(["limit": value], tool: "homekit_events"), value)
+        }
+    }
+
     func testAutomationDryRunMatchesLegacyStringAndBooleanForms() {
         let tool = "homekit_automations"
         for action in ["create", "create_time", "create_presence", "delete", "add_condition", "edit"] {
