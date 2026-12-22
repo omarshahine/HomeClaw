@@ -18,7 +18,10 @@ final class HomeSelectionWriteTests: XCTestCase {
         }
 
         XCTAssertThrowsError(try resolve("main")) { error in
-            XCTAssertEqual(error.localizedDescription, "Home 'main' matches multiple homes. Use a home UUID.")
+            guard case HomeKitManager.ControlError.invalidArgument(let message) = error else {
+                return XCTFail("Expected duplicate-name rejection, got \(error)")
+            }
+            XCTAssertEqual(message, "Home 'main' matches multiple homes. Use a home UUID.")
         }
         XCTAssertEqual(try resolve("home-a"), "HOME-A")
         XCTAssertEqual(try resolve("home-b"), "HOME-B")
