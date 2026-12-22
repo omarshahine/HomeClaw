@@ -262,6 +262,21 @@ final class HomeClawConfig: @unchecked Sendable {
         save()
     }
 
+    /// Ids of the accessories that may be a saved one: the ones with its home and name. HomeClaw
+    /// must know their serial numbers. Those of saved accessories that are not found yet are first.
+    func accessoriesNeedingSerial() -> [String] {
+        struct Name: Hashable { let home, name: String }
+        let live = (liveReferences ?? []).filter { $0.kind == .accessory }
+        let found = Set(live.map { SavedReferenceResolver.Request(kind: .accessory, id: $0.id).storageKey })
+        var isFound: [Name: Bool] = [:]
+        for (key, details) in config.savedReferences ?? [:] where key.hasPrefix("\(SavedReferenceKind.accessory.rawValue):") {
+            let name = Name(home: details.home, name: details.name)
+            isFound[name] = isFound[name] != false && found.contains(key)
+        }
+        let wanted = live.map { (id: $0.id, isFound: isFound[Name(home: $0.details.home, name: $0.details.name)]) }
+        return wanted.filter { $0.isFound == false }.map(\.id) + wanted.filter { $0.isFound == true }.map(\.id)
+    }
+
     /// Returns whether `config` changed. Unresolved ids and their details are kept as they are.
     @discardableResult
     private func reconcileReferences(settledHomes: Set<String> = []) -> Bool {

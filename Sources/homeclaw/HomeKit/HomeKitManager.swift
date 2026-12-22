@@ -323,6 +323,7 @@ final class HomeKitManager: NSObject, Observable {
     private var menuPushTask: Task<Void, Never>?
     private var hydrationRetryTask: Task<Void, Never>?
     private var savedReferenceTask: Task<Void, Never>?
+    private let serialNumberReader = SerialNumberReader()
 
     private(set) var homes: [HMHome] = []
 
@@ -368,9 +369,26 @@ final class HomeKitManager: NSObject, Observable {
 
     // MARK: - Saved References
 
-    /// Updates the ids saved in the configuration from the current HomeKit objects.
+    /// Updates the ids saved in the configuration from the current HomeKit objects. Then reads the
+    /// serial numbers it still needs from the accessories, and updates the ids again.
     func refreshSavedReferences() {
         guard !Self.isDemoMode else { return }
+        updateSavedReferences()
+        let wanted = HomeClawConfig.shared.accessoriesNeedingSerial()
+        guard !wanted.isEmpty else { return }
+        let accessories = Dictionary(
+            homes.flatMap(\.accessories).map { ($0.uniqueIdentifier.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
+        let items = wanted.compactMap { id -> SerialNumberReader.Item? in
+            guard let accessory = accessories[id], accessory.isReachable,
+                  let characteristic = AccessoryModel.serialNumberCharacteristics(of: accessory).first else { return nil }
+            return SerialNumberReader.Item(id: accessory.uniqueIdentifier) { [self] in
+                await readValueWithTimeout(characteristic).succeeded && AccessoryModel.serialNumber(of: accessory) != nil
+            }
+        }
+        Task { await serialNumberReader.read(items) { updateSavedReferences() } }
+    }
+
+    private func updateSavedReferences() {
         HomeClawConfig.shared.updateLiveReferences(homes.flatMap { home in
             [LiveReference(kind: .home, id: home.uniqueIdentifier.uuidString,
                            details: SavedReferenceDetails(home: home.name, name: home.name))]
@@ -381,7 +399,8 @@ final class HomeKitManager: NSObject, Observable {
                             home: home.name, name: accessory.name, room: accessory.room?.name,
                             manufacturer: accessory.manufacturer, model: accessory.model,
                             serial: AccessoryModel.serialNumber(of: accessory),
-                            homeID: home.uniqueIdentifier.uuidString))
+                            homeID: home.uniqueIdentifier.uuidString),
+                        serialIsRead: serialNumberReader.readIDs.contains(accessory.uniqueIdentifier))
                 }
                 + allActionSets(in: home).map { entry in
                     LiveReference(kind: .scene, id: entry.actionSet.uniqueIdentifier.uuidString,

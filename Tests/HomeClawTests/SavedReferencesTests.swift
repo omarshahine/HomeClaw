@@ -171,12 +171,13 @@ final class SavedReferencesTests: XCTestCase {
             accessory("NEW", "Lamp", home: "Home B"), accessory("NEW", "Lamp", model: "Model 2"),
             accessory("NEW", "Lamp", serial: "S2"), accessory("NEW", "Lamp", serial: nil),
         ] {
+            let serialIsMissing = changed.details.serial == nil
             let config = allowlist(["OLD"], [home("H", "Home A"), accessory("OLD", "Lamp")])
             let live = [home("H2", "Home A"), home("HB2", "Home B"), changed]
             config.see(live)
             XCTAssertEqual(exposed(config, live), [], "\(changed.details)")
             XCTAssertEqual(config.allowedIDs, ["OLD"])
-            XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.notFound])
+            XCTAssertEqual(config.unresolvedReferences.map(\.reason), [serialIsMissing ? .serialNotRead : .notFound])
         }
     }
 
@@ -540,6 +541,115 @@ final class SavedReferencesTests: XCTestCase {
         XCTAssertEqual(config.allowedIDs, ["NEW-1"])
     }
 
+    // MARK: - Serial number not loaded after a restart of the Mac
+
+    /// HomeKit gives no serial number after a restart of the Mac until something reads it.
+    private func notRead(_ reference: LiveReference) -> LiveReference {
+        var reference = reference
+        reference.serialIsRead = false
+        return reference
+    }
+
+    /// Shows `live` for longer than the time after which a missing accessory counts as removed.
+    private func seeForLong(_ config: HomeClawConfig, _ live: [LiveReference]) {
+        let start = SuspendingClock.now
+        for seconds in [0, 300, 600] { config.see(live, now: start + .seconds(seconds)) }
+    }
+
+    func testSerialNumberThatLoadsLateStillRecovers() {
+        // `S0` stands for an old value that HomeKit still holds.
+        for held in [nil, "S0"] {
+            try? FileManager.default.removeItem(at: configFile)
+            allowedLamp().defaultHomeID = "H"
+            let config = load()
+            let early = [home("H2", "Home A"), notRead(accessory("NEW", "Lamp", serial: held))]
+            seeForLong(config, early)
+            XCTAssertEqual(config.defaultHomeID, "H2", "A home needs no serial number")
+            assertNothingPassed(config, early)
+            XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.serialNotRead, .serialNotRead])
+
+            for config in [config, load()] {
+                let live = [home("H2", "Home A"), accessory("NEW", "Lamp")]
+                config.see(live)
+                XCTAssertEqual(exposed(config, live), ["NEW"])
+                XCTAssertEqual(config.webhookTriggers.map(\.accessoryID), ["NEW"])
+                XCTAssertEqual(config.unresolvedReferences, [])
+            }
+        }
+    }
+
+    func testAnotherSerialNumberReadFromTheDeviceIsNeverMatched() {
+        let config = allowedLamp()
+        seeForLong(config, [home("H2", "Home A"), notRead(accessory("NEW", "Lamp", serial: nil))])
+        let other = [home("H2", "Home A"), accessory("NEW", "Lamp", serial: "S2")]
+        seeForLong(config, other)
+        assertNothingPassed(config, other)
+        XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.notFound, .notFound])
+        // The saved one was missing, so an equal one that appears now is a new accessory.
+        let added = other + [accessory("ADDED", "Lamp")]
+        config.see(added)
+        assertNothingPassed(config, added)
+    }
+
+    func testUnreadSerialNumberDoesNotReplaceTheSavedOne() {
+        for held in [nil, "S0"] {
+            try? FileManager.default.removeItem(at: configFile)
+            let config = allowedLamp()
+            seeForLong(config, [home("H", "Home A"), notRead(accessory("OLD", "Lamp", serial: held))])
+            let live = [home("H2", "Home A"), accessory("NEW", "Lamp")]
+            let restarted = load()
+            restarted.see(live)
+            XCTAssertEqual(exposed(restarted, live), ["NEW"])
+        }
+    }
+
+    /// An unread value must not make one of two possible accessories look like the only one.
+    func testTwoWithUnreadSerialNumbersAreNotGuessed() {
+        for held in [nil, "S0"] {
+            try? FileManager.default.removeItem(at: configFile)
+            let config = allowedLamp()
+            let early = [
+                home("H2", "Home A"), notRead(accessory("NEW-1", "Lamp", serial: held)), accessory("NEW-2", "Lamp"),
+            ]
+            seeForLong(config, early)
+            assertNothingPassed(config, early)
+            XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.ambiguous, .ambiguous])
+
+            let live = [home("H2", "Home A"), accessory("NEW-1", "Lamp", serial: "S2"), accessory("NEW-2", "Lamp")]
+            config.see(live)
+            XCTAssertEqual(exposed(config, live), ["NEW-2"])
+        }
+    }
+
+    /// Without a saved serial number there is nothing to wait for, and a new one still rules a match out.
+    func testUnreadSerialNumberIsNotIgnoredWhenNoneWasSaved() {
+        let config = allowlist(["OLD"], [home("H", "Home A"), accessory("OLD", "Lamp", serial: nil)])
+        let live = [home("H2", "Home A"), notRead(accessory("OTHER", "Lamp", serial: "S2"))]
+        config.see(live)
+        XCTAssertEqual(exposed(config, live), [])
+    }
+
+    func testUnreadSerialNumberInAnUnchangedHomeStillCountsAsRemoved() {
+        let config = allowedLamp()
+        let added = [home("H", "Home A"), notRead(accessory("ADDED", "Lamp", serial: nil))]
+        seeForLong(config, added)
+        XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.notFound, .notFound])
+        let live = [home("H2", "Home A"), accessory("NEW", "Lamp")]
+        config.see(live)
+        assertNothingPassed(config, live)
+    }
+
+    func testSerialNumbersAreReadForSavedAccessoriesAndTheirNamesakesOnly() {
+        let config = allowlist(["OLD-1", "OLD-2"], [
+            home("H", "Home A"), accessory("OLD-1", "Lamp"), accessory("OLD-2", "Fan"), accessory("OLD-3", "Lock"),
+        ])
+        config.see([
+            home("H2", "Home A"), accessory("OLD-2", "Fan"), notRead(accessory("NEW-1", "Lamp", serial: nil)),
+            accessory("NEW-4", "Lamp", room: "Room 2"), accessory("NEW-3", "Lock"), accessory("NEW-5", "Lamp", home: "Home B"),
+        ])
+        XCTAssertEqual(config.accessoriesNeedingSerial(), ["NEW-1", "NEW-4", "OLD-2"], "Unmatched ones first")
+    }
+
     func testSettingsSaveKeepsMissingAccessories() {
         let config = allowlist(["OLD-1", "OLD-2"], [
             home("H", "Home A"), accessory("OLD-1", "Lamp"), accessory("OLD-2", "Fan"),
@@ -714,7 +824,7 @@ private extension HomeClawConfig {
             guard item.kind == .accessory, item.details.homeID == nil else { return item }
             var details = item.details
             details.homeID = live.first { $0.kind == .home && $0.details.name == details.home }?.id
-            return LiveReference(kind: item.kind, id: item.id, details: details)
+            return LiveReference(kind: item.kind, id: item.id, details: details, serialIsRead: item.serialIsRead)
         }, now: now)
     }
 }
