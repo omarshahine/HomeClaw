@@ -13,13 +13,34 @@ import XCTest
 /// same set of bounds — two hand-written copies drifting apart is what sharing that code
 /// prevents.
 final class AutomationThresholdTests: XCTestCase {
+    func testExactIntegerBoundsAndDemoUnderflow() throws {
+        let ceiling = NSNumber(value: UInt64.max - 1)
+        let accepted = try bounds(max: ceiling.stringValue, format: "uint64", maximum: ceiling, valid: [ceiling])
+        XCTAssertEqual(accepted.max?.uint64Value, UInt64.max - 1)
+        XCTAssertThrowsError(try bounds(max: String(UInt64.max), format: "uint64", maximum: ceiling))
+        XCTAssertThrowsError(try bounds(max: String(UInt64.max), format: "uint64", valid: [ceiling]))
+        XCTAssertThrowsError(try bounds(min: "1.00000000000000001", format: "int"))
+        XCTAssertThrowsError(try bounds(min: "1e-400", format: nil))
+        XCTAssertEqual(try bounds(min: "0e-400", format: nil).min, 0)
+        XCTAssertNil(CharacteristicEventAppend.value(
+            "1.00000000000000001", format: "int", minimum: nil, maximum: nil, valid: nil
+        ))
+        XCTAssertThrowsError(try CharacteristicEventAppend.thresholdBounds(
+            currentMin: 1, currentMax: nil, min: "1.00000000000000001", max: nil,
+            format: "int", minimum: nil, maximum: nil, valid: nil
+        ))
+        XCTAssertEqual(CharacteristicMapper.parseValue("  ready  ", format: "string") as? String, "  ready  ")
+        XCTAssertEqual(CharacteristicMapper.parseValue("", format: "string") as? String, "")
+        XCTAssertEqual(CharacteristicMapper.parseValue("  2  ", format: "int") as? Int, 2)
+    }
+
     private func bounds(
         min: String? = nil,
         max: String? = nil,
         format: String? = nil,
-        minimum: Double? = nil,
-        maximum: Double? = nil,
-        valid: [Double]? = nil
+        minimum: NSNumber? = nil,
+        maximum: NSNumber? = nil,
+        valid: [NSNumber]? = nil
     ) throws -> AutomationThreshold.Bounds {
         try AutomationThreshold.bounds(
             min: min, max: max, format: format, minimum: minimum, maximum: maximum,

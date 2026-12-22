@@ -469,7 +469,6 @@ struct CreateAutomation: ParsableCommand {
             return try Self.checkedThreshold(min: min, max: max)
         }
         let value = rawValue.trimmingCharacters(in: .whitespaces)
-        guard !value.isEmpty else { throw ValidationError("--trigger-value must be non-empty") }
         // A value that is nothing but an operator has no operand to compare with; writing it
         // through would create an exact match on the literal text "!=".
         if ["<", ">", "<=", ">=", "==", "!="].contains(value) {
@@ -487,7 +486,7 @@ struct CreateAutomation: ParsableCommand {
                         + "Pass one exact value, or bounds — not both."
                 )
             }
-            return .equality(value)
+            return .equality(rawValue)
         }
         guard min == nil, max == nil else {
             throw ValidationError(
@@ -503,7 +502,7 @@ struct CreateAutomation: ParsableCommand {
         case "!=":
             // Only a numeric operand means a threshold; "!=allow" is an exact-match value that
             // predates this flag and must keep working.
-            guard Self.isFiniteNumber(split.value) else { return .equality(value) }
+            guard Self.isFiniteNumber(split.value) else { return .equality(rawValue) }
             throw ValidationError(
                 "A threshold trigger cannot express '!=': HomeKit range events compare inside a range. "
                     + "Use --condition 'Accessory:property:!=value' for an exclusion gate."
@@ -514,7 +513,7 @@ struct CreateAutomation: ParsableCommand {
             // refusing it would break a create that worked before bounds existed, and telling
             // the caller to write "<=on" would send them to a value the bound parser rejects.
             try Self.requireNumericOperand(split.value, op: split.op, in: value)
-            guard Self.isFiniteNumber(split.value) else { return .equality(value) }
+            guard Self.isFiniteNumber(split.value) else { return .equality(rawValue) }
             throw ValidationError(
                 "--trigger-value '\(value)' asks for a strict bound, but HomeKit stores threshold ranges "
                     + "inclusively. Write '\(split.op)=\(split.value)' for '\(split.op == "<" ? "≤" : "≥") \(split.value)', "
@@ -524,7 +523,7 @@ struct CreateAutomation: ParsableCommand {
             // Same rule: "<=on" is an exact-match value, because no numeric bound can be made
             // from "on".
             try Self.requireNumericOperand(split.value, op: split.op, in: value)
-            guard Self.isFiniteNumber(split.value) else { return .equality(value) }
+            guard Self.isFiniteNumber(split.value) else { return .equality(rawValue) }
             let bound = try Self.thresholdBound(split.value, flag: "--trigger-value '\(split.op)'")
             if split.op == "<=" { max = bound } else { min = bound }
             return try Self.checkedThreshold(min: min, max: max)

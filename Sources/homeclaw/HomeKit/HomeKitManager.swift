@@ -2191,9 +2191,9 @@ final class HomeKitManager: NSObject, Observable {
                     min: thresholdMin,
                     max: thresholdMax,
                     format: triggerChar.metadata?.format,
-                    minimum: triggerChar.metadata?.minimumValue?.doubleValue,
-                    maximum: triggerChar.metadata?.maximumValue?.doubleValue,
-                    valid: triggerChar.metadata?.validValues?.map(\.doubleValue),
+                    minimum: triggerChar.metadata?.minimumValue,
+                    maximum: triggerChar.metadata?.maximumValue,
+                    valid: triggerChar.metadata?.validValues,
                     supportsEventNotification: triggerChar.properties.contains(HMCharacteristicPropertySupportsEventNotification),
                     label: "\(accessory.name).\(characteristic)"
                 )
@@ -3936,13 +3936,11 @@ final class HomeKitManager: NSObject, Observable {
         guard target.properties.contains(HMCharacteristicPropertySupportsEventNotification) else {
             throw ControlError.invalidArgument("The characteristic does not support event notifications")
         }
-        let normalizedValue = try Self.normalizedEventValue(value, characteristicType: target.characteristicType)
-        guard let metadata = target.metadata,
-              let typed = CharacteristicEventAppend.value(normalizedValue, format: metadata.format,
-                  minimum: metadata.minimumValue?.doubleValue, maximum: metadata.maximumValue?.doubleValue,
-                  valid: metadata.validValues?.map(\.doubleValue)) else {
-            throw ControlError.invalidArgument("An explicit finite boolean/numeric trigger value matching the characteristic's format, bounds and valid values is required")
-        }
+        let metadata = target.metadata
+        let typed = try Self.automationEventEditValue(
+            value, characteristicType: target.characteristicType, format: metadata?.format,
+            minimum: metadata?.minimumValue, maximum: metadata?.maximumValue, validValues: metadata?.validValues
+        )
         let originalObjects = trigger.events
         let before = Self.eventAppendSnapshot(trigger, home: home, events: originalObjects)
         var sourceDetails: [String: String]?
@@ -3996,7 +3994,30 @@ final class HomeKitManager: NSObject, Observable {
         return result
     }
 
-    static func normalizedEventValue(_ value: String, characteristicType: String) throws -> String {
+    /// Append and retarget share the same characteristic and operand validation.
+    static func automationEventEditValue(
+        _ value: String, characteristicType: String, format: String?,
+        minimum: NSNumber?, maximum: NSNumber?, validValues: [NSNumber]?
+    ) throws -> NSNumber {
+        let advertisedValues = validValues.flatMap { $0.isEmpty ? nil : $0 }
+        let normalized = try normalizedEventValue(
+            value, characteristicType: characteristicType,
+            hasAdvertisedIntegerDomain: advertisedValues != nil || minimum != nil || maximum != nil
+        )
+        guard let typed = CharacteristicEventAppend.value(
+            normalized, format: format, minimum: minimum, maximum: maximum, valid: advertisedValues
+        ), format == HMCharacteristicMetadataFormatFloat
+            || CharacteristicMapper.allowsInteger(typed, characteristicType: characteristicType,
+                                                  validValues: advertisedValues, minimum: minimum, maximum: maximum)
+        else {
+            throw ControlError.invalidArgument("An explicit finite boolean/numeric trigger value matching the characteristic's format, bounds and valid values is required")
+        }
+        return typed
+    }
+
+    static func normalizedEventValue(
+        _ value: String, characteristicType: String, hasAdvertisedIntegerDomain: Bool = false
+    ) throws -> String {
         let property = CharacteristicMapper.name(for: characteristicType)
         if CharacteristicMapper.isSecurityState(property) {
             guard let state = CharacteristicMapper.securityStateValue(value, property: property) else {
@@ -4005,9 +4026,10 @@ final class HomeKitManager: NSObject, Observable {
             return state.stringValue
         }
         if CharacteristicMapper.isHeaterCoolerState(characteristicType) {
-            if let state = CharacteristicMapper.hvacStateValue(value, characteristicType: characteristicType) {
+            if let state = CharacteristicMapper.namedHVACMode(value, characteristicType: characteristicType) {
                 return String(state)
             }
+            if hasAdvertisedIntegerDomain { return value }
             // Preserve integral spellings already accepted by event editing, such as "2.0".
             if let number = CharacteristicEventAppend.value(value, format: HMCharacteristicMetadataFormatUInt8,
                                                            minimum: nil, maximum: nil, valid: nil),
@@ -4054,8 +4076,8 @@ final class HomeKitManager: NSObject, Observable {
         let range = source.thresholdRange
         let bounds = try CharacteristicEventAppend.thresholdBounds(
             currentMin: range.minValue, currentMax: range.maxValue, min: request.min, max: request.max,
-            format: metadata.format, minimum: metadata.minimumValue?.doubleValue,
-            maximum: metadata.maximumValue?.doubleValue, valid: metadata.validValues?.map(\.doubleValue))
+            format: metadata.format, minimum: metadata.minimumValue,
+            maximum: metadata.maximumValue, valid: metadata.validValues)
         let replacementRange: HMNumberRange
         switch (bounds.min, bounds.max) {
         case let (min?, max?): replacementRange = HMNumberRange(minValue: min, maxValue: max)
@@ -4657,9 +4679,9 @@ final class HomeKitManager: NSObject, Observable {
         min: String?,
         max: String?,
         format: String?,
-        minimum: Double?,
-        maximum: Double?,
-        valid: [Double]?,
+        minimum: NSNumber?,
+        maximum: NSNumber?,
+        valid: [NSNumber]?,
         supportsEventNotification: Bool,
         label: String
     ) throws -> AutomationThreshold.Bounds {
@@ -5489,9 +5511,10 @@ final class HomeKitManager: NSObject, Observable {
            CharacteristicMapper.hvacModes[type] != nil {
             let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             let value: NSNumber
-            if let integer = Int(token) {
+            if let digits = AutomationThreshold.integerText(token), let integer = Int(digits) {
                 value = NSNumber(value: integer)
-            } else if let number = Double(token), let integer = Int(exactly: number) {
+            } else if token.lowercased().contains("0x"), let hex = AutomationThreshold.finiteNumber(token),
+                      let integer = Int(exactly: hex) {
                 value = NSNumber(value: integer)
             } else if let mode = CharacteristicMapper.namedHVACMode(token, characteristicType: type) {
                 value = NSNumber(value: mode)

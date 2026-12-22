@@ -135,6 +135,13 @@ struct CreateThresholdTriggerTests {
         }
     }
 
+    @Test("literal equality values preserve whitespace and empty strings")
+    func literalEquality() throws {
+        for value in ["", " ", "  ready  ", " <none> "] {
+            #expect(try CreateAutomation.triggerShape(value: value, min: nil, max: nil) == .equality(value))
+        }
+    }
+
     @Test("a bare comparison operator is refused rather than sent as an empty value")
     func bareOperatorRefused() {
         for op in ["<", ">", "<=", ">=", "==", "!="] {

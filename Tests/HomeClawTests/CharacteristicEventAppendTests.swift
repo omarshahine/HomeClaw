@@ -165,7 +165,7 @@ private func verifyCharacteristicEventAppend() async throws {
 
 private func verifyAppendValuesAndRequests() throws {
     struct Failure: Error {}
-    func number(_ value: String, _ format: String, _ min: Double? = nil, _ max: Double? = nil, _ valid: [Double]? = nil) -> NSNumber? {
+    func number(_ value: String, _ format: String, _ min: NSNumber? = nil, _ max: NSNumber? = nil, _ valid: [NSNumber]? = nil) -> NSNumber? {
         CharacteristicEventAppend.value(value, format: format, minimum: min, maximum: max, valid: valid)
     }
     guard number("true","bool")?.doubleValue == 1, number("false","bool")?.doubleValue == 0,

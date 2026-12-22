@@ -122,11 +122,11 @@ final class HeaterCoolerMappingTests: XCTestCase {
                 XCTAssertEqual(try HomeKitManager.normalizedEventValue("\(state).0", characteristicType: type), normalized)
                 XCTAssertEqual(
                     CharacteristicEventAppend.value(normalized, format: HMCharacteristicMetadataFormatUInt8,
-                                                    minimum: nil, maximum: nil, valid: [Double(state)])?.intValue,
+                                                    minimum: nil, maximum: nil, valid: [NSNumber(value: state)])?.intValue,
                     state
                 )
                 XCTAssertNil(CharacteristicEventAppend.value(normalized, format: HMCharacteristicMetadataFormatUInt8,
-                                                             minimum: nil, maximum: nil, valid: [Double(state + 1)]))
+                                                             minimum: nil, maximum: nil, valid: [NSNumber(value: state + 1)]))
             }
         }
     }
@@ -187,6 +187,17 @@ final class HeaterCoolerMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testHVACActionsRejectValuesThatRoundToAnInteger() {
+        for raw in ["1e-400", "-1e-400", "2.00000000000000001"] {
+            XCTAssertNil(HomeKitManager.parseActionValue(raw, property: "target_heating_cooling"), raw)
+        }
+        for (raw, expected) in [("0", 0), ("-0e-400", 0), ("2.0", 2), ("20e-1", 2)] {
+            XCTAssertEqual(HomeKitManager.parseActionValue(raw, property: "target_heating_cooling") as? NSNumber,
+                           NSNumber(value: expected), raw)
+        }
+    }
+
+    @MainActor
     func testHVACActionValidValuesApplyToNamesAndNumbers() {
         let property = "target_heating_cooling"
         for raw in ["cool", "2", "2.0"] {
@@ -230,6 +241,54 @@ final class HeaterCoolerMappingTests: XCTestCase {
                 }
                 XCTAssertEqual(detail, "Action 1: current_heater_cooler_state on Heater")
             }
+        }
+    }
+
+    func testControlAndEqualityParserValidatesEnumDomains() {
+        let thermostat = HMCharacteristicTypeTargetHeatingCooling
+        XCTAssertEqual(parseState("auto", type: thermostat), 3)
+        XCTAssertNil(parseState("4", type: thermostat))
+        let door = HMCharacteristicTypeTargetDoorState
+        XCTAssertEqual(parseState("closed", type: door), 1)
+        XCTAssertNil(parseState("2", type: door))
+        XCTAssertEqual(CharacteristicMapper.parseValue(
+            "cool", format: "uint8", characteristicType: thermostat, validValues: [0, 2]
+        ) as? Int, 2)
+        XCTAssertNil(CharacteristicMapper.parseValue(
+            "cool", format: "uint8", characteristicType: thermostat, validValues: [0, 1]
+        ))
+        XCTAssertEqual(CharacteristicMapper.parseValue("42", format: "int") as? Int, 42)
+        XCTAssertNil(CharacteristicMapper.parseValue("42", format: "int", validValues: [1, 2]))
+    }
+
+    @MainActor
+    func testAdvertisedEnumDomainsForControlAndEqualityTriggers() throws {
+        // Control and create share parseValue. Append and retarget share automationEventEditValue.
+        for type in [HMCharacteristicTypeTargetHeatingCooling, HMCharacteristicTypeTargetHeaterCoolerState,
+                     HMCharacteristicTypeStatusFault] {
+            func parse(_ raw: String, minimum: NSNumber?, maximum: NSNumber?, list: [NSNumber]? = nil) -> Int? {
+                CharacteristicMapper.parseValue(raw, format: "uint8", characteristicType: type,
+                                                validValues: list, minimum: minimum, maximum: maximum) as? Int
+            }
+            func edit(_ raw: String, minimum: NSNumber?, maximum: NSNumber?, list: [NSNumber]? = nil) throws -> Int {
+                try HomeKitManager.automationEventEditValue(raw, characteristicType: type, format: "uint8",
+                                                           minimum: minimum, maximum: maximum, validValues: list).intValue
+            }
+            for value in [4, 5] {
+                let raw = String(value)
+                XCTAssertEqual(parse(raw, minimum: 0, maximum: 5), value)
+                XCTAssertEqual(try edit(raw, minimum: 0, maximum: 5), value)
+            }
+            XCTAssertEqual(parse("5", minimum: nil, maximum: 5, list: []), 5)
+            XCTAssertEqual(try edit("5.0", minimum: nil, maximum: 5, list: []), 5)
+            XCTAssertNil(parse("6", minimum: 0, maximum: 5))
+            XCTAssertThrowsError(try edit("6", minimum: 0, maximum: 5))
+            XCTAssertNil(parse("0", minimum: 1, maximum: nil))
+            XCTAssertThrowsError(try edit("0", minimum: 1, maximum: nil))
+            XCTAssertNil(parse("4", minimum: nil, maximum: nil))
+            XCTAssertThrowsError(try edit("4", minimum: nil, maximum: nil))
+            XCTAssertNil(parse("4", minimum: 0, maximum: 5, list: [5]))
+            XCTAssertThrowsError(try edit("4", minimum: 0, maximum: 5, list: [5]))
         }
     }
 
