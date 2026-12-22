@@ -3936,16 +3936,11 @@ final class HomeKitManager: NSObject, Observable {
         guard target.properties.contains(HMCharacteristicPropertySupportsEventNotification) else {
             throw ControlError.invalidArgument("The characteristic does not support event notifications")
         }
-        let normalizedValue = try Self.normalizedEventValue(value, characteristicType: target.characteristicType)
-        guard let metadata = target.metadata,
-              let typed = CharacteristicEventAppend.value(normalizedValue, format: metadata.format,
-                  minimum: metadata.minimumValue, maximum: metadata.maximumValue,
-                  valid: metadata.validValues),
-              metadata.format == HMCharacteristicMetadataFormatFloat
-                || CharacteristicMapper.allowsInteger(typed, characteristicType: target.characteristicType,
-                                                       validValues: metadata.validValues) else {
-            throw ControlError.invalidArgument("An explicit finite boolean/numeric trigger value matching the characteristic's format, bounds and valid values is required")
-        }
+        let metadata = target.metadata
+        let typed = try Self.automationEventEditValue(
+            value, characteristicType: target.characteristicType, format: metadata?.format,
+            minimum: metadata?.minimumValue, maximum: metadata?.maximumValue, validValues: metadata?.validValues
+        )
         let originalObjects = trigger.events
         let before = Self.eventAppendSnapshot(trigger, home: home, events: originalObjects)
         var sourceDetails: [String: String]?
@@ -3999,7 +3994,30 @@ final class HomeKitManager: NSObject, Observable {
         return result
     }
 
-    static func normalizedEventValue(_ value: String, characteristicType: String) throws -> String {
+    /// Append and retarget share the same characteristic and operand validation.
+    static func automationEventEditValue(
+        _ value: String, characteristicType: String, format: String?,
+        minimum: NSNumber?, maximum: NSNumber?, validValues: [NSNumber]?
+    ) throws -> NSNumber {
+        let advertisedValues = validValues.flatMap { $0.isEmpty ? nil : $0 }
+        let normalized = try normalizedEventValue(
+            value, characteristicType: characteristicType,
+            hasAdvertisedIntegerDomain: advertisedValues != nil || minimum != nil || maximum != nil
+        )
+        guard let typed = CharacteristicEventAppend.value(
+            normalized, format: format, minimum: minimum, maximum: maximum, valid: advertisedValues
+        ), format == HMCharacteristicMetadataFormatFloat
+            || CharacteristicMapper.allowsInteger(typed, characteristicType: characteristicType,
+                                                  validValues: advertisedValues, minimum: minimum, maximum: maximum)
+        else {
+            throw ControlError.invalidArgument("An explicit finite boolean/numeric trigger value matching the characteristic's format, bounds and valid values is required")
+        }
+        return typed
+    }
+
+    static func normalizedEventValue(
+        _ value: String, characteristicType: String, hasAdvertisedIntegerDomain: Bool = false
+    ) throws -> String {
         let property = CharacteristicMapper.name(for: characteristicType)
         if CharacteristicMapper.isSecurityState(property) {
             guard let state = CharacteristicMapper.securityStateValue(value, property: property) else {
@@ -4008,9 +4026,10 @@ final class HomeKitManager: NSObject, Observable {
             return state.stringValue
         }
         if CharacteristicMapper.isHeaterCoolerState(characteristicType) {
-            if let state = CharacteristicMapper.hvacStateValue(value, characteristicType: characteristicType) {
+            if let state = CharacteristicMapper.namedHVACMode(value, characteristicType: characteristicType) {
                 return String(state)
             }
+            if hasAdvertisedIntegerDomain { return value }
             // Preserve integral spellings already accepted by event editing, such as "2.0".
             if let number = CharacteristicEventAppend.value(value, format: HMCharacteristicMetadataFormatUInt8,
                                                            minimum: nil, maximum: nil, valid: nil),

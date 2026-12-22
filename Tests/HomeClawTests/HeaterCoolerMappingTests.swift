@@ -261,6 +261,37 @@ final class HeaterCoolerMappingTests: XCTestCase {
         XCTAssertNil(CharacteristicMapper.parseValue("42", format: "int", validValues: [1, 2]))
     }
 
+    @MainActor
+    func testAdvertisedEnumDomainsForControlAndEqualityTriggers() throws {
+        // Control and create share parseValue. Append and retarget share automationEventEditValue.
+        for type in [HMCharacteristicTypeTargetHeatingCooling, HMCharacteristicTypeTargetHeaterCoolerState,
+                     HMCharacteristicTypeStatusFault] {
+            func parse(_ raw: String, minimum: NSNumber?, maximum: NSNumber?, list: [NSNumber]? = nil) -> Int? {
+                CharacteristicMapper.parseValue(raw, format: "uint8", characteristicType: type,
+                                                validValues: list, minimum: minimum, maximum: maximum) as? Int
+            }
+            func edit(_ raw: String, minimum: NSNumber?, maximum: NSNumber?, list: [NSNumber]? = nil) throws -> Int {
+                try HomeKitManager.automationEventEditValue(raw, characteristicType: type, format: "uint8",
+                                                           minimum: minimum, maximum: maximum, validValues: list).intValue
+            }
+            for value in [4, 5] {
+                let raw = String(value)
+                XCTAssertEqual(parse(raw, minimum: 0, maximum: 5), value)
+                XCTAssertEqual(try edit(raw, minimum: 0, maximum: 5), value)
+            }
+            XCTAssertEqual(parse("5", minimum: nil, maximum: 5, list: []), 5)
+            XCTAssertEqual(try edit("5.0", minimum: nil, maximum: 5, list: []), 5)
+            XCTAssertNil(parse("6", minimum: 0, maximum: 5))
+            XCTAssertThrowsError(try edit("6", minimum: 0, maximum: 5))
+            XCTAssertNil(parse("0", minimum: 1, maximum: nil))
+            XCTAssertThrowsError(try edit("0", minimum: 1, maximum: nil))
+            XCTAssertNil(parse("4", minimum: nil, maximum: nil))
+            XCTAssertThrowsError(try edit("4", minimum: nil, maximum: nil))
+            XCTAssertNil(parse("4", minimum: 0, maximum: 5, list: [5]))
+            XCTAssertThrowsError(try edit("4", minimum: 0, maximum: 5, list: [5]))
+        }
+    }
+
     private func parseState(_ input: String, type: String) -> Int? {
         CharacteristicMapper.parseValue(
             input, format: HMCharacteristicMetadataFormatUInt8, characteristicType: type

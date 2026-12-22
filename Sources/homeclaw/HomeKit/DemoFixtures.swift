@@ -225,7 +225,9 @@ enum DemoFixtures {
         guard let format = writableFormat(for: key) else {
             throw HomeKitManager.ControlError.characteristicNotWritable(characteristic)
         }
-        guard let parsed = CharacteristicMapper.parseValue(value, format: format) else {
+        let type = CharacteristicMapper.characteristicType(forName: key == "target_heating_cooling_state" ? "target_heating_cooling" : name)
+        guard let parsed = CharacteristicMapper.parseValue(value, format: format),
+              (parsed as? Int).map({ CharacteristicMapper.allowsInteger(NSNumber(value: $0), characteristicType: type) }) != false else {
             throw HomeKitManager.ControlError.invalidValue("Cannot parse '\(value)' for \(characteristic)")
         }
         if dryRun {

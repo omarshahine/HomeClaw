@@ -522,9 +522,16 @@ enum CharacteristicMapper {
         "lock_physical_controls": 1,
     ]
 
-    static func allowsInteger(_ value: NSNumber, characteristicType: String?, validValues: [NSNumber]?) -> Bool {
+    static func allowsInteger(
+        _ value: NSNumber, characteristicType: String?, validValues: [NSNumber]? = nil,
+        minimum: NSNumber? = nil, maximum: NSNumber? = nil
+    ) -> Bool {
         if let validValues, !validValues.isEmpty {
             return validValues.contains { value.compare($0) == .orderedSame }
+        }
+        if minimum != nil || maximum != nil {
+            return minimum.map { value.compare($0) != .orderedAscending } != false
+                && maximum.map { value.compare($0) != .orderedDescending } != false
         }
         guard let characteristicType else { return true }
         if let modes = hvacModes[characteristicType] {
@@ -546,7 +553,9 @@ enum CharacteristicMapper {
             stringValue,
             format: characteristic.metadata?.format,
             characteristicType: characteristic.characteristicType,
-            validValues: characteristic.metadata?.validValues
+            validValues: characteristic.metadata?.validValues,
+            minimum: characteristic.metadata?.minimumValue,
+            maximum: characteristic.metadata?.maximumValue
         )
     }
 
@@ -555,16 +564,21 @@ enum CharacteristicMapper {
         _ raw: String,
         format: String?,
         characteristicType: String? = nil,
-        validValues: [NSNumber]? = nil
+        validValues: [NSNumber]? = nil,
+        minimum: NSNumber? = nil,
+        maximum: NSNumber? = nil
     ) -> Any? {
-        if let characteristicType, hvacModes[characteristicType] != nil {
-            guard let state = hvacStateValue(raw, characteristicType: characteristicType),
-                  allowsInteger(NSNumber(value: state), characteristicType: characteristicType, validValues: validValues)
-            else { return nil }
-            return state
+        func allows(_ value: NSNumber) -> Bool {
+            allowsInteger(value, characteristicType: characteristicType, validValues: validValues,
+                          minimum: minimum, maximum: maximum)
         }
 
         let stringValue = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let characteristicType, hvacModes[characteristicType] != nil {
+            guard let state = Int(stringValue) ?? namedHVACMode(stringValue, characteristicType: characteristicType),
+                  allows(NSNumber(value: state)) else { return nil }
+            return state
+        }
 
         // Boolean types
         if format == HMCharacteristicMetadataFormatBool {
@@ -594,11 +608,10 @@ enum CharacteristicMapper {
             default: Int(stringValue)
             }
             if let value {
-                return allowsInteger(NSNumber(value: value), characteristicType: characteristicType, validValues: validValues)
-                    ? value : nil
+                return allows(NSNumber(value: value)) ? value : nil
             }
             if format == HMCharacteristicMetadataFormatUInt64, let value = UInt64(stringValue),
-               allowsInteger(NSNumber(value: value), characteristicType: characteristicType, validValues: validValues) {
+               allows(NSNumber(value: value)) {
                 return value
             }
             return nil
