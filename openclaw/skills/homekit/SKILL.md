@@ -45,8 +45,8 @@ homeclaw-cli device-map --format agent -o memory/homekit-device-map.json
 4. If still ambiguous, ask
 5. **Always use UUIDs for write operations** — many devices share names (9 "Overhead" lights, multiple "Blinds"). Use `display_name` for reading, `id` (UUID) for `set`, `import-scene`, and `automations create` commands
 6. **Do not remember UUIDs between sessions.** HomeKit can change them all when the Mac restarts. Save the home, room and accessory names, and read the device map again to get the current UUID.
-6. **Check `controls` before sending a command** — if `brightness` isn't in `controls`, don't try to set it
-7. **If no match found, refresh the cache first** — devices may have been added/renamed:
+7. **Check `controls` before sending a command** — if `brightness` isn't in `controls`, don't try to set it
+8. **If no match found, refresh the cache first** — devices may have been added/renamed:
    ```bash
    homeclaw-cli device-map --format agent -o memory/homekit-device-map.json
    ```
