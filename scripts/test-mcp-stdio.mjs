@@ -58,6 +58,22 @@ try {
   ]);
   console.log(`Passed tools/list (${tools.length} descriptors) and tools/call (homekit_status)`);
 
+  const deleteAutomation = dryRun => ({
+    name: 'homekit_automations',
+    arguments: { action: 'delete', automation_id: 'fixture', dry_run: dryRun },
+  });
+  const beforeDelete = requests.length;
+  for (const value of ['true', 'false']) {
+    const reply = await client.callTool(deleteAutomation(value), undefined, timeout);
+    assert(!reply.isError);
+  }
+  const rejected = await client.callTool(deleteAutomation('TRUE'), undefined, timeout);
+  assert.equal(rejected.isError, true);
+  assert.deepEqual(requests.slice(beforeDelete), ['true', 'false'].map(value => ({
+    command: 'mcp_call', args: deleteAutomation(value),
+  })));
+  console.log('Passed legacy automation delete dry_run relay and rejection');
+
   if (command.endsWith('.app/Contents/MacOS/homeclaw-cli')) {
     // Keep the shipped shim's arguments fixed. Its temporary sibling adds
     // the isolated socket selector before executing the real signed CLI.
