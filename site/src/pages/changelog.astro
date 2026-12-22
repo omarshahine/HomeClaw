@@ -10,6 +10,58 @@ import MarkdownPage from '../layouts/MarkdownPage.astro';
 
   <hr />
 
+  <h3>Version 1.0.21</h3>
+  <p class="timestamp">December 2026</p>
+  <h4>New</h4>
+  <ul>
+    <li>
+      <strong>Threshold triggers</strong>: <code>automations create</code> takes <code>--trigger-min</code> and
+      <code>--trigger-max</code>, so an automation runs when a sensor goes above or below a number, or into a range.
+      <code>automations edit-threshold</code> changes the threshold of an existing automation in place.
+    </li>
+    <li>
+      <strong>Overnight time windows</strong>: <code>--time-after 21:00 --time-before 08:00</code> now crosses midnight.
+    </li>
+    <li>
+      <strong>Security systems</strong>: read the state of an alarm and use it as an automation trigger or condition.
+      HomeClaw cannot arm or disarm the alarm.
+    </li>
+    <li>
+      <strong>Thermostats and heater-coolers</strong>: heater-cooler accessories have named controls, and scenes and
+      automations accept mode names such as <code>heat</code>, <code>cool</code> and <code>auto</code>.
+    </li>
+    <li>
+      <strong>Scenes</strong>: <code>rename-scene</code> renames a scene in place. Over MCP, <code>homekit_scenes</code>
+      with <code>action=update</code> changes some actions and keeps the rest.
+    </li>
+    <li>
+      <strong>Locks</strong>: <code>get-lock-state</code> reads the current state directly from one lock.
+    </li>
+  </ul>
+  <h4>Improved</h4>
+  <ul>
+    <li>
+      The MCP server runs as <code>homeclaw-cli mcp</code> and no longer needs Node.js. Existing Claude Desktop setups
+      continue to work.
+    </li>
+    <li>HomeClaw checks values more strictly before a write, and keeps exact temperatures in automations.</li>
+    <li>A command that cannot do a preview now refuses <code>dry_run</code> and changes nothing.</li>
+  </ul>
+  <h4>Fixed</h4>
+  <ul>
+    <li>
+      HomeKit can give homes and accessories new ids after a Mac restart. HomeClaw now finds the default home, allowed
+      accessories and webhook triggers again. If a match is not certain, it keeps the setting, does not expose the
+      accessory, and reports it in Settings, <code>status</code> and <code>config</code>.
+    </li>
+    <li>An empty list of allowed accessories now exposes no accessories. Before, it exposed all of them.</li>
+    <li>
+      If the settings file cannot be read, HomeClaw keeps the file and exposes nothing until you choose again.
+    </li>
+  </ul>
+
+  <hr />
+
   <h3>Version 1.0.17</h3>
   <p class="timestamp">November 2026</p>
   <h4>New</h4>
