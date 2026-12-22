@@ -1957,6 +1957,7 @@ final class SocketServer: @unchecked Sendable {
         }
         return [
             "config": HomeClawConfig.shared.toDict(),
+            "homekit_ready": hk.isReady,
             "available_homes": homesList,
             "total_accessories": allCount,
             "filtered_accessories": filteredCount,

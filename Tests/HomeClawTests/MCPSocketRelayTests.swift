@@ -88,6 +88,7 @@ final class MCPSocketRelayTests: XCTestCase {
         XCTAssertEqual(implicit, direct)
         XCTAssertEqual(explicit, direct)
         XCTAssertNotNil(implicit["config"] as? NSDictionary)
+        XCTAssertEqual(implicit["homekit_ready"] as? Bool, false)
         XCTAssertEqual(implicit["available_homes"] as? NSArray, [])
         XCTAssertEqual(implicit["total_accessories"] as? Int, 0)
         XCTAssertNotNil(implicit["filtered_accessories"] as? Int)
