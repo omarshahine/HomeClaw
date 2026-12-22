@@ -1163,12 +1163,14 @@ If you write a client or script:
 - For Matter accessories you can also compare [`matter_node_id`](#matter-node-ids).
 - Do not use the serial number from `get --json` as a key. Accessories behind one bridge often share it.
 
-HomeClaw's own settings recover without action from you. With each id in the default home, the allow list and webhook triggers, HomeClaw saves the names (and, for an accessory, the manufacturer, model and serial number). If the id is gone, HomeClaw looks for exactly one item with the same details and saves its new id. If none or several match, HomeClaw keeps the setting and does not guess:
+HomeClaw's own settings recover without action from you. With each id in the default home, the allow list and webhook triggers, HomeClaw saves the names (and, for an accessory, the manufacturer, model and serial number). If the id is gone, HomeClaw looks for exactly one item with the same details and saves its new id. If none or several match, HomeClaw keeps the setting and does not guess. An accessory is matched this way only when its home has a new id too, as after a restart. An accessory that you remove and pair again is a new one: select it again, and create its webhook trigger again.
+
+Until you fix such a setting:
 
 | Setting | Until you fix it |
 |---------|------------------|
 | Default home | Commands without a home use the primary home |
-| Allow list | The accessory stays hidden |
+| Allow list (in `allowlist` mode) | The accessory stays hidden |
 | Webhook trigger | The trigger does not fire |
 
 `homeclaw-cli status` and `homeclaw-cli config` show each such setting, and their JSON output (also `homekit_status` and `homekit_config` over stdio MCP) lists them in `unresolved_references`. A setting saved by an older version is completed the first time HomeClaw runs while its id still works. If the id had already changed by then, choose the home or accessory once more.
@@ -1455,7 +1457,9 @@ The allow list keeps working when [HomeKit ids change](#homekit-ids-can-change).
 
 In `allowlist` mode with nothing selected, or when none of the selected accessories can be found, no accessory is exposed. `homeclaw-cli status` and `homeclaw-cli config` say why, and their JSON output lists the reason in `config_warnings`.
 
-If `config.json` cannot be read, HomeClaw keeps a copy next to it (`config.unreadable-<time>.json`), starts with default settings, and exposes no accessory until you choose the filter mode or accessories again. `status` shows this until you delete the copy and restart HomeClaw.
+If `config.json` cannot be read, HomeClaw keeps a copy next to it (`config.unreadable-<time>.json`), starts with default settings, and exposes no accessory until you choose the filter mode or accessories again. `status` shows this until you delete the copy and restart HomeClaw. If HomeClaw cannot make the copy, it does not save any changes until you repair or move the file.
+
+HomeClaw reads `config.json` when it starts, so restart it after you edit the file by hand. Refreshing HomeKit ids never saves over such an edit, but a change you make in Settings or with the CLI does.
 
 ## Building
 

@@ -16,10 +16,17 @@ final class HomeClawConfig: @unchecked Sendable {
     private var unreadableBackups: [String] = []
     /// Set when an unreadable file could not be copied. Saving would destroy the only copy.
     private var savingIsBlocked = false
+    /// The contents of `config.json` when HomeClaw last read or wrote it. Nil if there was no file.
+    private var knownFileContents: Data?
     /// What HomeKit reported last. Nil until HomeKit has loaded.
     private var liveReferences: [LiveReference]?
-    /// Saved homes, accessories and scenes that match nothing in HomeKit now.
-    private(set) var unresolvedReferences: [UnresolvedReference] = []
+    /// Every saved id that matches nothing in HomeKit now, whether or not it is in use.
+    private var allUnresolvedReferences: [UnresolvedReference] = []
+    /// Saved homes, accessories and scenes that match nothing in HomeKit now. The allow list
+    /// counts only while it is in use: in mode `all` its accessories are not hidden.
+    var unresolvedReferences: [UnresolvedReference] {
+        allUnresolvedReferences.filter { $0.setting != .allowedAccessory || filterMode == "allowlist" }
+    }
 
     struct WebhookConfig: Codable, Sendable {
         var enabled: Bool
@@ -110,17 +117,18 @@ final class HomeClawConfig: @unchecked Sendable {
         if directory == nil && !UIRegressionEnvironment.enabled { Self.migrateIfNeeded(to: configDir) }
 
         // Load existing config or start with defaults
-        if let data = try? Data(contentsOf: configFile),
-           let decoded = try? JSONDecoder().decode(ConfigData.self, from: data)
-        {
-            config = decoded
-        } else {
+        do {
+            let contents = try Data(contentsOf: configFile)
+            knownFileContents = contents
+            config = try JSONDecoder().decode(ConfigData.self, from: contents)
+        } catch CocoaError.fileReadNoSuchFile {
             config = ConfigData()
-            if FileManager.default.fileExists(atPath: configFile.path) {
-                savingIsBlocked = !Self.backUpUnreadableFile(configFile)
-                // The user may have limited what is exposed. Expose nothing until they choose again.
-                config.accessoryFilterMode = "allowlist"
-            }
+        } catch {
+            // Anything else, such as a folder that cannot be opened, may hide saved settings.
+            config = ConfigData()
+            savingIsBlocked = !Self.backUpUnreadableFile(configFile)
+            // The user may have limited what is exposed. Expose nothing until they choose again.
+            config.accessoryFilterMode = "allowlist"
         }
         unreadableBackups = ((try? FileManager.default.contentsOfDirectory(atPath: configDir.path)) ?? [])
             .filter { $0.hasPrefix(Self.unreadablePrefix) }.sorted()
@@ -162,8 +170,9 @@ final class HomeClawConfig: @unchecked Sendable {
         var result: [[String: String]] = []
         func add(_ code: String, _ message: String) { result.append(["code": code, "message": message]) }
         if savingIsBlocked {
-            add("config_unreadable", "config.json could not be read or copied. HomeClaw uses default settings, "
-                + "exposes no accessory, and does not save changes. Repair or move the file, then restart HomeClaw.")
+            add("config_unreadable", "config.json could not be read or copied. HomeClaw started with default "
+                + "settings and exposed no accessory. Changes made now are lost when HomeClaw quits. Repair or move "
+                + "the file, then restart HomeClaw.")
         }
         if let backup = unreadableBackups.last {
             add("config_unreadable", "config.json could not be read, so HomeClaw started with default settings and "
@@ -219,7 +228,7 @@ final class HomeClawConfig: @unchecked Sendable {
 
     /// Removes allowed ids that match no accessory now.
     func removeUnresolvedAllowedAccessories() {
-        let unresolved = Set(unresolvedReferences.filter { $0.setting == .allowedAccessory }.map(\.id))
+        let unresolved = Set(allUnresolvedReferences.filter { $0.setting == .allowedAccessory }.map(\.id))
         setAllowedAccessories((config.allowedAccessoryIDs ?? []).filter { !unresolved.contains($0) })
     }
 
@@ -231,7 +240,13 @@ final class HomeClawConfig: @unchecked Sendable {
         // No homes means HomeKit has not loaded, not that every saved id is gone.
         guard live.contains(where: { $0.kind == .home }) else { return }
         liveReferences = live
-        if reconcileReferences() { save() }
+        guard reconcileReferences() else { return }
+        // No user asked for this save, so it must not replace an edit made by hand.
+        guard (try? Data(contentsOf: configFile)) == knownFileContents else {
+            AppLogger.app.warning("config.json changed on disk. HomeClaw did not save refreshed HomeKit ids over it")
+            return
+        }
+        save()
     }
 
     /// Returns whether `config` changed. Unresolved ids and their details are kept as they are.
@@ -265,7 +280,15 @@ final class HomeClawConfig: @unchecked Sendable {
         var updated: [String: SavedReferenceDetails] = [:]
         for (request, outcome) in outcomes {
             switch outcome {
-            case .found(let id, let details): updated[Request(kind: request.kind, id: id).storageKey] = details
+            case .found(let id, var details):
+                let key = Request(kind: request.kind, id: id).storageKey
+                if let other = updated[key] {
+                    // Two saved ids became one. The entry that already had this id knows more.
+                    let lookalikes = Set(other.lookalikeIDs + details.lookalikeIDs).sorted()
+                    if request.storageKey != key { details = other }
+                    details.lookalikeIDs = lookalikes
+                }
+                updated[key] = details
             case .unresolved: updated[request.storageKey] = saved[request.storageKey]
             }
         }
@@ -285,9 +308,9 @@ final class HomeClawConfig: @unchecked Sendable {
                 setting: use.setting, kind: use.request.kind, id: use.request.id, reason: reason,
                 details: saved[use.request.storageKey], triggerID: use.triggerID)
         }
-        if unresolved != unresolvedReferences {
+        if unresolved != allUnresolvedReferences {
             AppLogger.app.warning("Saved HomeKit references that match nothing now: \(unresolved.count)")
-            unresolvedReferences = unresolved
+            allUnresolvedReferences = unresolved
         }
 
         guard home != config.defaultHomeID || allowed != config.allowedAccessoryIDs
@@ -393,6 +416,18 @@ final class HomeClawConfig: @unchecked Sendable {
         webhookTriggers = webhookTriggers.filter { $0.id != id }
     }
 
+    /// Changes one trigger. `refresh` runs before the trigger is read, so a HomeKit id that it
+    /// recovers is not replaced by the old one. Returns nil when no trigger has this id.
+    func updateWebhookTrigger(
+        id: String, refresh: () -> Void, change: (inout WebhookTrigger) -> Void
+    ) -> WebhookTrigger? {
+        refresh()
+        guard var trigger = webhookTriggers.first(where: { $0.id == id }) else { return nil }
+        change(&trigger)
+        updateWebhookTrigger(trigger)
+        return trigger
+    }
+
     func updateWebhookTrigger(_ trigger: WebhookTrigger) {
         var triggers = webhookTriggers
         if let idx = triggers.firstIndex(where: { $0.id == trigger.id }) {
@@ -493,6 +528,7 @@ final class HomeClawConfig: @unchecked Sendable {
             try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(config)
             try data.write(to: configFile, options: .atomic)
+            knownFileContents = data
         } catch {
             // Log but don't crash
         }

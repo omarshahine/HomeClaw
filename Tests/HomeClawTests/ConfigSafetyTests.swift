@@ -82,6 +82,30 @@ final class ConfigSafetyTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: configFile), original)
         XCTAssertEqual(try backups(), [])
         XCTAssertEqual(codes(config), ["config_unreadable"])
+        XCTAssertFalse(config.warnings.contains { $0["message"]?.contains("exposes no") == true }, "Mode all exposes everything")
+    }
+
+    func testFolderThatCannotBeOpenedIsNotAMissingConfig() throws {
+        let original = Data(#"{"configVersion": 2, "accessoryFilterMode": "allowlist", "allowedAccessoryIDs": ["ID-1"]}"#.utf8)
+        try original.write(to: configFile)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: directory.path)
+        let config = HomeClawConfig(directory: directory)
+        XCTAssertEqual(config.filterMode, "allowlist")
+        XCTAssertNil(config.allowedIDs)
+        XCTAssertEqual(codes(config), ["config_unreadable", "empty_allow_list"])
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        config.temperatureUnit = "C"
+        XCTAssertEqual(try Data(contentsOf: configFile), original, "The old allow list must survive")
+        XCTAssertEqual(HomeClawConfig(directory: directory).allowedIDs, ["ID-1"])
+    }
+
+    func testMissingConfigFolderStartsWithDefaults() {
+        let config = HomeClawConfig(directory: directory.appendingPathComponent("new"))
+        XCTAssertEqual(config.filterMode, "all")
+        XCTAssertEqual(codes(config), [])
+        config.temperatureUnit = "C"
+        XCTAssertEqual(HomeClawConfig(directory: directory.appendingPathComponent("new")).temperatureUnit, "C")
     }
 
     func testMissingConfigStartsWithDefaults() throws {

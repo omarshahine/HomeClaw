@@ -380,7 +380,8 @@ final class HomeKitManager: NSObject, Observable {
                         details: SavedReferenceDetails(
                             home: home.name, name: accessory.name, room: accessory.room?.name,
                             manufacturer: accessory.manufacturer, model: accessory.model,
-                            serial: AccessoryModel.serialNumber(of: accessory)))
+                            serial: AccessoryModel.serialNumber(of: accessory),
+                            homeID: home.uniqueIdentifier.uuidString))
                 }
                 + allActionSets(in: home).map { entry in
                     LiveReference(kind: .scene, id: entry.actionSet.uniqueIdentifier.uuidString,

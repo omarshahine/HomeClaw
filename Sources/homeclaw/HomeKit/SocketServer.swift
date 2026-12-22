@@ -1103,28 +1103,30 @@ final class SocketServer: @unchecked Sendable {
                 guard let id = args["id"] as? String else {
                     return encodeResponse(success: false, error: "Missing 'id' argument")
                 }
-                guard var trigger = HomeClawConfig.shared.webhookTriggers.first(where: { $0.id == id }) else {
+                let updated = HomeClawConfig.shared.updateWebhookTrigger(
+                    id: id, refresh: { hk.refreshSavedReferences() }
+                ) { trigger in
+                    if let v = args["label"] as? String { trigger.label = v }
+                    if let v = args["enabled"] as? Bool { trigger.enabled = v }
+                    else if let v = (args["enabled"] as? String).map({ $0 == "true" }) { trigger.enabled = v }
+                    if let v = args["accessory_id"] as? String { trigger.accessoryID = v.isEmpty ? nil : v }
+                    if let v = args["scene_name"] as? String { trigger.sceneName = v.isEmpty ? nil : v }
+                    if let v = args["scene_id"] as? String { trigger.sceneID = v.isEmpty ? nil : v }
+                    if let v = args["characteristic"] as? String { trigger.characteristic = v.isEmpty ? nil : v }
+                    if let v = args["value"] as? String { trigger.value = v.isEmpty ? nil : v }
+                    if let v = args["message"] as? String { trigger.message = v.isEmpty ? nil : v }
+                    if let v = args["action"] as? String { trigger.action = v.isEmpty ? nil : v }
+                    if let v = args["wake_mode"] as? String { trigger.wakeMode = v.isEmpty ? nil : v }
+                    if let v = args["agent_prompt"] as? String { trigger.agentPrompt = v.isEmpty ? nil : v }
+                    if let v = args["agent_id"] as? String { trigger.agentId = v.isEmpty ? nil : v }
+                    if let v = args["agent_name"] as? String { trigger.agentName = v.isEmpty ? nil : v }
+                    if let v = args["agent_deliver"] as? Bool { trigger.agentDeliver = v }
+                    else if let v = args["agent_deliver"] as? String { trigger.agentDeliver = v == "true" }
+                }
+                guard let updated else {
                     return encodeResponse(success: false, error: "Trigger not found: \(id)")
                 }
-                if let v = args["label"] as? String { trigger.label = v }
-                if let v = args["enabled"] as? Bool { trigger.enabled = v }
-                else if let v = (args["enabled"] as? String).map({ $0 == "true" }) { trigger.enabled = v }
-                if let v = args["accessory_id"] as? String { trigger.accessoryID = v.isEmpty ? nil : v }
-                if let v = args["scene_name"] as? String { trigger.sceneName = v.isEmpty ? nil : v }
-                if let v = args["scene_id"] as? String { trigger.sceneID = v.isEmpty ? nil : v }
-                if let v = args["characteristic"] as? String { trigger.characteristic = v.isEmpty ? nil : v }
-                if let v = args["value"] as? String { trigger.value = v.isEmpty ? nil : v }
-                if let v = args["message"] as? String { trigger.message = v.isEmpty ? nil : v }
-                if let v = args["action"] as? String { trigger.action = v.isEmpty ? nil : v }
-                if let v = args["wake_mode"] as? String { trigger.wakeMode = v.isEmpty ? nil : v }
-                if let v = args["agent_prompt"] as? String { trigger.agentPrompt = v.isEmpty ? nil : v }
-                if let v = args["agent_id"] as? String { trigger.agentId = v.isEmpty ? nil : v }
-                if let v = args["agent_name"] as? String { trigger.agentName = v.isEmpty ? nil : v }
-                if let v = args["agent_deliver"] as? Bool { trigger.agentDeliver = v }
-                else if let v = args["agent_deliver"] as? String { trigger.agentDeliver = v == "true" }
-                hk.refreshSavedReferences()
-                HomeClawConfig.shared.updateWebhookTrigger(trigger)
-                result = triggerToDict(trigger)
+                result = triggerToDict(updated)
 
             case "delete_scene":
                 // 'name' accepts a scene name or UUID; 'id' is an alias so scene
