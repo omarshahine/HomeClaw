@@ -57,7 +57,7 @@ jobs:
           node scripts/check-openclaw-contracts.mjs
           node --test scripts/test-openclaw-package.mjs
 
-      # Only enumerated dev-tool tar advisories/paths are excepted, until 2027-01-04; see #212.
+      # Only enumerated dev-tool advisories/paths are excepted, until 2027-01-04; see #212.
       - name: Audit the complete dependency tree
         run: |
           node --test scripts/audit-dependencies.test.mjs
