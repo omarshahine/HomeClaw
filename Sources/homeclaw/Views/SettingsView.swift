@@ -308,6 +308,8 @@ private struct DeviceFilterSettingsView: View {
     /// Waiting accessories, listed or not, that Deselect All removed from the selection.
     @State private var removedIDs: Set<String> = []
     @State private var hasUnsavedChanges = false
+    /// Nothing was saved when the list was read, so every row started selected.
+    @State private var allStartSelected = false
     @State private var selectedHome = ""
     @State private var searchText = ""
     @State private var errorMessage: String?
@@ -575,7 +577,9 @@ private struct DeviceFilterSettingsView: View {
     private func save() {
         hasUnsavedChanges = false
         HomeClawConfig.shared.filterMode = filterMode
-        HomeClawConfig.shared.setAllowedAccessories(allAccessories.map(\.row), removing: removedIDs)
+        HomeClawConfig.shared.setAllowedAccessories(
+            allAccessories.map(\.row), removing: removedIDs, allStartSelected: allStartSelected)
+        allStartSelected = false
         removedIDs = []
         for index in allAccessories.indices { allAccessories[index].row.didSave() }
         updateCounts()
@@ -612,6 +616,9 @@ private struct DeviceFilterSettingsView: View {
             $0.candidateID ?? ""
         }.mapValues { $0.map(\.id) }
 
+        // The user has not limited access yet.
+        let startsSelected = currentMode == "all" && allowedIDs.isEmpty
+        allStartSelected = startsSelected
         filterMode = currentMode
         allAccessories = arr.map { dict in
             let id = dict["id"] as? String ?? UUID().uuidString
@@ -627,8 +634,7 @@ private struct DeviceFilterSettingsView: View {
                 stateSummary: DeviceMap.stateSummary(from: state, category: category, reachable: reachable),
                 row: .init(
                     id: id,
-                    // Everything starts selected when the user has not limited access yet.
-                    isAllowed: allowedIDs.contains(id) || waitingIDs[id] != nil || (currentMode == "all" && allowedIDs.isEmpty),
+                    isAllowed: allowedIDs.contains(id) || waitingIDs[id] != nil || startsSelected,
                     waitingIDs: allowedIDs.contains(id) ? [] : waitingIDs[id] ?? [])
             )
         }

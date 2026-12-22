@@ -40,7 +40,9 @@ import Foundation
 
         // Before the restart: a sensor with two equal services, a door that is offline later, and a hidden lamp.
         func sensor() -> HMAccessory { HMAccessory("Sensor", serial: "S1", [("motion", "false"), ("power", "true"), ("power", "false")]) }
-        func door() -> HMAccessory { HMAccessory("Door", serial: "S2", [("contact", "closed"), ("late", nil)]) }
+        func door() -> HMAccessory { HMAccessory("Door", serial: "S2", [
+            ("contact", "closed"), ("switch", "on"), ("switch", nil), ("input_event", nil), ("late", nil),
+        ]) }
         func lamp() -> HMAccessory { HMAccessory("Lamp", serial: "S3", [("power", "false")]) }
         let before = HomeKitManager()
         let old = [sensor(), door(), lamp()]
@@ -90,6 +92,7 @@ import Foundation
         new[1].value("late").onRead = { [door = new[1]] in
             door.value("late").onRead = {}
             change(door, "contact", to: "open")
+            change(door, "input_event", to: "single_press")
         }
         new[1].isReachable = true
         manager.accessoryDidUpdateReachability(new[1])
@@ -97,18 +100,29 @@ import Foundation
         await settle()
         expect(config.allowedIDs, [new[0].id, new[1].id], "It recovers as soon as it is reachable")
         expect(new[0].value("motion").reads, 1, "Only the recovered accessory is read")
-        expect(events.count, 2, "Its first read is not an event, but a change during that read is one")
+        expect(events.count, 3, "Its first read is not an event, but a change and a button press during that read are")
         expect(events.contains { $0["previous_value"] as? String == "closed" }, true, "That event has the value from before")
-        expect(WebhookReceiver.count, 2, "The change during the read fires the trigger")
+        expect(events.count { $0["characteristic"] as? String == "input_event" }, 1, "The button press is one event")
+        expect(WebhookReceiver.count, 3, "Both fire the trigger")
         change(new[1], "late", to: "1")
         await settle()
-        expect(events.count, 2, "A first value that comes late is not an event")
-        change(new[1], "late", to: "2")
-        change(new[1], "contact", to: "closed")
+        expect(events.count, 3, "A first value that comes late is not an event")
+        let second = new[1].services.flatMap(\.characteristics).last { $0.characteristicType == "switch" }!
+        second.value = "off"
+        second.notify()
+        await settle()
+        expect(events.count, 3, "Also not if another service of the same kind has a value")
+        second.value = "on"
+        second.notify()
         await wait { WebhookReceiver.count == 4 }
         await settle()
-        expect(events.count, 4, "Later changes are events")
-        expect(WebhookReceiver.count, 4, "Its trigger fires")
+        expect(events.count, 4, "Its next value is an event")
+        change(new[1], "late", to: "2")
+        change(new[1], "contact", to: "closed")
+        await wait { WebhookReceiver.count == 6 }
+        await settle()
+        expect(events.count, 6, "Later changes are events")
+        expect(WebhookReceiver.count, 6, "Its trigger fires")
 
         // The next full read keeps the values instead of dropping them because the list changed.
         let state = CharacteristicCache.shared.cachedState(for: new[1].id)
@@ -116,7 +130,7 @@ import Foundation
         await Task.yield()
         expect(CharacteristicCache.shared.cachedState(for: new[1].id), state, "The cache knows the recovered accessories")
         await settle()
-        expect(WebhookReceiver.count, 4, "Reading everything again fires nothing")
+        expect(WebhookReceiver.count, 6, "Reading everything again fires nothing")
 
         print(failures == 0 ? "PASS" : "FAIL: \(failures)")
         exit(failures == 0 ? 0 : 1)

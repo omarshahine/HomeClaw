@@ -257,7 +257,10 @@ final class HomeClawConfig: @unchecked Sendable {
 
     /// Saves what the user switched, on top of the current selection: that can have changed after the
     /// list was read. `removing` are saved ids without a row that the user deselected as well.
-    func setAllowedAccessories(_ rows: [AllowListRow], removing: Set<String> = []) {
+    /// `allStartSelected`: the list was read while nothing was saved, so it showed every row as selected.
+    func setAllowedAccessories(
+        _ rows: [AllowListRow], removing: Set<String> = [], allStartSelected: Bool = false
+    ) {
         let saved = config.allowedAccessoryIDs ?? []
         let chosen = rows.filter(\.isChosen)
         let switchedOff = Set(chosen.filter { !$0.isAllowed }.map(\.id))
@@ -270,8 +273,9 @@ final class HomeClawConfig: @unchecked Sendable {
         }.map(\.id)
         let removed = removing.union(switchedOff).union(hidden).union(chosen.flatMap(\.waitingIDs))
         let kept = saved.filter { !removed.contains($0) }
-        // With nothing saved, the rows that start selected are part of the selection too.
-        let selected = (saved.isEmpty ? rows : chosen).filter { $0.isAllowed && !$0.isWaiting }.map(\.id)
+        // The rows that start selected are part of the selection too, unless a client saved one meanwhile.
+        // An empty list alone does not mean that: a client can have cleared it.
+        let selected = (allStartSelected && saved.isEmpty ? rows : chosen).filter { $0.isAllowed && !$0.isWaiting }.map(\.id)
         setAllowedAccessories(kept + selected.filter { !kept.contains($0) })
     }
 
@@ -314,13 +318,17 @@ final class HomeClawConfig: @unchecked Sendable {
         // Until then a missing accessory may still be loading, so it does not count as removed.
         let settled = homesFilledSince.filter { now - $0.value >= .seconds(300) }
         let before = (config.defaultHomeID, config.allowedAccessoryIDs, config.webhookTriggers)
-        guard reconcileReferences(settledHomes: Set(settled.keys)) else { return [] }
-        let recovered = filterMode == "allowlist" ? Set(config.allowedAccessoryIDs ?? []).subtracting(before.1 ?? []) : []
+        // Settings also shows why an id is unresolved, and which accessory it may be.
+        func unresolvedStates() -> [[String?]] { allUnresolvedReferences.map { [$0.id, $0.reason.rawValue, $0.candidateID] } }
+        let statesBefore = unresolvedStates()
         defer {
-            if before != (config.defaultHomeID, config.allowedAccessoryIDs, config.webhookTriggers) {
+            if before != (config.defaultHomeID, config.allowedAccessoryIDs, config.webhookTriggers)
+                || statesBefore != unresolvedStates() {
                 NotificationCenter.default.post(name: .savedReferencesDidRecover, object: self)
             }
         }
+        guard reconcileReferences(settledHomes: Set(settled.keys)) else { return [] }
+        let recovered = filterMode == "allowlist" ? Set(config.allowedAccessoryIDs ?? []).subtracting(before.1 ?? []) : []
         // No user asked for this save, so it must not replace an edit made by hand.
         guard (try? Data(contentsOf: configFile)) == knownFileContents else {
             AppLogger.app.warning("config.json changed on disk. HomeClaw did not save refreshed HomeKit ids over it")

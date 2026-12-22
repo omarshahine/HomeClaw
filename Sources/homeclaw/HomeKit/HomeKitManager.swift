@@ -324,13 +324,13 @@ final class HomeKitManager: NSObject, Observable {
     private var hydrationRetryTask: Task<Void, Never>?
     private var savedReferenceTask: Task<Void, Never>?
     private let serialNumberReader = SerialNumberReader()
-    /// Accessories that the allow list exposes again and whose values were not read yet.
+    /// Accessories that the allow list exposes again and whose first read has not started.
     private var recoveredAccessoryIDs: Set<String> = []
     private var isWarmingRecovered = false
     /// Characteristics of the recovered accessory that is read now whose first read is not complete.
     private var unreadCharacteristicIDs: Set<UUID> = []
-    /// "accessoryID:characteristic" of values that did not load after a recovery.
-    private var missingFirstValues: Set<String> = []
+    /// Characteristics whose value did not load after a recovery and is still unknown.
+    private var missingFirstValues: Set<UUID> = []
 
     private(set) var homes: [HMHome] = []
 
@@ -433,17 +433,18 @@ final class HomeKitManager: NSObject, Observable {
             let id = accessory.uniqueIdentifier.uuidString
             unreadCharacteristicIDs = Set(accessory.services.flatMap(\.characteristics).map(\.uniqueIdentifier))
             defer { unreadCharacteristicIDs = [] }
+            // From here on, only `unreadCharacteristicIDs` tells what is a first value.
+            recoveredAccessoryIDs.remove(id)
             await warm(accessory) { characteristic, name, value in
                 // From here on, an update of this one is a change, also while the others are read.
                 unreadCharacteristicIDs.remove(characteristic.uniqueIdentifier)
                 guard let value else {
                     // A button has no value between two presses, so its next update is a press.
-                    if name != "input_event" { missingFirstValues.insert("\(id):\(name)") }
+                    if name != "input_event" { missingFirstValues.insert(characteristic.uniqueIdentifier) }
                     return
                 }
                 cache.mergeValues(for: id, state: [name: value])
             }
-            recoveredAccessoryIDs.remove(id)
         }
         cache.setDeviceHash(exposedDeviceHash)
         scheduleMenuDataPush()
@@ -461,12 +462,11 @@ final class HomeKitManager: NSObject, Observable {
     }
 
     /// Whether an update only tells the first value of a recovered accessory, and so is not a change.
-    private func isFirstValue(
-        _ name: String, of accessoryID: String, characteristicID: UUID, previous: String?
-    ) -> Bool {
-        let wasMissing = missingFirstValues.remove("\(accessoryID):\(name)") != nil
-        return unreadCharacteristicIDs.contains(characteristicID)
-            || (previous == nil && (wasMissing || recoveredAccessoryIDs.contains(accessoryID)))
+    private func isFirstValue(_ characteristicID: UUID, of accessoryID: String, previous: String?) -> Bool {
+        // `previous` can be from another service of the same kind, so it does not count for a missing value.
+        let wasMissing = missingFirstValues.remove(characteristicID) != nil
+        return wasMissing || unreadCharacteristicIDs.contains(characteristicID)
+            || (previous == nil && recoveredAccessoryIDs.contains(accessoryID))
     }
 
     // MARK: - Readiness
@@ -954,6 +954,7 @@ final class HomeKitManager: NSObject, Observable {
         let confirmedValue: String?
         if case .confirmed(let observedValue) = verification {
             confirmedValue = observedValue
+            missingFirstValues.remove(hmCharacteristic.uniqueIdentifier)
             let name = CharacteristicMapper.name(for: hmCharacteristic.characteristicType)
             // The cache is keyed by name, so do not assign one channel's fresh
             // value to a flattened entry shared by more than one channel.
@@ -6043,6 +6044,7 @@ final class HomeKitManager: NSObject, Observable {
                 let name = CharacteristicMapper.name(for: characteristic.characteristicType)
                 guard AccessoryModel.isInterestingState(name) else { continue }
                 let succeeded = await readValueWithTimeout(characteristic).succeeded
+                if succeeded { missingFirstValues.remove(characteristic.uniqueIdentifier) }
                 report(characteristic, name, succeeded || characteristic.value != nil
                     ? CharacteristicMapper.formatValue(characteristic.value, for: characteristic.characteristicType)
                     : nil)
@@ -6072,6 +6074,7 @@ final class HomeKitManager: NSObject, Observable {
                     {
                         continue
                     }
+                    if characteristic.value != nil { missingFirstValues.remove(characteristic.uniqueIdentifier) }
                     state[name] = CharacteristicMapper.formatValue(
                         characteristic.value, for: characteristic.characteristicType
                     )
@@ -6878,7 +6881,7 @@ extension HomeKitManager: HMAccessoryDelegate {
             // Capture previous value before updating the cache
             let previousValue = cache.cachedState(for: accessoryID)?[name]
             let isFirst = isFirstValue(
-                name, of: accessoryID, characteristicID: characteristic.uniqueIdentifier, previous: previousValue)
+                characteristic.uniqueIdentifier, of: accessoryID, previous: previousValue)
 
             // Update the single value in the cache
             var state = cache.cachedState(for: accessoryID) ?? [:]

@@ -648,6 +648,18 @@ final class SavedReferencesTests: XCTestCase {
         }
     }
 
+    /// HomeKit lists the other lamp a moment later than the saved one, and its serial number is not read again.
+    func testLampsThatWereToldApartStillRecoverWhenOneWasNotListedForAMoment() {
+        _ = allowlist(["OLD"], [home("H", "Home A"), accessory("OLD", "Lamp"), accessory("OTHER", "Lamp", serial: "S2")])
+        let restarted = load()
+        restarted.see([home("H", "Home A"), accessory("OLD", "Lamp")])
+        restarted.see([home("H", "Home A"), accessory("OLD", "Lamp"), notRead(accessory("OTHER", "Lamp", serial: nil))])
+        let config = load()
+        let live = [home("H2", "Home A"), accessory("NEW", "Lamp"), accessory("NEW-OTHER", "Lamp", serial: "S2")]
+        config.see(live)
+        XCTAssertEqual(exposed(config, live), ["NEW"])
+    }
+
     func testRecoveryReturnsOnlyTheAccessoriesThatAreExposedAgain() {
         let config = allowlist(["OLD-1", "OLD-2", "OLD-3"], [
             home("H", "Home A"), accessory("OLD-1", "Lamp"), accessory("OLD-2", "Fan"), accessory("OLD-3", "Lock"),
@@ -781,8 +793,38 @@ final class SavedReferencesTests: XCTestCase {
         var list: [HomeClawConfig.AllowListRow] = [.init(id: "A", isAllowed: true), .init(id: "B", isAllowed: true)]
         list[0].isAllowed = false
         list[0].isChosen = true
-        config.setAllowedAccessories(list)
+        config.setAllowedAccessories(list, allStartSelected: true)
         XCTAssertEqual(config.allowedIDs, ["B"])
+
+        // A client limited access while the list was open.
+        config.setAllowedAccessories(["C"])
+        config.setAllowedAccessories(list, allStartSelected: true)
+        XCTAssertEqual(config.allowedIDs, ["C"])
+    }
+
+    /// The list shows A as selected. Then a client clears the selection, and the user selects B.
+    func testSelectionThatAClientClearedStaysCleared() {
+        let config = load()
+        config.setAllowedAccessories(["A"])
+        config.setAllowedAccessories([])
+        config.setAllowedAccessories([.init(id: "A", isAllowed: true), .init(id: "B", isAllowed: true, isChosen: true)])
+        XCTAssertEqual(config.allowedIDs, ["B"])
+    }
+
+    func testSettingsReloadsWhenTheOnlyCandidateIsRuledOut() {
+        let config = waitingConfig()
+        var reloads = 0
+        let observer = NotificationCenter.default.addObserver(forName: .savedReferencesDidRecover, object: config, queue: nil) { _ in
+            reloads += 1
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let ruledOut = [home("H2", "Home A"), accessory("NEW", "Lamp", serial: "S2"), accessory("FAN", "Fan")]
+        config.see(ruledOut)
+        XCTAssertEqual(config.waitingAccessories, [])
+        XCTAssertEqual(config.allowedIDs, ["OLD"])
+        XCTAssertEqual(reloads, 1)
+        config.see(ruledOut)
+        XCTAssertEqual(reloads, 1, "Nothing changed")
     }
 
     func testAChoiceIsSavedOnce() {

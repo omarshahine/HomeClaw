@@ -247,7 +247,11 @@ enum SavedReferenceResolver {
                     guard $0.id != target.id, let serial = details.serial else { return false }
                     return $0.serialIsRead ? $0.details.serial.map { $0 != serial } ?? false : known.contains($0.id)
                 }
-                details.distinctIDs = distinct.isEmpty ? nil : distinct.map(\.id).sorted()
+                // HomeKit may not list one for a while. Its id stays valid as long as the home has the same id.
+                let unlisted = old?.homeID == details.homeID
+                    ? known.filter { byID[Request(kind: .accessory, id: $0).storageKey] == nil } : []
+                let ids = Set(distinct.map(\.id)).union(unlisted)
+                details.distinctIDs = ids.isEmpty ? nil : ids.sorted()
             }
             let distinct = Set(details.distinctIDs ?? [])
             let earlier = remembered(target.kind, old?.lookalikeIDs ?? [], unless: { !couldBeSame(details, certain($0, details)) })
