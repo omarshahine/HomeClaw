@@ -68,7 +68,8 @@ struct ListTriggers: ParsableCommand {
                 details.append("scene: \(sceneName)")
             }
             if let reason = trigger["unresolved_reason"] as? String {
-                details.append("target not found in HomeKit: \(reason)")
+                details.append(reason == "serial_not_read"
+                    ? "waiting for the serial number of its accessory" : "target not found in HomeKit: \(reason)")
             }
             if let char = trigger["characteristic"] as? String {
                 details.append("characteristic: \(char)")

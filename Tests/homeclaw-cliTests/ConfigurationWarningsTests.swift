@@ -42,4 +42,17 @@ struct ConfigurationWarningsTests {
         #expect(lines(224)[0].hasSuffix("H: Not found."))
         #expect(lines(224)[1].contains("224 selected accessories"))
     }
+
+    @Test("Accessories that wait for a serial number are counted apart")
+    func waitingAccessories() {
+        let references: [[String: Any]] = (0..<14).map {
+            ["setting": "allowed_accessory_ids", "id": "A\($0)", "message": "Hidden.",
+             "reason": $0 < 6 ? "not_found" : "serial_not_read"]
+        }
+        let lines = configurationWarningLines(["unresolved_references": references])
+        #expect(lines.count == 2)
+        #expect(lines[0].contains("6 selected accessories do not match"))
+        #expect(lines[1].contains("8 selected accessories stay hidden until"))
+        #expect(!lines[1].contains("do not match"))
+    }
 }

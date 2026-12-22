@@ -259,6 +259,9 @@ private struct HomeKitSettingsView: View {
         .scrollContentBackground(.hidden)
         .scrollDisabled(true)
         .task { await loadStatus() }
+        .onReceive(NotificationCenter.default.publisher(for: .savedReferencesDidRecover)) { _ in
+            Task { await loadStatus() }
+        }
     }
 
     @MainActor
@@ -301,6 +304,10 @@ private struct DeviceFilterSettingsView: View {
     @State private var filterMode = "all"
     @State private var allAccessories: [AccessoryItem] = []
     @State private var missingCount = 0
+    @State private var waitingCount = 0
+    /// Waiting accessories, listed or not, that Deselect All removed from the selection.
+    @State private var removedIDs: Set<String> = []
+    @State private var hasUnsavedChanges = false
     @State private var selectedHome = ""
     @State private var searchText = ""
     @State private var errorMessage: String?
@@ -314,7 +321,13 @@ private struct DeviceFilterSettingsView: View {
         let room: String
         let homeName: String
         let stateSummary: String
-        var isAllowed: Bool
+        var row: HomeClawConfig.AllowListRow
+        var isAllowed: Bool { row.isAllowed }
+
+        mutating func choose(_ isAllowed: Bool) {
+            row.isAllowed = isAllowed
+            row.isChosen = true
+        }
     }
 
     private var homeNames: [String] {
@@ -341,7 +354,7 @@ private struct DeviceFilterSettingsView: View {
     }
 
     private var allowedCountInHome: Int {
-        accessories.filter(\.isAllowed).count
+        accessories.count { $0.isAllowed && !$0.row.isWaiting }
     }
 
     var body: some View {
@@ -435,6 +448,18 @@ private struct DeviceFilterSettingsView: View {
                 .disabled(filterMode == "all")
                 .opacity(filterMode == "all" ? 0.5 : 1.0)
 
+                if waitingCount > 0 {
+                    Label(
+                        "Saved accessories that wait for their serial number: \(waitingCount). They stay hidden until HomeClaw has confirmed them. If this does not change, select them again.",
+                        systemImage: "clock"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 6)
+                }
+
                 if missingCount > 0 {
                     HStack {
                         Label(
@@ -446,7 +471,7 @@ private struct DeviceFilterSettingsView: View {
                         Spacer()
                         Button("Remove Missing") {
                             HomeClawConfig.shared.removeUnresolvedAllowedAccessories()
-                            updateMissingCount()
+                            updateCounts()
                         }
                     }
                     .padding(.horizontal, 12)
@@ -469,6 +494,9 @@ private struct DeviceFilterSettingsView: View {
             }
         }
         .task { await loadAccessories() }
+        .onReceive(NotificationCenter.default.publisher(for: .savedReferencesDidRecover)) { _ in
+            Task { await loadAccessories() }
+        }
     }
 
     @ViewBuilder
@@ -493,6 +521,11 @@ private struct DeviceFilterSettingsView: View {
                         .padding(.vertical, 2)
                         .background(.quaternary, in: Capsule())
                 }
+                if item.row.isWaiting {
+                    Label("Waiting for serial number", systemImage: "clock")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
             }
         }
@@ -503,7 +536,7 @@ private struct DeviceFilterSettingsView: View {
 
     private func toggleAccessory(id: String, isOn: Bool) {
         guard let idx = allAccessories.firstIndex(where: { $0.id == id }) else { return }
-        allAccessories[idx].isAllowed = isOn
+        allAccessories[idx].choose(isOn)
         debouncedSave()
     }
 
@@ -512,7 +545,7 @@ private struct DeviceFilterSettingsView: View {
             ($0.room.isEmpty ? "No Room" : $0.room) == room
         }.map(\.id))
         for idx in allAccessories.indices where homeAccessoryIDs.contains(allAccessories[idx].id) {
-            allAccessories[idx].isAllowed = isOn
+            allAccessories[idx].choose(isOn)
         }
         debouncedSave()
     }
@@ -520,25 +553,37 @@ private struct DeviceFilterSettingsView: View {
     private func setAll(_ value: Bool) {
         let homeAccessoryIDs = Set(accessories.map(\.id))
         for idx in allAccessories.indices where homeAccessoryIDs.contains(allAccessories[idx].id) {
-            allAccessories[idx].isAllowed = value
+            allAccessories[idx].choose(value)
+        }
+        if !value {
+            // Two accessories may match a waiting one, so it has no row of its own.
+            removedIDs.formUnion(HomeClawConfig.shared.waitingAccessories.filter { $0.details?.home == selectedHome }.map(\.id))
         }
         debouncedSave()
     }
 
     private func debouncedSave() {
         saveTask?.cancel()
+        hasUnsavedChanges = true
         saveTask = Task {
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled else { return }
-            let ids = allAccessories.filter(\.isAllowed).map(\.id)
-            HomeClawConfig.shared.filterMode = filterMode
-            HomeClawConfig.shared.setAllowedAccessories(ids, among: Set(allAccessories.map(\.id)))
-            updateMissingCount()
+            save()
         }
     }
 
-    private func updateMissingCount() {
-        missingCount = HomeClawConfig.shared.unresolvedReferences.count { $0.setting == .allowedAccessory }
+    private func save() {
+        hasUnsavedChanges = false
+        HomeClawConfig.shared.filterMode = filterMode
+        HomeClawConfig.shared.setAllowedAccessories(allAccessories.map(\.row), removing: removedIDs)
+        removedIDs = []
+        updateCounts()
+    }
+
+    private func updateCounts() {
+        let unresolved = HomeClawConfig.shared.unresolvedReferences.filter { $0.setting == .allowedAccessory }
+        waitingCount = unresolved.count(where: \.isWaiting)
+        missingCount = unresolved.count - waitingCount
     }
 
     // MARK: - Data Loading
@@ -548,6 +593,11 @@ private struct DeviceFilterSettingsView: View {
         defer { isLoading = false }
 
         let arr = await HomeKitManager.shared.listAllAccessories()
+        // A recovery reloads this list. Keep what the user changed just before.
+        if hasUnsavedChanges {
+            saveTask?.cancel()
+            save()
+        }
 
         let currentMode = HomeClawConfig.shared.filterMode
         let allowedIDs: Set<String>
@@ -556,6 +606,10 @@ private struct DeviceFilterSettingsView: View {
         } else {
             allowedIDs = []
         }
+
+        let waitingIDs = Dictionary(grouping: HomeClawConfig.shared.waitingAccessories.filter { $0.candidateID != nil }) {
+            $0.candidateID ?? ""
+        }.mapValues { $0.map(\.id) }
 
         filterMode = currentMode
         allAccessories = arr.map { dict in
@@ -570,11 +624,14 @@ private struct DeviceFilterSettingsView: View {
                 room: dict["room"] as? String ?? "",
                 homeName: dict["home_name"] as? String ?? "",
                 stateSummary: DeviceMap.stateSummary(from: state, category: category, reachable: reachable),
-                // Everything starts selected when the user has not limited access yet.
-                isAllowed: allowedIDs.contains(id) || (currentMode == "all" && allowedIDs.isEmpty)
+                row: .init(
+                    id: id,
+                    // Everything starts selected when the user has not limited access yet.
+                    isAllowed: allowedIDs.contains(id) || waitingIDs[id] != nil || (currentMode == "all" && allowedIDs.isEmpty),
+                    waitingIDs: allowedIDs.contains(id) ? [] : waitingIDs[id] ?? [])
             )
         }
-        updateMissingCount()
+        updateCounts()
 
         // Default to first home
         if selectedHome.isEmpty, let firstName = homeNames.first {
@@ -738,6 +795,7 @@ private struct WebhookSettingsView: View {
     @State private var wakeModes: [String: String] = [:]
 
     @State private var unresolvedTriggerCount = 0
+    @State private var waitingTriggerCount = 0
     @State private var enabledSceneIDs: Set<String> = []
     @State private var enabledAccessoryIDs: Set<String> = []
     /// Tracks enabled per-characteristic triggers as "accessoryID:characteristic" compound keys.
@@ -1125,7 +1183,7 @@ private struct WebhookSettingsView: View {
                                             }
                                             Spacer()
                                             if enabledAccessoryIDs.contains(item.id) {
-                                                wakeModeButton(itemID: item.id, findTrigger: { $0.accessoryID == item.id })
+                                                wakeModeButton(itemID: item.id, findTrigger: { isTrigger($0, for: item.id) })
                                             }
                                         }
                                     }
@@ -1161,6 +1219,12 @@ private struct WebhookSettingsView: View {
                     Button("Select All") { selectAll(true) }
                     Button("Deselect All") { selectAll(false) }
                     Spacer()
+                    if waitingTriggerCount > 0 {
+                        Label("Triggers that wait for a serial number: \(waitingTriggerCount)", systemImage: "clock")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .help("These triggers fire again once HomeClaw has confirmed their accessory.")
+                    }
                     if unresolvedTriggerCount > 0 {
                         Label("Triggers with a missing target: \(unresolvedTriggerCount)",
                               systemImage: "exclamationmark.triangle.fill")
@@ -1295,7 +1359,7 @@ private struct WebhookSettingsView: View {
                 if enabledCharacteristics.contains(compoundKey) {
                     wakeModeButton(
                         itemID: compoundKey,
-                        findTrigger: { $0.accessoryID == item.id && $0.characteristic == characteristic }
+                        findTrigger: { isTrigger($0, for: item.id) && $0.characteristic == characteristic }
                     )
                 }
             }
@@ -1317,7 +1381,7 @@ private struct WebhookSettingsView: View {
                     HomeClawConfig.shared.addWebhookTrigger(trigger)
                 } else {
                     enabledCharacteristics.remove(compoundKey)
-                    removeTrigger(where: { $0.accessoryID == item.id && $0.characteristic == characteristic })
+                    removeTrigger(where: { isTrigger($0, for: item.id) && $0.characteristic == characteristic })
                 }
             }
         )
@@ -1359,7 +1423,7 @@ private struct WebhookSettingsView: View {
                     HomeClawConfig.shared.addWebhookTrigger(trigger)
                 } else {
                     enabledAccessoryIDs.remove(accessoryID)
-                    removeTrigger(where: { $0.accessoryID == accessoryID })
+                    removeTrigger(where: { isTrigger($0, for: accessoryID) })
                 }
             }
         )
@@ -1401,7 +1465,7 @@ private struct WebhookSettingsView: View {
                     }
                 }
                 if !isOn {
-                    removeTrigger(where: { $0.accessoryID == item.id })
+                    removeTrigger(where: { isTrigger($0, for: item.id) })
                 }
             } else {
                 if isOn && !enabledAccessoryIDs.contains(item.id) {
@@ -1411,7 +1475,7 @@ private struct WebhookSettingsView: View {
                     HomeClawConfig.shared.addWebhookTrigger(trigger)
                 } else if !isOn {
                     enabledAccessoryIDs.remove(item.id)
-                    removeTrigger(where: { $0.accessoryID == item.id })
+                    removeTrigger(where: { isTrigger($0, for: item.id) })
                 }
             }
         }
@@ -1422,9 +1486,26 @@ private struct WebhookSettingsView: View {
         for group in groupedByRoom {
             toggleRoom(group.items, isOn: isOn)
         }
+        if !isOn && searchText.isEmpty {
+            // Two accessories may match a waiting trigger, so it is not shown in the list.
+            HomeClawConfig.shared.waitingTriggerIDs(home: selectedHome)
+                .forEach(HomeClawConfig.shared.removeWebhookTrigger)
+        }
+        updateTriggerCounts()
     }
 
     // MARK: - Trigger Management
+
+    private func updateTriggerCounts() {
+        let unresolved = HomeClawConfig.shared.unresolvedReferences.filter { $0.setting == .webhookTrigger }
+        waitingTriggerCount = unresolved.count(where: \.isWaiting)
+        unresolvedTriggerCount = unresolved.count - waitingTriggerCount
+    }
+
+    /// A trigger that waits for its accessory is shown at the accessory that it is probably for.
+    private func isTrigger(_ trigger: HomeClawConfig.WebhookTrigger, for accessoryID: String) -> Bool {
+        (HomeClawConfig.shared.waitingTriggerCandidates[trigger.id] ?? trigger.accessoryID) == accessoryID
+    }
 
     private func removeTrigger(where predicate: (HomeClawConfig.WebhookTrigger) -> Bool) {
         for t in HomeClawConfig.shared.webhookTriggers where predicate(t) {
@@ -1486,12 +1567,12 @@ private struct WebhookSettingsView: View {
         // The lists wait for HomeKit, which can replace saved ids. Read the triggers after that,
         // so a recovered trigger is shown as selected and is not added twice.
         let config = HomeClawConfig.shared
-        let selection = WebhookTriggerSelection(config.webhookTriggers)
+        let selection = WebhookTriggerSelection(config.webhookTriggers, candidates: config.waitingTriggerCandidates)
         enabledSceneIDs = selection.sceneIDs
         enabledAccessoryIDs = selection.accessoryIDs
         enabledCharacteristics = selection.characteristics
         wakeModes = selection.wakeModes
-        unresolvedTriggerCount = config.unresolvedReferences.count { $0.setting == .webhookTrigger }
+        updateTriggerCounts()
 
         if selectedHome.isEmpty, let firstName = homeNames.first {
             selectedHome = firstName

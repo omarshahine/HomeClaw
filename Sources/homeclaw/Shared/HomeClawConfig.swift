@@ -187,8 +187,15 @@ final class HomeClawConfig: @unchecked Sendable {
                 add("empty_allow_list", "No accessory is exposed: the filter mode is allowlist and no accessory is "
                     + "selected. Select accessories, or set the filter mode to all.")
             } else if Set(unresolvedReferences.filter { $0.setting == .allowedAccessory }.map(\.id)).isSuperset(of: saved) {
-                add("stale_allow_list", "No accessory is exposed: none of the selected accessories was found in "
-                    + "HomeKit. Select them again, or set the filter mode to all.")
+                let waiting = waitingAccessories.count
+                if waiting > 0 {
+                    add("waiting_allow_list", "No accessory is exposed yet: HomeClaw waits for the serial numbers of "
+                        + "selected accessories (\(waiting)), to confirm that they are the same ones. This can take a few "
+                        + "minutes after the Mac restarts, or until the accessories are reachable.")
+                } else {
+                    add("stale_allow_list", "No accessory is exposed: none of the selected accessories was found in "
+                        + "HomeKit. Select them again, or set the filter mode to all.")
+                }
             }
         }
         return result
@@ -228,19 +235,68 @@ final class HomeClawConfig: @unchecked Sendable {
         setAllowedAccessories(selected + (config.allowedAccessoryIDs ?? []).filter { !known.contains($0) })
     }
 
-    /// Removes allowed ids that match no accessory now.
+    /// One accessory in a list where the user selects what is exposed.
+    struct AllowListRow {
+        let id: String
+        var isAllowed: Bool
+        /// Saved ids that this accessory probably had. It is selected, but not exposed before it is confirmed.
+        var waitingIDs: [String] = []
+        /// The user switched it. That replaces what was saved, and needs no confirmation.
+        var isChosen = false
+
+        var isWaiting: Bool { isAllowed && !isChosen && !waitingIDs.isEmpty }
+    }
+
+    /// Saves the list. `removing` are saved ids without a row that the user deselected as well.
+    func setAllowedAccessories(_ rows: [AllowListRow], removing: Set<String> = []) {
+        let saved = Set(config.allowedAccessoryIDs ?? [])
+        let selected = rows.filter(\.isAllowed).flatMap { row -> [String] in
+            guard row.isWaiting else { return [row.id] }
+            let waiting = row.waitingIDs.filter(saved.contains)
+            // If none is left, it was confirmed after the list was read, or removed.
+            return waiting.isEmpty && saved.contains(row.id) ? [row.id] : waiting
+        }
+        // Several accessories may match a waiting one, so no row stands for it. Choosing one of them settles it.
+        let chosen = Set(rows.filter { $0.isAllowed && $0.isChosen }.map(\.id))
+        let settled = waitingAccessories.map(\.id).filter { id in
+            let key = SavedReferenceResolver.Request(kind: .accessory, id: id).storageKey
+            return config.savedReferences?[key]?.lookalikeIDs.contains(where: chosen.contains) == true
+        }
+        setAllowedAccessories(selected, among: removing.union(settled).union(rows.flatMap { [$0.id] + $0.waitingIDs }))
+    }
+
+    /// Selected accessories that are not exposed yet, because HomeClaw waits for a serial number.
+    var waitingAccessories: [UnresolvedReference] {
+        allUnresolvedReferences.filter { $0.setting == .allowedAccessory && $0.isWaiting }
+    }
+
+    /// By trigger id, the accessory that a waiting trigger is probably for.
+    var waitingTriggerCandidates: [String: String] {
+        Dictionary(allUnresolvedReferences.compactMap { reference in
+            guard let trigger = reference.triggerID, let candidate = reference.candidateID else { return nil }
+            return (trigger, candidate)
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Triggers that wait for a serial number, for accessories of the home with this name.
+    func waitingTriggerIDs(home: String) -> [String] {
+        allUnresolvedReferences.filter { $0.isWaiting && $0.details?.home == home }.compactMap(\.triggerID)
+    }
+
+    /// Removes allowed ids that match no accessory now. Those that wait for a serial number are kept.
     func removeUnresolvedAllowedAccessories() {
-        let unresolved = Set(allUnresolvedReferences.filter { $0.setting == .allowedAccessory }.map(\.id))
+        let unresolved = Set(allUnresolvedReferences.filter { $0.setting == .allowedAccessory && !$0.isWaiting }.map(\.id))
         setAllowedAccessories((config.allowedAccessoryIDs ?? []).filter { !unresolved.contains($0) })
     }
 
     // MARK: - Saved HomeKit references
 
     /// Finds saved ids again after HomeKit changed them, and refreshes the saved details
-    /// of the ids that still match.
-    func updateLiveReferences(_ live: [LiveReference], now: SuspendingClock.Instant = .now) {
+    /// of the ids that still match. Returns the accessories that the allow list exposes again.
+    @discardableResult
+    func updateLiveReferences(_ live: [LiveReference], now: SuspendingClock.Instant = .now) -> Set<String> {
         // No homes means HomeKit has not loaded, not that every saved id is gone.
-        guard live.contains(where: { $0.kind == .home }) else { return }
+        guard live.contains(where: { $0.kind == .home }) else { return [] }
         liveReferences = live
         let filled = Set(live.filter { $0.kind == .accessory }.compactMap(\.details.homeID))
         homesFilledSince = Dictionary(uniqueKeysWithValues: filled.map { ($0, homesFilledSince[$0] ?? now) })
@@ -248,7 +304,8 @@ final class HomeClawConfig: @unchecked Sendable {
         // Until then a missing accessory may still be loading, so it does not count as removed.
         let settled = homesFilledSince.filter { now - $0.value >= .seconds(300) }
         let before = (config.defaultHomeID, config.allowedAccessoryIDs, config.webhookTriggers)
-        guard reconcileReferences(settledHomes: Set(settled.keys)) else { return }
+        guard reconcileReferences(settledHomes: Set(settled.keys)) else { return [] }
+        let recovered = filterMode == "allowlist" ? Set(config.allowedAccessoryIDs ?? []).subtracting(before.1 ?? []) : []
         defer {
             if before != (config.defaultHomeID, config.allowedAccessoryIDs, config.webhookTriggers) {
                 NotificationCenter.default.post(name: .savedReferencesDidRecover, object: self)
@@ -257,9 +314,10 @@ final class HomeClawConfig: @unchecked Sendable {
         // No user asked for this save, so it must not replace an edit made by hand.
         guard (try? Data(contentsOf: configFile)) == knownFileContents else {
             AppLogger.app.warning("config.json changed on disk. HomeClaw did not save refreshed HomeKit ids over it")
-            return
+            return recovered
         }
         save()
+        return recovered
     }
 
     /// Ids of the accessories that may be a saved one: the ones with its home and name. HomeClaw
@@ -319,7 +377,7 @@ final class HomeClawConfig: @unchecked Sendable {
                     details.seenTogetherIDs = seenTogether.isEmpty ? nil : seenTogether
                 }
                 updated[key] = details
-            case .unresolved(_, let details): updated[request.storageKey] = details
+            case .unresolved(_, let details, _): updated[request.storageKey] = details
             }
         }
         let home = config.defaultHomeID.map { currentID(.home, $0) }
@@ -333,10 +391,11 @@ final class HomeClawConfig: @unchecked Sendable {
         }
 
         let unresolved = uses.compactMap { use -> UnresolvedReference? in
-            guard case .unresolved(let reason, _)? = outcomes[use.request] else { return nil }
+            guard case .unresolved(let reason, _, let candidate)? = outcomes[use.request] else { return nil }
             return UnresolvedReference(
                 setting: use.setting, kind: use.request.kind, id: use.request.id, reason: reason,
-                details: saved[use.request.storageKey], triggerID: use.triggerID)
+                details: saved[use.request.storageKey], triggerID: use.triggerID,
+                candidateID: candidate)
         }
         if unresolved != allUnresolvedReferences {
             AppLogger.app.warning("Saved HomeKit references that match nothing now: \(unresolved.count)")
@@ -580,14 +639,15 @@ struct WebhookTriggerSelection: Equatable {
     /// "now" or "next-heartbeat", by scene id, accessory id or characteristic key.
     var wakeModes: [String: String] = [:]
 
-    init(_ triggers: [HomeClawConfig.WebhookTrigger]) {
+    /// - Parameter candidates: By trigger id, the accessory to show for a trigger that waits for it.
+    init(_ triggers: [HomeClawConfig.WebhookTrigger], candidates: [String: String] = [:]) {
         for trigger in triggers {
             let mode = trigger.wakeMode ?? "next-heartbeat"
             if let id = trigger.sceneID, !id.isEmpty {
                 sceneIDs.insert(id)
                 wakeModes[id] = mode
             }
-            guard let id = trigger.accessoryID, !id.isEmpty else { continue }
+            guard let id = candidates[trigger.id] ?? trigger.accessoryID, !id.isEmpty else { continue }
             if let characteristic = trigger.characteristic, !characteristic.isEmpty {
                 characteristics.insert("\(id):\(characteristic)")
                 wakeModes["\(id):\(characteristic)"] = mode

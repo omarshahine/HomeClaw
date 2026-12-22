@@ -19,6 +19,9 @@ struct SavedReferenceDetails: Codable, Equatable, Sendable {
     /// The look-alikes that HomeKit listed together with this accessory. They are certainly other
     /// accessories, so none of them is ever matched, even if it is the only one left.
     var seenTogetherIDs: [String]?
+    /// Accessories with the same name whose serial number was read and differs. They stay ruled out
+    /// after HomeClaw restarts, before their serial number is read again.
+    var distinctIDs: [String]?
     /// The accessory was missing from its home. An equal one that appears later is another
     /// accessory, so this entry is never matched by details. Seeing the id again clears it.
     var isRemoved = false
@@ -52,6 +55,11 @@ struct UnresolvedReference: Equatable, Sendable {
     let reason: SavedReferenceResolver.Reason
     var details: SavedReferenceDetails?
     var triggerID: String?
+    /// The only accessory that may be the saved one, while HomeClaw waits for its serial number.
+    var candidateID: String?
+
+    /// The accessory is probably there. HomeClaw resolves this by itself once it answers.
+    var isWaiting: Bool { reason == .serialNotRead }
 
     var dictionary: [String: Any] {
         var dict: [String: Any] = [
@@ -70,13 +78,18 @@ struct UnresolvedReference: Equatable, Sendable {
     }
 
     private var message: String {
+        if isWaiting {
+            let waiting = "HomeClaw waits for the serial number of the saved accessory, to confirm that it is the same one."
+            return setting == .webhookTrigger
+                ? "\(waiting) The trigger does not fire for it until then. If this does not change, create it again."
+                : "\(waiting) It stays hidden until then. If this does not change, select it again."
+        }
         let cause = switch reason {
         case .notFound: "matches nothing in HomeKit now"
         case .ambiguous: "matches more than one \(kind.rawValue), so HomeClaw did not choose one"
         case .noSavedDetails: "is not a current HomeKit id, and no name was saved with it"
-        case .serialNotRead: "has a new id, and HomeClaw could not read its serial number yet to confirm it"
+        case .serialNotRead: "is not confirmed yet"
         }
-        if reason == .serialNotRead { return "The saved accessory \(cause). HomeClaw tries again every few minutes." }
         let effect = switch setting {
         case .defaultHome: "Commands without a home use the primary home. Set the default home again to fix this."
         case .allowedAccessory: "It stays hidden. Select the accessory again to expose it."
@@ -93,6 +106,7 @@ struct UnresolvedReference: Equatable, Sendable {
 ///
 /// HomeKit forgets all serial numbers when the Mac restarts, until something reads them. A serial
 /// number that was not read yet is unknown, so it neither confirms nor rules out an accessory.
+/// If no serial number was ever saved, the other details alone decide, as for accessories without one.
 ///
 /// Known limit, accepted on purpose: HomeClaw can match an equal accessory that is not the saved
 /// one if it could not see the difference before the restart. Home, name, room, manufacturer,
@@ -120,14 +134,14 @@ enum SavedReferenceResolver {
         case notFound = "not_found"
         case ambiguous
         case noSavedDetails = "no_saved_details"
-        /// One accessory matches so far, but its serial number is not known yet.
+        /// The accessory may be there, but a serial number that decides this is not known yet.
         case serialNotRead = "serial_not_read"
     }
 
     enum Outcome: Equatable, Sendable {
         case found(id: String, details: SavedReferenceDetails)
         /// `details` replaces the saved details, so what was learned about them is kept.
-        case unresolved(Reason, details: SavedReferenceDetails? = nil)
+        case unresolved(Reason, details: SavedReferenceDetails? = nil, candidateID: String? = nil)
     }
 
     /// - Parameter settledHomes: Ids of homes that have listed accessories for long enough to be
@@ -138,8 +152,15 @@ enum SavedReferenceResolver {
         let byID = Dictionary(
             live.map { (Request(kind: $0.kind, id: $0.id).storageKey, $0) }, uniquingKeysWith: { first, _ in first })
         let byName = Dictionary(grouping: live) { "\($0.kind.rawValue):\($0.details.name)" }
+        /// What is certain about `live` when it is compared with a saved accessory. A serial number that
+        /// was not read may be old, so it does not count.
+        func certain(_ live: LiveReference, _ saved: SavedReferenceDetails) -> SavedReferenceDetails {
+            var details = live.details
+            if !live.serialIsRead, saved.serial != nil { details.serial = nil }
+            return details
+        }
         func candidates(_ kind: SavedReferenceKind, _ details: SavedReferenceDetails) -> [LiveReference] {
-            (byName["\(kind.rawValue):\(details.name)"] ?? []).filter { couldBeSame(details, $0.details) }
+            (byName["\(kind.rawValue):\(details.name)"] ?? []).filter { couldBeSame(details, certain($0, details)) }
         }
 
         func homeIsUnchanged(_ details: SavedReferenceDetails) -> Bool {
@@ -152,13 +173,6 @@ enum SavedReferenceResolver {
         ) -> [String] {
             ids.filter { id in byID[Request(kind: kind, id: id).storageKey].map { !differs($0) } ?? true }
         }
-        /// What is certain about `live` when it may be the saved accessory. An old serial number that
-        /// HomeKit still holds does not rule it out.
-        func certain(_ live: LiveReference, _ saved: SavedReferenceDetails) -> SavedReferenceDetails {
-            var details = live.details
-            if !live.serialIsRead, let serial = saved.serial, serial != details.serial { details.serial = nil }
-            return details
-        }
 
         var targets: [Request: LiveReference] = [:]
         var outcomes: [Request: Outcome] = [:]
@@ -167,8 +181,7 @@ enum SavedReferenceResolver {
             if let current = byID[request.storageKey] {
                 targets[request] = current
             } else if var details {
-                let found = (byName["\(request.kind.rawValue):\(details.name)"] ?? [])
-                    .filter { couldBeSame(details, certain($0, details)) }
+                let found = candidates(request.kind, details)
                 // The saved accessory may be any of these. If one is renamed or moved, it can be the
                 // right one, so only different hardware rules it out.
                 details.lookalikeIDs = remembered(request.kind, details.lookalikeIDs) {
@@ -183,17 +196,18 @@ enum SavedReferenceResolver {
                 let hasLookalike = details.lookalikeIDs.contains {
                     request.kind != .accessory || $0 != found.first?.id || details.seenTogetherIDs?.contains($0) == true
                 }
+                let mayMatch = request.kind != .accessory || !(details.isRemoved || homeIsUnchanged(details))
+                let isWaiting = request.kind == .accessory && mayMatch && details.serial != nil
+                    && found.contains { certain($0, details).serial == nil }
                 if found.count > 1 || (found.count == 1 && hasLookalike) {
                     details.lookalikeIDs = Set(details.lookalikeIDs + found.map(\.id)).sorted()
-                    outcomes[request] = .unresolved(.ambiguous, details: details)
-                } else if let only = found.first, isExactMatch(details, certain(only, details), ignoringUnknownSerial: true),
-                          request.kind != .accessory || !(details.isRemoved || homeIsUnchanged(details)) {
-                    if isExactMatch(details, certain(only, details)) {
-                        targets[request] = only
-                    } else {
-                        // It is there, so it is not removed. Wait for its serial number.
-                        outcomes[request] = .unresolved(.serialNotRead, details: details)
-                    }
+                    outcomes[request] = .unresolved(isWaiting ? .serialNotRead : .ambiguous, details: details)
+                } else if let only = found.first, mayMatch, isExactMatch(details, certain(only, details)) {
+                    targets[request] = only
+                } else if let only = found.first, isWaiting,
+                          isExactMatch(details, certain(only, details), ignoringSerial: true) {
+                    // It is there, so it is not removed.
+                    outcomes[request] = .unresolved(.serialNotRead, details: details, candidateID: only.id)
                 } else {
                     if request.kind == .accessory, live.contains(where: {
                         $0.kind == .home && $0.details.name == details.home && settledHomes.contains($0.id)
@@ -227,9 +241,18 @@ enum SavedReferenceResolver {
             details.manufacturer = details.manufacturer ?? old?.manufacturer
             details.model = details.model ?? old?.model
             details.serial = (target.serialIsRead ? details.serial : nil) ?? old?.serial ?? details.serial
-            let earlier = remembered(target.kind, old?.lookalikeIDs ?? [], unless: { !couldBeSame(details, $0.details) })
-                .filter { $0 != target.id }
-            let current = candidates(target.kind, details).map(\.id).filter { $0 != target.id }
+            if target.kind == .accessory {
+                let known = Set(old?.serial == details.serial ? old?.distinctIDs ?? [] : [])
+                let distinct = (byName["\(target.kind.rawValue):\(details.name)"] ?? []).filter {
+                    guard $0.id != target.id, let serial = details.serial else { return false }
+                    return $0.serialIsRead ? $0.details.serial.map { $0 != serial } ?? false : known.contains($0.id)
+                }
+                details.distinctIDs = distinct.isEmpty ? nil : distinct.map(\.id).sorted()
+            }
+            let distinct = Set(details.distinctIDs ?? [])
+            let earlier = remembered(target.kind, old?.lookalikeIDs ?? [], unless: { !couldBeSame(details, certain($0, details)) })
+                .filter { $0 != target.id && !distinct.contains($0) }
+            let current = candidates(target.kind, details).map(\.id).filter { $0 != target.id && !distinct.contains($0) }
             details.lookalikeIDs = Set(earlier + current).sorted()
             details.seenTogetherIDs = details.lookalikeIDs.isEmpty ? nil : details.lookalikeIDs
             outcomes[request] = .found(id: target.id, details: details)
@@ -252,10 +275,10 @@ enum SavedReferenceResolver {
 
     /// Every value must be equal, including the ones that are missing.
     private static func isExactMatch(
-        _ saved: SavedReferenceDetails, _ live: SavedReferenceDetails, ignoringUnknownSerial: Bool = false
+        _ saved: SavedReferenceDetails, _ live: SavedReferenceDetails, ignoringSerial: Bool = false
     ) -> Bool {
         saved.home == live.home && saved.name == live.name && saved.room == live.room
             && saved.manufacturer == live.manufacturer && saved.model == live.model
-            && (saved.serial == live.serial || (ignoringUnknownSerial && live.serial == nil))
+            && (ignoringSerial || saved.serial == live.serial)
     }
 }
