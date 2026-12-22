@@ -9,7 +9,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);
-const tar = createRequire(require.resolve('npm/package.json'))('tar');
+const npmManifest = require.resolve('npm/package.json');
+const npm = fileURLToPath(new URL('bin/npm-cli.js', pathToFileURL(npmManifest)));
+const tar = createRequire(npmManifest)('tar');
 const { parse } = require('yaml');
 const manifest = JSON.parse(readFileSync(join(root, 'openclaw/openclaw.plugin.json')));
 
@@ -33,9 +35,11 @@ function copyApp(script, products, projectDir) {
 }
 
 function installRuntimeDependencies(directory) {
-  const result = spawnSync('npm', ['install', '--prefer-offline', '--omit=dev', '--legacy-peer-deps',
-    '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock'], {
-    cwd: directory, encoding: 'utf8', timeout: 30000,
+  // A cold cache needs registry access. Use the repository's pinned npm and
+  // allow time for a registry retry without unbounding the packaging test.
+  const result = spawnSync(process.execPath, [npm, 'install', '--prefer-offline', '--omit=dev',
+    '--legacy-peer-deps', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock'], {
+    cwd: directory, encoding: 'utf8', timeout: 120000,
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);

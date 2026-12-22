@@ -129,6 +129,23 @@ final class DesktopMCPConfigurationTests: XCTestCase {
         XCTAssertEqual(updated?["mcpServers"]?["homekit-bridge"], legacy as NSDictionary)
     }
 
+    func testRenamedBundleMigratesOnlyItsOwnLauncher() throws {
+        let url = try fixture()
+        let bundle = "/Custom Apps/HomeClaw Development.app"
+        let renamedCLI = bundle + "/Contents/MacOS/homeclaw-cli"
+        let own = ["command": "node", "args": [bundle + "/Contents/Resources/mcp-server.js"]] as [String: Any]
+        let other = ["command": "node", "args": [script]] as [String: Any]
+        let original = ["mcpServers": ["homeclaw": own, "homekit-bridge": other]]
+        try JSONSerialization.data(withJSONObject: original).write(to: url)
+
+        XCTAssertTrue(try DesktopMCPConfiguration.update(at: url, cli: renamedCLI, migrationOnly: true) {
+            $0 == renamedCLI
+        })
+        let config = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? NSDictionary
+        let migrated = ["command": renamedCLI, "args": ["mcp"]] as [String: Any]
+        XCTAssertEqual(config, ["mcpServers": ["homeclaw": migrated, "homekit-bridge": other]] as NSDictionary)
+    }
+
     func testCopyableConfigurationUsesBundledSwiftCLI() throws {
         let path = #"/App "Copies"/HomeClaw.app/Contents/MacOS/homeclaw-cli"#
         let json = try DesktopMCPConfiguration.configurationJSON(cli: path)

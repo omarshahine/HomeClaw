@@ -975,7 +975,7 @@ final class SocketServer: @unchecked Sendable {
                 )
 
             case "get_config":
-                result = await Self.configSummary()
+                result = Self.configSummary()
 
             case "set_config":
                 hk.refreshSavedReferences()
@@ -1949,13 +1949,14 @@ final class SocketServer: @unchecked Sendable {
     }
 
     @MainActor
-    static func configSummary() async -> [String: Any] {
+    static func configSummary() -> [String: Any] {
         let hk = HomeKitManager.shared
         hk.refreshSavedReferences()
-        let homesList = await hk.listHomes()
+        let homesList = hk.currentHomeSummaries()
         let allCount = hk.totalAccessoryCount
         return [
             "config": HomeClawConfig.shared.toDict(),
+            "homekit_ready": hk.isReady,
             "available_homes": homesList,
             "total_accessories": allCount,
             "filtered_accessories": hk.exposedAccessoryCount,

@@ -189,8 +189,6 @@ struct Config: ParsableCommand {
         let config = data["config"] as? [String: Any] ?? [:]
         let defaultID = config["default_home_id"] as? String
         let mode = config["accessory_filter_mode"] as? String ?? "all"
-        let totalCount = data["total_accessories"] as? Int ?? 0
-        let filteredCount = data["filtered_accessories"] as? Int ?? 0
 
         print("HomeClaw Configuration")
         print("  Config file:   ~/Library/Application Support/HomeClaw/config.json")
@@ -207,7 +205,7 @@ struct Config: ParsableCommand {
             print("  Active home:   (primary home)")
         }
         print("  Filter mode:   \(mode)")
-        print("  Accessories:   \(filteredCount) of \(totalCount) exposed")
+        print("  Accessories:   \(Self.accessorySummary(data))")
         configurationWarningLines(config).forEach { print($0) }
 
         // Webhook status
@@ -235,6 +233,15 @@ struct Config: ParsableCommand {
                 print("  \(name) (\(accessories) accessories) [\(id)]\(marker)")
             }
         }
+    }
+
+    static func accessorySummary(_ data: [String: Any]) -> String {
+        if data["homekit_ready"] as? Bool == false {
+            return "HomeKit discovery pending"
+        }
+        let totalCount = data["total_accessories"] as? Int ?? 0
+        let filteredCount = data["filtered_accessories"] as? Int ?? 0
+        return "\(filteredCount) of \(totalCount) exposed"
     }
 
     private func showDeviceList() throws {
