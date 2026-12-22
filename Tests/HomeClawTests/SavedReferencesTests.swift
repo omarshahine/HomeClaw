@@ -191,13 +191,26 @@ final class SavedReferencesTests: XCTestCase {
         XCTAssertEqual(outcomes, [first: .unresolved(.ambiguous), second: .unresolved(.ambiguous)])
     }
 
-    func testHardwareDetailsUnknownWhenSavedDoNotBlockAMatch() {
+    func testHardwareDetailUnknownWhenSavedMustStillBeUnknown() {
         let config = allowlist(["OLD"], [home("H", "Home A"), accessory("OLD", "Lamp", serial: nil)])
-        config.updateLiveReferences([home("H", "Home A"), accessory("NEW", "Lamp")])
+        config.updateLiveReferences([home("H", "Home A"), accessory("OTHER", "Lamp", serial: "S2")])
+        XCTAssertEqual(config.allowedIDs, ["OLD"], "A device with a new serial number may be another device")
+        config.updateLiveReferences([home("H", "Home A"), accessory("NEW", "Lamp", serial: nil)])
         XCTAssertEqual(config.allowedIDs, ["NEW"])
-        // The serial number is known now, so another device no longer matches.
-        config.updateLiveReferences([home("H", "Home A"), accessory("NEXT", "Lamp", serial: "S2")])
-        XCTAssertEqual(config.allowedIDs, ["NEW"])
+    }
+
+    func testPartlyLoadedTwinMakesAMatchAmbiguous() {
+        let config = allowlist(["OLD"], [home("H", "Home A"), accessory("OLD", "Lamp")])
+        config.updateLiveReferences([
+            home("H", "Home A"), accessory("NEW-1", "Lamp"), accessory("NEW-2", "Lamp", serial: nil),
+        ])
+        XCTAssertEqual(config.allowedIDs, ["OLD"])
+        XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.ambiguous])
+        // Once the serial number has loaded, the two are distinct.
+        config.updateLiveReferences([
+            home("H", "Home A"), accessory("NEW-1", "Lamp"), accessory("NEW-2", "Lamp", serial: "S2"),
+        ])
+        XCTAssertEqual(config.allowedIDs, ["NEW-1"])
     }
 
     func testSettingsSaveKeepsMissingAccessories() {

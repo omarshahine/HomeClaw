@@ -102,7 +102,7 @@ enum SavedReferenceResolver {
             live.map { (Request(kind: $0.kind, id: $0.id).storageKey, $0) }, uniquingKeysWith: { first, _ in first })
         let byName = Dictionary(grouping: live) { "\($0.kind.rawValue):\($0.details.name)" }
         func candidates(_ kind: SavedReferenceKind, _ details: SavedReferenceDetails) -> [LiveReference] {
-            (byName["\(kind.rawValue):\(details.name)"] ?? []).filter { matches(details, $0.details) }
+            (byName["\(kind.rawValue):\(details.name)"] ?? []).filter { couldBeSame(details, $0.details) }
         }
 
         var targets: [Request: LiveReference] = [:]
@@ -114,11 +114,13 @@ enum SavedReferenceResolver {
                 targets[request] = current
             } else if let details {
                 let found = candidates(request.kind, details)
-                if found.count == 1, details.isUnique {
-                    targets[request] = found[0]
+                if found.count > 1 || (found.count == 1 && !details.isUnique) {
+                    outcomes[request] = .unresolved(.ambiguous)
+                } else if let only = found.first, isExactMatch(details, only.details) {
+                    targets[request] = only
                     matchedByDetails.insert(request)
                 } else {
-                    outcomes[request] = .unresolved(found.isEmpty ? .notFound : .ambiguous)
+                    outcomes[request] = .unresolved(.notFound)
                 }
             } else if request.kind == .home, UUID(uuidString: request.id) == nil {
                 // The default home may be stored as a name that was unknown when it was set.
@@ -155,11 +157,17 @@ enum SavedReferenceResolver {
         return outcomes
     }
 
-    /// Hardware fields are compared only if they were known when the details were saved.
-    private static func matches(_ saved: SavedReferenceDetails, _ live: SavedReferenceDetails) -> Bool {
+    /// Whether two sets of details could describe one object. A value that is unknown on
+    /// either side, for example because HomeKit has not loaded it yet, rules nothing out.
+    private static func couldBeSame(_ a: SavedReferenceDetails, _ b: SavedReferenceDetails) -> Bool {
+        func agree(_ x: String?, _ y: String?) -> Bool { x == nil || y == nil || x == y }
+        return a.home == b.home && a.name == b.name && agree(a.room, b.room)
+            && agree(a.manufacturer, b.manufacturer) && agree(a.model, b.model) && agree(a.serial, b.serial)
+    }
+
+    /// Every value must be equal, including the ones that are missing.
+    private static func isExactMatch(_ saved: SavedReferenceDetails, _ live: SavedReferenceDetails) -> Bool {
         saved.home == live.home && saved.name == live.name && saved.room == live.room
-            && (saved.manufacturer == nil || saved.manufacturer == live.manufacturer)
-            && (saved.model == nil || saved.model == live.model)
-            && (saved.serial == nil || saved.serial == live.serial)
+            && saved.manufacturer == live.manufacturer && saved.model == live.model && saved.serial == live.serial
     }
 }
