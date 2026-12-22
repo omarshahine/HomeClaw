@@ -235,12 +235,12 @@ final class HomeClawConfig: @unchecked Sendable {
     // MARK: - Saved HomeKit references
 
     /// Finds saved ids again after HomeKit changed them, and refreshes the saved details
-    /// of the ids that still match.
-    func updateLiveReferences(_ live: [LiveReference]) {
+    /// of the ids that still match. `isSettled` means HomeKit has had time to load everything.
+    func updateLiveReferences(_ live: [LiveReference], isSettled: Bool = false) {
         // No homes means HomeKit has not loaded, not that every saved id is gone.
         guard live.contains(where: { $0.kind == .home }) else { return }
         liveReferences = live
-        guard reconcileReferences() else { return }
+        guard reconcileReferences(isSettled: isSettled) else { return }
         // No user asked for this save, so it must not replace an edit made by hand.
         guard (try? Data(contentsOf: configFile)) == knownFileContents else {
             AppLogger.app.warning("config.json changed on disk. HomeClaw did not save refreshed HomeKit ids over it")
@@ -251,7 +251,7 @@ final class HomeClawConfig: @unchecked Sendable {
 
     /// Returns whether `config` changed. Unresolved ids and their details are kept as they are.
     @discardableResult
-    private func reconcileReferences() -> Bool {
+    private func reconcileReferences(isSettled: Bool = false) -> Bool {
         guard let liveReferences else { return false }
         typealias Request = SavedReferenceResolver.Request
         var uses: [(setting: UnresolvedReference.Setting, request: Request, triggerID: String?)] = []
@@ -271,7 +271,7 @@ final class HomeClawConfig: @unchecked Sendable {
         }
 
         let saved = config.savedReferences ?? [:]
-        let outcomes = SavedReferenceResolver.resolve(Set(uses.map(\.request)), saved: saved, live: liveReferences)
+        let outcomes = SavedReferenceResolver.resolve(Set(uses.map(\.request)), saved: saved, live: liveReferences, isSettled: isSettled)
         func currentID(_ kind: SavedReferenceKind, _ id: String) -> String {
             if case .found(let current, _)? = outcomes[Request(kind: kind, id: id)] { return current }
             return id
@@ -289,7 +289,7 @@ final class HomeClawConfig: @unchecked Sendable {
                     details.lookalikeIDs = lookalikes
                 }
                 updated[key] = details
-            case .unresolved: updated[request.storageKey] = saved[request.storageKey]
+            case .unresolved(_, let details): updated[request.storageKey] = details
             }
         }
         let home = config.defaultHomeID.map { currentID(.home, $0) }
@@ -303,7 +303,7 @@ final class HomeClawConfig: @unchecked Sendable {
         }
 
         let unresolved = uses.compactMap { use -> UnresolvedReference? in
-            guard case .unresolved(let reason)? = outcomes[use.request] else { return nil }
+            guard case .unresolved(let reason, _)? = outcomes[use.request] else { return nil }
             return UnresolvedReference(
                 setting: use.setting, kind: use.request.kind, id: use.request.id, reason: reason,
                 details: saved[use.request.storageKey], triggerID: use.triggerID)
@@ -532,5 +532,20 @@ final class HomeClawConfig: @unchecked Sendable {
         } catch {
             // Log but don't crash
         }
+    }
+}
+
+private struct LenientDetails: Decodable {
+    let details: SavedReferenceDetails?
+    init(from decoder: Decoder) { details = try? SavedReferenceDetails(from: decoder) }
+}
+
+private extension KeyedDecodingContainer {
+    /// The generated decoder of `ConfigData` calls this for `savedReferences`. The details only
+    /// help to find ids again, so a bad entry is left out instead of making the file unreadable.
+    func decodeIfPresent(
+        _: [String: SavedReferenceDetails].Type, forKey key: Key
+    ) throws -> [String: SavedReferenceDetails]? {
+        return (try? decodeIfPresent([String: LenientDetails].self, forKey: key))?.compactMapValues(\.details)
     }
 }

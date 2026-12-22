@@ -16,6 +16,9 @@ struct SavedReferenceDetails: Codable, Equatable, Sendable {
     /// Ids of other objects that could not be told apart from this one. An entry with
     /// look-alikes is never matched by details, even if just one candidate is left later.
     var lookalikeIDs: [String] = []
+    /// The accessory was missing from its home. An equal one that appears later is another
+    /// accessory, so this entry is never matched by details. Seeing the id again clears it.
+    var isRemoved = false
 }
 
 enum SavedReferenceKind: String, Sendable {
@@ -69,7 +72,7 @@ struct UnresolvedReference: Equatable, Sendable {
         let effect = switch setting {
         case .defaultHome: "Commands without a home use the primary home. Set the default home again to fix this."
         case .allowedAccessory: "It stays hidden. Select the accessory again to expose it."
-        case .webhookTrigger: "The trigger does not fire. Create it again to fix this."
+        case .webhookTrigger: "The trigger does not fire for it. Create it again to fix this."
         }
         return "The saved \(kind.rawValue) \(cause). \(effect)"
     }
@@ -77,8 +80,8 @@ struct UnresolvedReference: Equatable, Sendable {
 
 /// Matches saved ids to live HomeKit objects. An id match always wins. Otherwise the
 /// saved details must match exactly one object; anything else stays unresolved.
-/// An accessory is matched by details only after its home got a new id too. While the
-/// home keeps its id, a missing accessory was removed, and an equal one is a new one.
+/// An accessory is matched by details only right after its home got a new id too, and only
+/// if it was present and unique before that. An equal one that appears later is a new one.
 enum SavedReferenceResolver {
     struct Request: Hashable, Sendable {
         let kind: SavedReferenceKind
@@ -96,11 +99,14 @@ enum SavedReferenceResolver {
 
     enum Outcome: Equatable, Sendable {
         case found(id: String, details: SavedReferenceDetails)
-        case unresolved(Reason)
+        /// `details` replaces the saved details, so what was learned about them is kept.
+        case unresolved(Reason, details: SavedReferenceDetails? = nil)
     }
 
+    /// - Parameter isSettled: Whether HomeKit has had time to load everything. An accessory
+    ///   that is still missing then does not get matched later.
     static func resolve(
-        _ requests: Set<Request>, saved: [String: SavedReferenceDetails], live: [LiveReference]
+        _ requests: Set<Request>, saved: [String: SavedReferenceDetails], live: [LiveReference], isSettled: Bool = false
     ) -> [Request: Outcome] {
         let byID = Dictionary(
             live.map { (Request(kind: $0.kind, id: $0.id).storageKey, $0) }, uniquingKeysWith: { first, _ in first })
@@ -113,6 +119,12 @@ enum SavedReferenceResolver {
             guard let id = details.homeID else { return true }
             return byID[Request(kind: .home, id: id).storageKey] != nil
         }
+        /// HomeKit may not list a look-alike for a while. Forget it only when it is seen to differ.
+        func remembered(_ kind: SavedReferenceKind, _ ids: [String], _ details: SavedReferenceDetails) -> [String] {
+            ids.filter { id in
+                byID[Request(kind: kind, id: id).storageKey].map { couldBeSame(details, $0.details) } ?? true
+            }
+        }
 
         var targets: [Request: LiveReference] = [:]
         var outcomes: [Request: Outcome] = [:]
@@ -120,15 +132,21 @@ enum SavedReferenceResolver {
             let details = saved[request.storageKey]
             if let current = byID[request.storageKey] {
                 targets[request] = current
-            } else if let details {
+            } else if var details {
                 let found = candidates(request.kind, details)
-                if found.count > 1 || (found.count == 1 && !details.lookalikeIDs.isEmpty) {
-                    outcomes[request] = .unresolved(.ambiguous)
-                } else if let only = found.first, isExactMatch(details, only.details),
-                          request.kind != .accessory || !homeIsUnchanged(details) {
+                details.lookalikeIDs = remembered(request.kind, details.lookalikeIDs, details)
+                if request.kind == .accessory, homeIsUnchanged(details) { details.isRemoved = true }
+                if found.count > 1 || (found.count == 1 && details.lookalikeIDs.contains { $0 != found[0].id }) {
+                    details.lookalikeIDs = Set(details.lookalikeIDs + found.map(\.id)).sorted()
+                    outcomes[request] = .unresolved(.ambiguous, details: details)
+                } else if let only = found.first, isExactMatch(details, only.details), !details.isRemoved {
                     targets[request] = only
                 } else {
-                    outcomes[request] = .unresolved(.notFound)
+                    if isSettled, request.kind == .accessory,
+                       live.contains(where: { $0.kind == .home && $0.details.name == details.home }) {
+                        details.isRemoved = true
+                    }
+                    outcomes[request] = .unresolved(.notFound, details: details)
                 }
             } else if request.kind == .home, UUID(uuidString: request.id) == nil {
                 // The default home may be stored as a name that was unknown when it was set.
@@ -145,8 +163,8 @@ enum SavedReferenceResolver {
             }
         }
 
-        // Two saved ids may end at one object: an accessory that was paired again and then
-        // selected again has two entries. Two that existed together are look-alikes instead.
+        // Two saved ids may end at one object, for example when the user selected it again after
+        // a restart. Two that existed together are look-alikes instead.
         for (request, target) in targets {
             // A value HomeKit has not loaded yet must not erase the saved one.
             let old = saved[request.storageKey]
@@ -155,12 +173,9 @@ enum SavedReferenceResolver {
             details.manufacturer = details.manufacturer ?? old?.manufacturer
             details.model = details.model ?? old?.model
             details.serial = details.serial ?? old?.serial
-            // HomeKit may not list a look-alike for a while. Forget it only when it is seen to differ.
-            let remembered = (old?.lookalikeIDs ?? []).filter { id in
-                byID[Request(kind: target.kind, id: id).storageKey].map { couldBeSame(details, $0.details) } ?? true
-            }
+            let earlier = remembered(target.kind, old?.lookalikeIDs ?? [], details).filter { $0 != target.id }
             let current = candidates(target.kind, details).map(\.id).filter { $0 != target.id }
-            details.lookalikeIDs = Set(remembered + current).sorted()
+            details.lookalikeIDs = Set(earlier + current).sorted()
             outcomes[request] = .found(id: target.id, details: details)
         }
         return outcomes
