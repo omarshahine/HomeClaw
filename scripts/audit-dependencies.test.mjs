@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { auditViolations } from './audit-dependencies.mjs';
 
 function fixture() {
@@ -166,6 +167,48 @@ for (const [label, change] of [
 ]) {
   test(`promzard exception rejects ${label}`, () => {
     const input = promzardFixture();
+    change(input);
+    assert.ok(auditViolations(input).length > 0);
+  });
+}
+
+// The checked-in policy, against the findings it is meant to cover.
+function currentPolicyFixture(now = '2027-01-04T23:59:58Z') {
+  const input = promzardFixture();
+  const full = fullToolchainFixture();
+  const { vulnerabilities } = full.report;
+  input.now = new Date(now);
+  input.policy = JSON.parse(readFileSync(new URL('./npm-audit-exceptions.json', import.meta.url), 'utf8'));
+  input.explanation = full.explanation;
+  vulnerabilities.tar.via = ['GHSA-5qxq-cgm8-6j7r', 'GHSA-343g-5v7x-x325']
+    .map(id => ({ name: 'tar', url: `https://github.com/advisories/${id}` }));
+  vulnerabilities.npm.via.push('init-package-json');
+  input.report.vulnerabilities = { ...input.report.vulnerabilities, ...vulnerabilities };
+  return input;
+}
+
+test('the current policy covers both exceptions until 2027-01-04', () => {
+  assert.deepEqual(auditViolations(currentPolicyFixture()), []);
+});
+
+test('both current exceptions end on 2027-01-04, even if the shared date is moved', () => {
+  const input = currentPolicyFixture('2027-01-04T23:59:59Z');
+  input.policy.expires = '2027-02-01T00:00:00Z';
+  const failures = auditViolations(input);
+  for (const expected of ['Invalid or expired scoped tar advisory exception',
+    'Unexcepted audit finding: tar', 'Unexcepted audit finding: promzard']) {
+    assert.ok(failures.includes(expected), expected);
+  }
+});
+
+for (const [label, change] of [
+  ['another tar advisory', f => { f.report.vulnerabilities.tar.via.push({ name: 'tar', url: 'https://github.com/advisories/GHSA-other' }); }],
+  ['another tar path', f => { f.report.vulnerabilities.tar.nodes.push('node_modules/other/node_modules/tar'); }],
+  ['another tar consumer', f => { f.explanation[1].dependents.push({ from: { location: 'openclaw' } }); }],
+  ['a shipped tar', f => { f.explanation[1].dev = false; }],
+]) {
+  test(`the current policy rejects ${label}`, () => {
+    const input = currentPolicyFixture();
     change(input);
     assert.ok(auditViolations(input).length > 0);
   });
