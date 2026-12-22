@@ -61,6 +61,38 @@ enum AutomationThreshold {
             && Double(text)?.isFinite == true
     }
 
+    static func finiteNumber(_ text: String) -> Double? {
+        guard let value = Double(text), value.isFinite else { return nil }
+        if value == 0 {
+            // A nonzero significand can underflow to zero.
+            let unsigned = text.drop(while: { $0 == "+" || $0 == "-" })
+            let isHex = unsigned.lowercased().hasPrefix("0x")
+            let delimiters = isHex ? "pP" : "eE"
+            let digits = unsigned.dropFirst(isHex ? 2 : 0).prefix(while: { !delimiters.contains($0) })
+            guard digits.allSatisfy({ $0 == "0" || $0 == "." }) else { return nil }
+        }
+        return value
+    }
+
+    /// Convert an integral decimal spelling to digits without rounding through a float.
+    static func integerText(_ text: String) -> String? {
+        guard let match = text.wholeMatch(of: /([+-]?)([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?/) else {
+            return nil
+        }
+        let fraction = match.3 ?? ""
+        let digits = match.2 + fraction
+        guard !digits.isEmpty else { return nil }
+        let significant = digits.drop(while: { $0 == "0" })
+        if significant.isEmpty { return "0" }
+        guard let exponent = Int(match.4 ?? "0") else { return nil }
+        let (shift, overflow) = exponent.subtractingReportingOverflow(fraction.count)
+        guard !overflow, shift > -significant.count, shift <= 20 else { return nil }
+        let sign = match.1 == "-" ? "-" : ""
+        if shift >= 0 { return sign + significant + String(repeating: "0", count: shift) }
+        guard significant.suffix(-shift).allSatisfy({ $0 == "0" }) else { return nil }
+        return sign + significant.dropLast(-shift)
+    }
+
     /// Validate and normalize the requested bounds.
     ///
     /// `format`/`minimum`/`maximum`/`valid` come from the trigger characteristic's
@@ -70,9 +102,9 @@ enum AutomationThreshold {
         min rawMin: String?,
         max rawMax: String?,
         format: String?,
-        minimum: Double?,
-        maximum: Double?,
-        valid: [Double]?,
+        minimum: NSNumber?,
+        maximum: NSNumber?,
+        valid: [NSNumber]?,
         label: String
     ) throws -> Bounds {
         guard rawMin != nil || rawMax != nil else { throw Failure.missingBound }
@@ -92,9 +124,9 @@ enum AutomationThreshold {
         _ raw: String,
         flag: String,
         format: String?,
-        minimum: Double?,
-        maximum: Double?,
-        valid: [Double]?,
+        minimum: NSNumber?,
+        maximum: NSNumber?,
+        valid: [NSNumber]?,
         label: String
     ) throws -> NSNumber {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -108,7 +140,7 @@ enum AutomationThreshold {
             // Demo mode only: a demo accessory carries no characteristic metadata, and the live
             // path (`HomeKitManager.thresholdBounds`) refuses a characteristic that reports no
             // format before reaching here, so there is no domain to enforce in this branch.
-            guard let value = Double(text) else {
+            guard let value = finiteNumber(text) else {
                 throw Failure.notNumeric(flag: flag, text: raw, label: label)
             }
             return NSNumber(value: value)

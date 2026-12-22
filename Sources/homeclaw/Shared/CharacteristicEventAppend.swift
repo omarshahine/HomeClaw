@@ -169,7 +169,7 @@ enum CharacteristicEventAppend {
     /// side so a below/above rule cannot silently become a two-sided rule.
     static func thresholdBounds(
         currentMin: NSNumber?, currentMax: NSNumber?, min: String?, max: String?,
-        format: String?, minimum: Double?, maximum: Double?, valid: [Double]?
+        format: String?, minimum: NSNumber?, maximum: NSNumber?, valid: [NSNumber]?
     ) throws -> (min: NSNumber?, max: NSNumber?) {
         guard min != nil || max != nil, format != "bool",
               currentMin != nil || currentMax != nil,
@@ -388,89 +388,52 @@ enum CharacteristicEventAppend {
 
     /// Strict explicit-value parser. Limits the first implementation to typed
     /// booleans/numbers with finite/range checks; arbitrary strings/data are deferred.
-    static func value(_ raw: String, format: String?, minimum: Double?, maximum: Double?, valid: [Double]?) -> NSNumber? {
+    static func value(_ raw: String, format: String?, minimum: NSNumber?, maximum: NSNumber?, valid: [NSNumber]?) -> NSNumber? {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
-        // uint64 does not round-trip through Double: integers above 2^53 are silently
-        // rounded, and UInt64.max itself rounds up to 2^64, which no conversion can carry.
-        // This parser also backs append_event, retarget_event and edit_threshold, which
-        // previously refused uint64 outright (`default: return nil`), so those accept it too.
-        // `Double(text)` gates the syntax first — `Decimal(string:)` is scanner-based and
-        // accepts trailing text ("20 lux" would parse as 20) — and Decimal then supplies the
-        // exact value, so uint64 accepts the same integral spellings as the other integer
-        // formats without inheriting their precision limit.
-        if format == "uint64" {
-            // Reject the hex-float spelling (`Double("0x10")` is 16, but scanner-based
-            // `Decimal` reads it as 0), and require strict numeric syntax so trailing text
-            // such as "20 lux" is not silently truncated to 20.
-            guard !text.lowercased().contains("x"), let syntax = Double(text), syntax.isFinite else { return nil }
-            // `Double` also returns zero for nonzero input below its range; only genuine zeros
-            // may pass, matching the rule the other integer formats apply below.
-            if syntax == 0 {
-                let unsigned = text.drop(while: { $0 == "+" || $0 == "-" })
-                let significand = unsigned.prefix(while: { !"eE".contains($0) })
-                guard significand.allSatisfy({ $0 == "0" || $0 == "." }) else { return nil }
-            }
-            guard let decimal = Decimal(string: text, locale: nil) else { return nil }
-            var exact = Decimal()
-            var source = decimal
-            NSDecimalRound(&exact, &source, 0, .plain)
-            guard exact == decimal, exact >= 0 else { return nil }
-            let limits = NSDecimalNumber(value: UInt64.max)
-            let converted = NSDecimalNumber(decimal: exact)
-            guard converted != .notANumber,
-                  converted.compare(limits) != .orderedDescending else { return nil }
-            let value = converted.uint64Value
-            // Compared as decimals against the metadata's own decimals: `Double(value)` rounds
-            // above 2^53, so a range check could reject a bound the characteristic does report.
-            guard minimum.map({ exact >= Decimal($0) }) ?? true,
-                  maximum.map({ exact <= Decimal($0) }) ?? true,
-                  valid.map({ members in members.contains { exact == Decimal($0) } }) ?? true else { return nil }
-            return NSNumber(value: value)
-        }
-        let number: Double
-        if format == "bool" {
+        let number: NSNumber
+        switch format {
+        case "bool":
             switch text.lowercased() {
-            case "true", "1": number = 1
-            case "false", "0": number = 0
+            case "true", "1": number = NSNumber(value: true)
+            case "false", "0": number = NSNumber(value: false)
             default: return nil
             }
-        } else {
-            guard let parsed = Double(text), parsed.isFinite else { return nil }
-            if parsed == 0 {
-                // Double also returns zero for nonzero inputs below its range.
-                // Inspect the significand, not the exponent, to distinguish true zero.
-                let unsigned = text.drop(while: { $0 == "+" || $0 == "-" })
-                let isHex = unsigned.lowercased().hasPrefix("0x")
-                let digits = unsigned.dropFirst(isHex ? 2 : 0)
-                let delimiters = isHex ? "pP" : "eE"
-                let significand = digits.prefix(while: { !delimiters.contains($0) })
-                guard significand.allSatisfy({ $0 == "0" || $0 == "." }) else { return nil }
+        case "float":
+            guard let value = AutomationThreshold.finiteNumber(text) else { return nil }
+            let single = Float(value)
+            guard single.isFinite, value == 0 || single != 0 else { return nil }
+            let normalized = single == 0 ? Float(0) : single
+            guard minimum.map({ $0.floatValue.isFinite && normalized >= $0.floatValue }) != false,
+                  maximum.map({ $0.floatValue.isFinite && normalized <= $0.floatValue }) != false,
+                  valid.map({ $0.contains { $0.floatValue == normalized } }) != false else { return nil }
+            return NSNumber(value: normalized)
+        case "uint64":
+            guard let digits = AutomationThreshold.integerText(text), let value = UInt64(digits) else { return nil }
+            number = NSNumber(value: value)
+        case "uint8", "uint16", "uint32", "int":
+            let integer: Int64?
+            if let digits = AutomationThreshold.integerText(text) {
+                integer = Int64(digits)
+            } else if text.lowercased().contains("0x"), let hex = AutomationThreshold.finiteNumber(text) {
+                integer = Int64(exactly: hex)
+            } else {
+                return nil
             }
-            number = parsed
+            guard let integer else { return nil }
             switch format {
-            case "uint8": guard (0...255).contains(number) && number.rounded() == number else { return nil }
-            case "uint16": guard (0...65535).contains(number) && number.rounded() == number else { return nil }
-            case "uint32": guard (0...4294967295).contains(number) && number.rounded() == number else { return nil }
-            case "int": guard (-2147483648...2147483647).contains(number) && number.rounded() == number else { return nil }
-            case "float": break
-            default: return nil
+            case "uint8": guard UInt8(exactly: integer) != nil else { return nil }
+            case "uint16": guard UInt16(exactly: integer) != nil else { return nil }
+            case "uint32": guard UInt32(exactly: integer) != nil else { return nil }
+            default: guard Int32(exactly: integer) != nil else { return nil }
             }
+            number = NSNumber(value: integer)
+        default:
+            return nil
         }
-        let normalized: Double
-        if format == "float" {
-            let single = Float(number)
-            guard single.isFinite, number == 0 || single != 0 else { return nil }
-            normalized = Double(single)
-            func bound(_ value: Double) -> Double { Double(Float(value)) }
-            guard minimum.map({ bound($0).isFinite && normalized >= bound($0) }) ?? true,
-                  maximum.map({ bound($0).isFinite && normalized <= bound($0) }) ?? true,
-                  valid.map({ $0.contains { bound($0) == normalized } }) ?? true else { return nil }
-            return NSNumber(value: single == 0 ? Float(0) : single)
-        }
-        guard minimum.map({ number >= $0 }) ?? true, maximum.map({ number <= $0 }) ?? true,
-              valid.map({ $0.contains(number) }) ?? true else { return nil }
-        if format == "bool" { return NSNumber(value: number == 1) }
-        return NSNumber(value: Int64(number))
+        guard minimum.map({ number.compare($0) != .orderedAscending }) != false,
+              maximum.map({ number.compare($0) != .orderedDescending }) != false,
+              valid.map({ $0.contains { number.compare($0) == .orderedSame } }) != false else { return nil }
+        return number
     }
 }
