@@ -524,13 +524,15 @@ enum CharacteristicMapper {
 
     /// Demo accessories supply a synthetic format but use the live value parser.
     static func parseValue(
-        _ stringValue: String,
+        _ raw: String,
         format: String?,
         characteristicType: String? = nil
     ) -> Any? {
         if let characteristicType, hvacModes[characteristicType] != nil {
-            return hvacStateValue(stringValue, characteristicType: characteristicType)
+            return hvacStateValue(raw, characteristicType: characteristicType)
         }
+
+        let stringValue = raw.trimmingCharacters(in: .whitespacesAndNewlines)
 
         // Boolean types
         if format == HMCharacteristicMetadataFormatBool {
@@ -569,6 +571,6 @@ enum CharacteristicMapper {
             return Float(stringValue)
         }
 
-        return stringValue
+        return raw
     }
 }

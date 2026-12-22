@@ -155,9 +155,9 @@ final class ThresholdCreateRequestTests: XCTestCase {
         // refusal is reachable here instead of only on a real accessory.
         func bounds(
             format: String? = "float",
-            minimum: Double? = nil,
-            maximum: Double? = nil,
-            valid: [Double]? = nil,
+            minimum: NSNumber? = nil,
+            maximum: NSNumber? = nil,
+            valid: [NSNumber]? = nil,
             notifies: Bool = true,
             max: String? = "20"
         ) throws -> AutomationThreshold.Bounds {

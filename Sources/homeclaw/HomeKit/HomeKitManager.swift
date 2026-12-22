@@ -2191,9 +2191,9 @@ final class HomeKitManager: NSObject, Observable {
                     min: thresholdMin,
                     max: thresholdMax,
                     format: triggerChar.metadata?.format,
-                    minimum: triggerChar.metadata?.minimumValue?.doubleValue,
-                    maximum: triggerChar.metadata?.maximumValue?.doubleValue,
-                    valid: triggerChar.metadata?.validValues?.map(\.doubleValue),
+                    minimum: triggerChar.metadata?.minimumValue,
+                    maximum: triggerChar.metadata?.maximumValue,
+                    valid: triggerChar.metadata?.validValues,
                     supportsEventNotification: triggerChar.properties.contains(HMCharacteristicPropertySupportsEventNotification),
                     label: "\(accessory.name).\(characteristic)"
                 )
@@ -3939,8 +3939,8 @@ final class HomeKitManager: NSObject, Observable {
         let normalizedValue = try Self.normalizedEventValue(value, characteristicType: target.characteristicType)
         guard let metadata = target.metadata,
               let typed = CharacteristicEventAppend.value(normalizedValue, format: metadata.format,
-                  minimum: metadata.minimumValue?.doubleValue, maximum: metadata.maximumValue?.doubleValue,
-                  valid: metadata.validValues?.map(\.doubleValue)) else {
+                  minimum: metadata.minimumValue, maximum: metadata.maximumValue,
+                  valid: metadata.validValues) else {
             throw ControlError.invalidArgument("An explicit finite boolean/numeric trigger value matching the characteristic's format, bounds and valid values is required")
         }
         let originalObjects = trigger.events
@@ -4054,8 +4054,8 @@ final class HomeKitManager: NSObject, Observable {
         let range = source.thresholdRange
         let bounds = try CharacteristicEventAppend.thresholdBounds(
             currentMin: range.minValue, currentMax: range.maxValue, min: request.min, max: request.max,
-            format: metadata.format, minimum: metadata.minimumValue?.doubleValue,
-            maximum: metadata.maximumValue?.doubleValue, valid: metadata.validValues?.map(\.doubleValue))
+            format: metadata.format, minimum: metadata.minimumValue,
+            maximum: metadata.maximumValue, valid: metadata.validValues)
         let replacementRange: HMNumberRange
         switch (bounds.min, bounds.max) {
         case let (min?, max?): replacementRange = HMNumberRange(minValue: min, maxValue: max)
@@ -4657,9 +4657,9 @@ final class HomeKitManager: NSObject, Observable {
         min: String?,
         max: String?,
         format: String?,
-        minimum: Double?,
-        maximum: Double?,
-        valid: [Double]?,
+        minimum: NSNumber?,
+        maximum: NSNumber?,
+        valid: [NSNumber]?,
         supportsEventNotification: Bool,
         label: String
     ) throws -> AutomationThreshold.Bounds {
@@ -5490,6 +5490,9 @@ final class HomeKitManager: NSObject, Observable {
             let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             let value: NSNumber
             if let digits = AutomationThreshold.integerText(token), let integer = Int(digits) {
+                value = NSNumber(value: integer)
+            } else if token.lowercased().contains("0x"), let hex = AutomationThreshold.finiteNumber(token),
+                      let integer = Int(exactly: hex) {
                 value = NSNumber(value: integer)
             } else if let mode = CharacteristicMapper.namedHVACMode(token, characteristicType: type) {
                 value = NSNumber(value: mode)

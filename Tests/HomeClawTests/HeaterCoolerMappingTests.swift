@@ -122,11 +122,11 @@ final class HeaterCoolerMappingTests: XCTestCase {
                 XCTAssertEqual(try HomeKitManager.normalizedEventValue("\(state).0", characteristicType: type), normalized)
                 XCTAssertEqual(
                     CharacteristicEventAppend.value(normalized, format: HMCharacteristicMetadataFormatUInt8,
-                                                    minimum: nil, maximum: nil, valid: [Double(state)])?.intValue,
+                                                    minimum: nil, maximum: nil, valid: [NSNumber(value: state)])?.intValue,
                     state
                 )
                 XCTAssertNil(CharacteristicEventAppend.value(normalized, format: HMCharacteristicMetadataFormatUInt8,
-                                                             minimum: nil, maximum: nil, valid: [Double(state + 1)]))
+                                                             minimum: nil, maximum: nil, valid: [NSNumber(value: state + 1)]))
             }
         }
     }
