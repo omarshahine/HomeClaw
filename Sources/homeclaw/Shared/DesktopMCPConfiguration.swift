@@ -44,9 +44,11 @@ enum DesktopMCPConfiguration {
         guard let command = entry["command"] as? String,
               command == "node" || command.hasSuffix("/node"),
               let args = entry["args"] as? [String], args.count == 1 else { return false }
-        let suffix = "/MacOS/homeclaw-cli"
-        guard cli.hasSuffix("/HomeClaw.app/Contents" + suffix) else { return false }
-        return args[0] == cli.dropLast(suffix.count) + "/Resources/mcp-server.js"
+        let suffix = "/Contents/MacOS/homeclaw-cli"
+        guard cli.hasPrefix("/"), cli.hasSuffix(suffix) else { return false }
+        let bundlePath = cli.dropLast(suffix.count)
+        guard bundlePath.hasSuffix(".app") else { return false }
+        return args[0] == bundlePath + "/Contents/Resources/mcp-server.js"
     }
 
     /// Automatic updates keep the original server key and any custom options.
