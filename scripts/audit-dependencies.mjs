@@ -57,17 +57,20 @@ export function auditViolations({ report, explanation, promzardExplanation, poli
   if (prompt && vulnerabilities.promzard) {
     const added = new Date(prompt.added);
     const expires = new Date(prompt.expires);
+    const advisory = 'GHSA-fc4x-77cm-c82f';
     const path = 'node_modules/npm/node_modules/promzard';
     const consumer = 'node_modules/npm/node_modules/init-package-json';
     const only = (list, value) => list?.length === 1 && list[0] === value;
     const finding = vulnerabilities.promzard;
     const meta = vulnerabilities['init-package-json'];
     const entry = promzardExplanation?.[0];
-    if (added <= now && now < expires && expires <= new Date(policy.expires)
+    if (prompt.advisory === advisory
+        && typeof prompt.added === 'string' && typeof prompt.expires === 'string'
+        && added <= now && now < expires && expires <= new Date(policy.expires)
         && prompt.reason?.trim() && prompt.upgradeBlocker?.trim()
         && only(finding.nodes, path) && finding.via?.length === 1
         && finding.via[0].name === 'promzard'
-        && finding.via[0].url === 'https://github.com/advisories/GHSA-fc4x-77cm-c82f'
+        && finding.via[0].url === `https://github.com/advisories/${advisory}`
         && promzardExplanation?.length === 1 && entry.name === 'promzard' && entry.dev === true
         && entry.location === path && only(entry.dependents?.map(edge => edge.from?.location), consumer)
         && only(meta?.nodes, consumer) && only(meta?.via, 'promzard')) {

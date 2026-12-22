@@ -123,7 +123,7 @@ function promzardFixture() {
   const path = 'node_modules/npm/node_modules/promzard';
   const consumer = 'node_modules/npm/node_modules/init-package-json';
   input.policy.promzardException = {
-    added: '2026-12-05T00:00:00Z', expires: '2027-01-04T23:59:59Z',
+    advisory: 'GHSA-fc4x-77cm-c82f', added: '2026-12-05T00:00:00Z', expires: '2027-01-04T23:59:59Z',
     reason: 'Development-only prompt.', upgradeBlocker: 'No fixed version.',
   };
   input.promzardExplanation = [{ name: 'promzard', dev: true, location: path, dependents: [{ from: { location: consumer } }] }];
@@ -145,6 +145,11 @@ for (const [label, change] of [
   ['expiry after the shared one', f => { f.policy.promzardException.expires = '2027-01-05T00:00:00Z'; }],
   ['future added date', f => { f.policy.promzardException.added = '2026-12-07T00:00:00Z'; }],
   ['invalid expiry', f => { f.policy.promzardException.expires = 'invalid'; }],
+  ['missing advisory id', f => { delete f.policy.promzardException.advisory; }],
+  ['different advisory id', f => { f.policy.promzardException.advisory = 'GHSA-other'; }],
+  ['null added date', f => { f.policy.promzardException.added = null; }],
+  ['missing added date', f => { delete f.policy.promzardException.added; }],
+  ['numeric expiry', f => { f.policy.promzardException.expires = Date.parse('2027-01-04T23:59:59Z'); }],
   ['missing reason', f => { delete f.policy.promzardException.reason; }],
   ['missing blocker', f => { delete f.policy.promzardException.upgradeBlocker; }],
   ['different advisory', f => { f.report.vulnerabilities.promzard.via[0].url = 'https://github.com/advisories/GHSA-other'; }],
