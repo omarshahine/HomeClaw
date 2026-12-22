@@ -298,8 +298,10 @@ final class HomeClawConfig: @unchecked Sendable {
                 if let other = updated[key] {
                     // Two saved ids became one. The entry that already had this id knows more.
                     let lookalikes = Set(other.lookalikeIDs + details.lookalikeIDs).sorted()
+                    let seenTogether = Set((other.seenTogetherIDs ?? []) + (details.seenTogetherIDs ?? [])).sorted()
                     if request.storageKey != key { details = other }
                     details.lookalikeIDs = lookalikes
+                    details.seenTogetherIDs = seenTogether.isEmpty ? nil : seenTogether
                 }
                 updated[key] = details
             case .unresolved(_, let details): updated[request.storageKey] = details

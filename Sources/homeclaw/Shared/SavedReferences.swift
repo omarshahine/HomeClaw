@@ -16,6 +16,9 @@ struct SavedReferenceDetails: Codable, Equatable, Sendable {
     /// Ids of other objects that could not be told apart from this one. An entry with
     /// look-alikes is never matched by details, even if just one candidate is left later.
     var lookalikeIDs: [String] = []
+    /// The look-alikes that HomeKit listed together with this accessory. They are certainly other
+    /// accessories, so none of them is ever matched, even if it is the only one left.
+    var seenTogetherIDs: [String]?
     /// The accessory was missing from its home. An equal one that appears later is another
     /// accessory, so this entry is never matched by details. Seeing the id again clears it.
     var isRemoved = false
@@ -159,8 +162,11 @@ enum SavedReferenceResolver {
                     details.isRemoved = true
                 }
                 // An accessory can be the only one left once the hardware details of the others have
-                // loaded. Homes and scenes have none, so the one that is left may be the look-alike.
-                let hasLookalike = details.lookalikeIDs.contains { request.kind != .accessory || $0 != found.first?.id }
+                // loaded, unless it was listed together with the saved one. Homes and scenes have no
+                // such details, so the one that is left may be the look-alike.
+                let hasLookalike = details.lookalikeIDs.contains {
+                    request.kind != .accessory || $0 != found.first?.id || details.seenTogetherIDs?.contains($0) == true
+                }
                 if found.count > 1 || (found.count == 1 && hasLookalike) {
                     details.lookalikeIDs = Set(details.lookalikeIDs + found.map(\.id)).sorted()
                     outcomes[request] = .unresolved(.ambiguous, details: details)
@@ -204,6 +210,7 @@ enum SavedReferenceResolver {
                 .filter { $0 != target.id }
             let current = candidates(target.kind, details).map(\.id).filter { $0 != target.id }
             details.lookalikeIDs = Set(earlier + current).sorted()
+            details.seenTogetherIDs = details.lookalikeIDs.isEmpty ? nil : details.lookalikeIDs
             outcomes[request] = .found(id: target.id, details: details)
         }
         return outcomes

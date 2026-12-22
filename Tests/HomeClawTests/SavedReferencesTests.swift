@@ -296,6 +296,78 @@ final class SavedReferencesTests: XCTestCase {
         assertNothingPassed(config, live)
     }
 
+    /// `accessory` in the home with this id. Both homes have the same name.
+    private func lamp(_ id: String, homeID: String, serial: String?) -> LiveReference {
+        var details = accessory("", "Lamp", serial: serial).details
+        details.homeID = homeID
+        return LiveReference(kind: .accessory, id: id, details: details)
+    }
+
+    /// HomeKit lists only the other home for a moment, without a restart.
+    func testEqualAccessoryInAnotherHomeWithTheSameNameNeverReplacesAMissingOne() {
+        for serial in ["S1", nil] {
+            try? FileManager.default.removeItem(at: configFile)
+            let onlyB = [home("B", "Home A"), lamp("LAMP-B", homeID: "B", serial: serial)]
+            let both = [home("A", "Home A"), lamp("OLD", homeID: "A", serial: serial)] + onlyB
+            let config = allowlist(["OLD"], both)
+            config.webhookTriggers = [trigger(on: "OLD")]
+            for config in [config, load()] {
+                let start = SuspendingClock.now
+                for seconds in [0, 300, 600] {
+                    config.see(onlyB, now: start + .seconds(seconds))
+                    assertNothingPassed(config, onlyB)
+                    XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.ambiguous, .ambiguous])
+                }
+                config.see(both)
+                XCTAssertEqual(exposed(config, both), ["OLD"])
+                XCTAssertEqual(config.webhookTriggers.map(\.accessoryID), ["OLD"])
+                XCTAssertEqual(config.unresolvedReferences, [])
+            }
+        }
+    }
+
+    /// Two saved ids become one. What was known about look-alikes must survive in either order.
+    func testMergedEntriesKeepTheLookalikesSeenTogether() throws {
+        var old = accessory("", "Lamp").details
+        old.homeID = "GONE"
+        var current = old
+        current.homeID = "A"
+        current.lookalikeIDs = ["LAMP-B"]
+        current.seenTogetherIDs = ["LAMP-B"]
+        for ids in [["OLD", "NEW"], ["NEW", "OLD"]] {
+            var data = HomeClawConfig.ConfigData()
+            data.configVersion = 2
+            data.accessoryFilterMode = "allowlist"
+            data.allowedAccessoryIDs = ids
+            data.savedReferences = ["accessory:OLD": old, "accessory:NEW": current]
+            try JSONEncoder().encode(data).write(to: configFile)
+            load().see([home("A", "Home A"), lamp("NEW", homeID: "A", serial: "S1")])
+
+            let saved = try JSONDecoder().decode(HomeClawConfig.ConfigData.self, from: Data(contentsOf: configFile))
+            XCTAssertEqual(saved.allowedAccessoryIDs, ["NEW"])
+            XCTAssertEqual(saved.savedReferences?.keys.sorted(), ["accessory:NEW"])
+            XCTAssertEqual(saved.savedReferences?["accessory:NEW"]?.lookalikeIDs, ["LAMP-B"])
+            XCTAssertEqual(saved.savedReferences?["accessory:NEW"]?.seenTogetherIDs, ["LAMP-B"])
+            let onlyB = [home("B", "Home A"), lamp("LAMP-B", homeID: "B", serial: "S1")]
+            let config = load()
+            config.see(onlyB)
+            XCTAssertEqual(exposed(config, onlyB), [])
+        }
+    }
+
+    func testSavedDetailsWithoutSeenTogetherIDsStillRecover() throws {
+        _ = allowedLamp()
+        var file = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: configFile)) as? [String: Any])
+        var references = try XCTUnwrap(file["savedReferences"] as? [String: [String: Any]])
+        for key in references.keys { references[key]?["seenTogetherIDs"] = nil }
+        file["savedReferences"] = references
+        try JSONSerialization.data(withJSONObject: file).write(to: configFile)
+        let config = load()
+        config.see([home("H2", "Home A"), accessory("NEW", "Lamp")])
+        XCTAssertEqual(config.allowedIDs, ["NEW"])
+        XCTAssertEqual(config.webhookTriggers.map(\.accessoryID), ["NEW"])
+    }
+
     func testLookalikeAddedWhileHomeClawDidNotRunIsRemembered() {
         for selectsAgain in [false, true] {
             try? FileManager.default.removeItem(at: configFile)
