@@ -222,13 +222,8 @@ enum DemoFixtures {
         guard let previous = current[name] ?? current[key] else {
             throw HomeKitManager.ControlError.characteristicNotFound(characteristic)
         }
-        let format: String
-        switch key {
-        case "power_state": format = HMCharacteristicMetadataFormatBool
-        case "hue", "target_temperature", "rotation_speed": format = HMCharacteristicMetadataFormatFloat
-        case "brightness", "target_heating_cooling_state", "target_position", "lock_target_state":
-            format = HMCharacteristicMetadataFormatInt
-        default: throw HomeKitManager.ControlError.characteristicNotWritable(characteristic)
+        guard let format = writableFormat(for: key) else {
+            throw HomeKitManager.ControlError.characteristicNotWritable(characteristic)
         }
         guard let parsed = CharacteristicMapper.parseValue(value, format: format) else {
             throw HomeKitManager.ControlError.invalidValue("Cannot parse '\(value)' for \(characteristic)")
@@ -1140,6 +1135,16 @@ enum DemoFixtures {
 
     // MARK: - Internal helpers
 
+    private static func writableFormat(for key: String) -> String? {
+        switch key {
+        case "power_state": HMCharacteristicMetadataFormatBool
+        case "hue", "target_temperature", "rotation_speed": HMCharacteristicMetadataFormatFloat
+        case "brightness", "target_heating_cooling_state", "target_position", "lock_target_state":
+            HMCharacteristicMetadataFormatInt
+        default: nil
+        }
+    }
+
     @MainActor
     private static func state(for id: String) -> [String: String] {
         accessoryState[id] ?? [:]
@@ -1226,7 +1231,7 @@ enum DemoFixtures {
                     "name": name,
                     "type": "demo.\(name)",
                     "value": value,
-                    "writable": false,
+                    "writable": writableFormat(for: name) != nil,
                 ]
                 if refresh {
                     readReport.record(

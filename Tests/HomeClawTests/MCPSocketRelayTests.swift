@@ -576,6 +576,17 @@ final class MCPSocketRelayTests: XCTestCase {
         defer { DemoFixtures.accessoryState = before }
         let light = try XCTUnwrap(before.first { $0.value["brightness"] != nil }?.key)
         let lock = try XCTUnwrap(before.first { $0.value["lock_current_state"] != nil }?.key)
+        func writable(_ id: String, _ name: String) throws -> Bool? {
+            let detail = try XCTUnwrap(DemoFixtures.accessoryDetail(id: id, refresh: false))
+            let services = try XCTUnwrap(detail["services"] as? [[String: Any]])
+            let characteristics = try XCTUnwrap(services.first?["characteristics"] as? [[String: Any]])
+            return characteristics.first { $0["name"] as? String == name }?["writable"] as? Bool
+        }
+        XCTAssertEqual(try writable(light, "brightness"), true)
+        XCTAssertEqual(try writable(lock, "lock_current_state"), false)
+        let preview = try DemoFixtures.control(id: light, characteristic: "brightness", value: "50", dryRun: true)
+        XCTAssertEqual(preview?["valid"] as? Bool, true)
+        XCTAssertEqual(DemoFixtures.accessoryState, before)
         for (id, property, value) in [(light, "missing", "1"), (light, "brightness", "preview"),
                                       (light, "power", "invalid"), (lock, "lock_current_state", "locked")] {
             for dryRun in [true, false] {
