@@ -672,6 +672,18 @@ final class SavedReferencesTests: XCTestCase {
         XCTAssertEqual(config.updateLiveReferences(withHomeIDs(later)), [], "All are exposed already")
     }
 
+    func testRecoveryReturnsTheAccessoryOfARecoveredTriggerInBothModes() {
+        for mode in ["allowlist", "all"] {
+            try? FileManager.default.removeItem(at: configFile)
+            let config = allowlist([], [home("H", "Home A"), accessory("OLD", "Lamp")])
+            config.webhookTriggers = [trigger(on: "OLD")]
+            config.filterMode = mode
+            let live = [home("H2", "Home A"), accessory("NEW", "Lamp")]
+            XCTAssertEqual(config.updateLiveReferences(withHomeIDs(live)), ["NEW"])
+            XCTAssertEqual(config.updateLiveReferences(withHomeIDs(live)), [])
+        }
+    }
+
     // MARK: - Settings while an accessory waits
 
     /// `OLD` is allowed and waits for the serial number of `NEW`.
@@ -815,7 +827,7 @@ final class SavedReferencesTests: XCTestCase {
         let config = waitingConfig()
         var reloads = 0
         let observer = NotificationCenter.default.addObserver(forName: .savedReferencesDidRecover, object: config, queue: nil) { _ in
-            reloads += 1
+            MainActor.assumeIsolated { reloads += 1 }
         }
         defer { NotificationCenter.default.removeObserver(observer) }
         let ruledOut = [home("H2", "Home A"), accessory("NEW", "Lamp", serial: "S2"), accessory("FAN", "Fan")]

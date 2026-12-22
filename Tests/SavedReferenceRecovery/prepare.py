@@ -20,9 +20,9 @@ def extract(signature):
 
 
 state = [line for line in source.splitlines() if line.startswith('    private') and any(name in line for name in (
-    'let cache = CharacteristicCache', 'var isWarmingCache', 'let serialNumberReader', 'var recoveredAccessoryIDs',
+    'let cache = CharacteristicCache', 'var isWarmingCache', 'let serialNumberReader', 'var recoveredAccessoryIDs', 'var readAccessoryIDs',
     'var isWarmingRecovered', 'var unreadCharacteristicIDs', 'var missingFirstValues', 'var reachability', 'let readTimeout'))]
-assert len(state) == 9, state
+assert len(state) == 10, state
 methods = [extract(signature) for signature in (
     'func refreshSavedReferences()', 'private func updateSavedReferences()', 'private func warmRecoveredAccessories()',
     'private func nextRecoveredAccessory()', 'private var exposedDeviceHash: String', 'private func isFirstValue(',

@@ -306,7 +306,8 @@ final class HomeClawConfig: @unchecked Sendable {
     // MARK: - Saved HomeKit references
 
     /// Finds saved ids again after HomeKit changed them, and refreshes the saved details
-    /// of the ids that still match. Returns the accessories that the allow list exposes again.
+    /// of the ids that still match. Returns the accessories that the allow list exposes again or that a
+    /// trigger is for again.
     @discardableResult
     func updateLiveReferences(_ live: [LiveReference], now: SuspendingClock.Instant = .now) -> Set<String> {
         // No homes means HomeKit has not loaded, not that every saved id is gone.
@@ -328,7 +329,9 @@ final class HomeClawConfig: @unchecked Sendable {
             }
         }
         guard reconcileReferences(settledHomes: Set(settled.keys)) else { return [] }
-        let recovered = filterMode == "allowlist" ? Set(config.allowedAccessoryIDs ?? []).subtracting(before.1 ?? []) : []
+        var recovered = filterMode == "allowlist" ? Set(config.allowedAccessoryIDs ?? []).subtracting(before.1 ?? []) : []
+        recovered.formUnion(Set((config.webhookTriggers ?? []).compactMap(\.accessoryID))
+            .subtracting((before.2 ?? []).compactMap(\.accessoryID)))
         // No user asked for this save, so it must not replace an edit made by hand.
         guard (try? Data(contentsOf: configFile)) == knownFileContents else {
             AppLogger.app.warning("config.json changed on disk. HomeClaw did not save refreshed HomeKit ids over it")

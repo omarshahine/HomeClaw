@@ -324,8 +324,10 @@ final class HomeKitManager: NSObject, Observable {
     private var hydrationRetryTask: Task<Void, Never>?
     private var savedReferenceTask: Task<Void, Never>?
     private let serialNumberReader = SerialNumberReader()
-    /// Accessories that the allow list exposes again and whose first read has not started.
+    /// Accessories that the allow list or a trigger uses again and whose first read has not started.
     private var recoveredAccessoryIDs: Set<String> = []
+    /// Accessories that were read and subscribed to, or are now, since the last full read started.
+    private var readAccessoryIDs: Set<String> = []
     private var isWarmingRecovered = false
     /// Characteristics of the recovered accessory that is read now whose first read is not complete.
     private var unreadCharacteristicIDs: Set<UUID> = []
@@ -386,10 +388,14 @@ final class HomeKitManager: NSObject, Observable {
         let accessories = Dictionary(
             homes.flatMap(\.accessories).map { ($0.uniqueIdentifier.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
         let items = wanted.compactMap { id -> SerialNumberReader.Item? in
-            guard let accessory = accessories[id], accessory.isReachable,
-                  let characteristic = AccessoryModel.serialNumberCharacteristics(of: accessory).first else { return nil }
+            guard let accessory = accessories[id], accessory.isReachable else { return nil }
             return SerialNumberReader.Item(id: accessory.uniqueIdentifier) { [self] in
-                await readValueWithTimeout(characteristic).succeeded && AccessoryModel.serialNumber(of: accessory) != nil
+                // `serialNumber(of:)` uses the first one that has a value, so that one must have answered.
+                for characteristic in AccessoryModel.serialNumberCharacteristics(of: accessory) {
+                    let succeeded = await readValueWithTimeout(characteristic).succeeded
+                    if (characteristic.value as? String)?.isEmpty == false { return succeeded }
+                }
+                return false
             }
         }
         Task { await serialNumberReader.read(items) { updateSavedReferences() } }
@@ -418,11 +424,12 @@ final class HomeKitManager: NSObject, Observable {
         })
         if !recovered.isEmpty || config.defaultHomeID != defaultHomeID { scheduleMenuDataPush() }
         guard !recovered.isEmpty else { return }
-        recoveredAccessoryIDs.formUnion(recovered)
+        // In mode `all` the full read can have read it before its trigger recovered.
+        recoveredAccessoryIDs.formUnion(recovered.subtracting(readAccessoryIDs))
         Task { await warmRecoveredAccessories() }
     }
 
-    /// Reads and subscribes to accessories that were exposed again after `warmCache` listed the
+    /// Reads and subscribes to accessories that recovered after `warmCache` listed the
     /// exposed ones. Without this they send no updates, so their triggers do not fire.
     private func warmRecoveredAccessories() async {
         guard !isWarmingRecovered else { return }
@@ -435,6 +442,7 @@ final class HomeKitManager: NSObject, Observable {
             defer { unreadCharacteristicIDs = [] }
             // From here on, only `unreadCharacteristicIDs` tells what is a first value.
             recoveredAccessoryIDs.remove(id)
+            readAccessoryIDs.insert(id)
             await warm(accessory) { characteristic, name, value in
                 // From here on, an update of this one is a change, also while the others are read.
                 unreadCharacteristicIDs.remove(characteristic.uniqueIdentifier)
@@ -6002,6 +6010,9 @@ final class HomeKitManager: NSObject, Observable {
 
         // Accessories can load after their home. Match saved ids before filtering.
         refreshSavedReferences()
+        readAccessoryIDs = []
+        // This reads the recovered ones, so the loop below does not read them too.
+        if !recoveredAccessoryIDs.isEmpty { Task { await warmRecoveredAccessories() } }
         let start = Date()
         let allAccessories = homes.flatMap(\.accessories)
         let filtered = filterAccessories(allAccessories)
@@ -6015,12 +6026,14 @@ final class HomeKitManager: NSObject, Observable {
 
         var warmedCount = 0
         for accessory in filtered {
-            guard accessory.isReachable else { continue }
+            let id = accessory.uniqueIdentifier.uuidString
+            guard accessory.isReachable, !recoveredAccessoryIDs.contains(id), readAccessoryIDs.insert(id).inserted
+            else { continue }
 
             var state: [String: String] = [:]
             await warm(accessory) { _, name, value in state[name] = value ?? "--" }
             if !state.isEmpty {
-                cache.setValues(for: accessory.uniqueIdentifier.uuidString, state: state)
+                cache.setValues(for: id, state: state)
             }
             warmedCount += 1
             // Yield between accessories so other MainActor work (socket requests, UI) can run

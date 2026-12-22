@@ -33,6 +33,72 @@ import Foundation
         characteristic.notify()
     }
 
+    /// Mode `all` exposes everything, so only the triggers recover. Their accessories must be subscribed to as well.
+    static func modeAll(_ before: HomeKitManager) async {
+        let config = HomeClawConfig.shared
+        config.filterMode = "all"
+        // It has no serial number, so its trigger recovers while it is still offline.
+        func plug() -> HMAccessory { HMAccessory("Plug", serial: nil, [("active", "off")]) }
+        let oldPlug = plug()
+        before.homes[0].accessories.append(oldPlug)
+        var trigger = HomeClawConfig.WebhookTrigger.create(label: "Plug")
+        trigger.accessoryID = oldPlug.id
+        config.addWebhookTrigger(trigger)
+        before.refreshSavedReferences()
+        await settle()
+        let events = Self.events.count, webhooks = WebhookReceiver.count
+
+        let manager = HomeKitManager()
+        let sensor = HMAccessory("Sensor", serial: "S1", [("motion", "false")])
+        // Its first information service never answers.
+        let door = HMAccessory("Door", serial: nil, second: "S2", [("contact", "closed")])
+        let lamp = HMAccessory("Lamp", serial: "S3", [("power", "false")])
+        let newPlug = plug()
+        let all = [sensor, door, lamp, newPlug]
+        [door, newPlug].forEach { $0.isReachable = false }
+        manager.homes = [HMHome(all)]
+        all.forEach { connect(manager, $0) }
+        func targets() -> Set<String> { Set(config.webhookTriggers.compactMap(\.accessoryID)) }
+        await manager.warmCache()
+        await wait { targets().isSuperset(of: [sensor.id, lamp.id, newPlug.id]) }
+        await settle()
+        expect(targets().isSuperset(of: [sensor.id, lamp.id, newPlug.id]), true, "all: Triggers recover")
+        expect([sensor.value("motion").reads, lamp.value("power").reads], [1, 1], "all: Each accessory is read once")
+        expect(newPlug.value("active").isNotificationEnabled, false, "all: The offline one is not subscribed yet")
+
+        for accessory in [door, newPlug] {
+            accessory.isReachable = true
+            manager.accessoryDidUpdateReachability(accessory)
+        }
+        await wait { door.value("contact").isNotificationEnabled && newPlug.value("active").isNotificationEnabled }
+        await settle()
+        expect(targets(), Set(all.map(\.id)), "all: The last trigger recovers, with its second serial number")
+        expect(door.value("contact").isNotificationEnabled, true, "all: HomeClaw subscribes when the trigger recovers")
+        expect(newPlug.value("active").isNotificationEnabled, true, "all: HomeClaw subscribes when it becomes reachable")
+        expect([door.value("contact").reads, newPlug.value("active").reads], [1, 1], "all: Both are read once")
+        expect(Self.events.count, events, "all: The first read is not an event")
+        expect(WebhookReceiver.count, webhooks, "all: The first read fires no trigger")
+        change(door, "contact", to: "open")
+        change(newPlug, "active", to: "on")
+        await wait { WebhookReceiver.count == webhooks + 2 }
+        await settle()
+        expect(Self.events.count, events + 2, "all: Each change is one event")
+        expect(WebhookReceiver.count, webhooks + 2, "all: Both triggers fire")
+
+        // Its trigger recovers at the start of a full read, which must not read it a second time.
+        let last = HomeKitManager()
+        let lastPlug = plug()
+        last.homes = [HMHome([lastPlug])]
+        connect(last, lastPlug)
+        await last.warmCache()
+        await wait { lastPlug.value("active").isNotificationEnabled && last.recoveredIsEmpty }
+        await settle()
+        expect(targets().contains(lastPlug.id), true, "all: The trigger recovers at the start of a full read")
+        expect(lastPlug.value("active").reads, 1, "all: Only one of the two reads it")
+        await last.warmCache()
+        expect(lastPlug.value("active").reads, 2, "all: The next full read reads it again")
+    }
+
     static func main() async {
         URLProtocol.registerClass(WebhookReceiver.self)
         defer { try? FileManager.default.removeItem(at: fixtureDirectory) }
@@ -131,6 +197,8 @@ import Foundation
         expect(CharacteristicCache.shared.cachedState(for: new[1].id), state, "The cache knows the recovered accessories")
         await settle()
         expect(WebhookReceiver.count, 6, "Reading everything again fires nothing")
+
+        await modeAll(manager)
 
         print(failures == 0 ? "PASS" : "FAIL: \(failures)")
         exit(failures == 0 ? 0 : 1)

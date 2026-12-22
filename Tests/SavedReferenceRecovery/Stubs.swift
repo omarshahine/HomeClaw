@@ -53,9 +53,11 @@ final class HMAccessory: @unchecked Sendable {
     var isReachable = true
     var id: String { uniqueIdentifier.uuidString }
 
-    init(_ name: String, serial: String?, _ values: [(String, Any?)]) {
+    /// `second` is the serial number of a second information service.
+    init(_ name: String, serial: String?, second: String? = nil, _ values: [(String, Any?)]) {
         self.name = name
-        services = [HMService(HMServiceTypeAccessoryInformation, [HMCharacteristic("serial_number", serial)])]
+        services = [serial, second].enumerated().filter { $0.offset == 0 || $0.element != nil }
+            .map { HMService(HMServiceTypeAccessoryInformation, [HMCharacteristic("serial_number", $0.element)]) }
             + values.map { HMService("fixture.sensor", [HMCharacteristic($0.0, $0.1)]) }
     }
     func value(_ name: String) -> HMCharacteristic { services.flatMap(\.characteristics).first { $0.characteristicType == name }! }
@@ -64,15 +66,19 @@ struct HMActionSet { let uniqueIdentifier = UUID(); let name: String }
 final class HMHome {
     let uniqueIdentifier = UUID()
     let name = "Home A"
-    let accessories: [HMAccessory]
+    var accessories: [HMAccessory]
     init(_ accessories: [HMAccessory]) { self.accessories = accessories }
 }
 extension HomeKitManager {
     func allActionSets(in home: HMHome) -> [(actionSet: HMActionSet, hidden: Bool)] { [] }
 }
 enum AccessoryModel {
-    static func serialNumberCharacteristics(of accessory: HMAccessory) -> [HMCharacteristic] { [accessory.value("serial_number")] }
-    static func serialNumber(of accessory: HMAccessory) -> String? { accessory.value("serial_number").value as? String }
+    static func serialNumberCharacteristics(of accessory: HMAccessory) -> [HMCharacteristic] {
+        accessory.services.flatMap(\.characteristics).filter { $0.characteristicType == "serial_number" }
+    }
+    static func serialNumber(of accessory: HMAccessory) -> String? {
+        serialNumberCharacteristics(of: accessory).lazy.compactMap { $0.value as? String }.first { !$0.isEmpty }
+    }
     static func isInterestingState(_ name: String) -> Bool { name != "serial_number" }
     static func matterNodeIDString(_ id: UInt64?) -> String? { nil }
 }
