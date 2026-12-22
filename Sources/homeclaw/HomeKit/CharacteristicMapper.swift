@@ -509,6 +509,33 @@ enum CharacteristicMapper {
         return namedHVACMode(raw, characteristicType: characteristicType)
     }
 
+    private static let enumMaximums: [String: Int] = [
+        "temperature_units": 1,
+        "lock_current_state": 3, "lock_target_state": 1,
+        "current_door_state": 4, "target_door_state": 1,
+        "contact_state": 1, "charging_state": 2, "low_battery": 1,
+        "position_state": 2, "current_fan_state": 2, "target_fan_state": 1,
+        "rotation_direction": 1, "swing_mode": 1, "active": 1,
+        "air_purifier_state": 2, "target_air_purifier_state": 1, "air_quality": 5,
+        "smoke_detected": 1, "carbon_monoxide_detected": 1, "carbon_dioxide_detected": 1,
+        "status_fault": 1, "status_tampered": 1, "input_event": 2, "occupancy_detected": 1,
+        "lock_physical_controls": 1,
+    ]
+
+    static func allowsInteger(_ value: NSNumber, characteristicType: String?, validValues: [NSNumber]?) -> Bool {
+        if let validValues, !validValues.isEmpty {
+            return validValues.contains { value.compare($0) == .orderedSame }
+        }
+        guard let characteristicType else { return true }
+        if let modes = hvacModes[characteristicType] {
+            return modes[value.intValue] != nil
+        }
+        if let maximum = enumMaximums[name(for: characteristicType)] {
+            return (0...maximum).contains(value.intValue)
+        }
+        return true
+    }
+
     /// Parses a string value into the appropriate type for writing to a characteristic.
     static func parseValue(_ stringValue: String, for characteristic: HMCharacteristic) -> Any? {
         let property = name(for: characteristic.characteristicType)
@@ -518,7 +545,8 @@ enum CharacteristicMapper {
         return parseValue(
             stringValue,
             format: characteristic.metadata?.format,
-            characteristicType: characteristic.characteristicType
+            characteristicType: characteristic.characteristicType,
+            validValues: characteristic.metadata?.validValues
         )
     }
 
@@ -526,10 +554,14 @@ enum CharacteristicMapper {
     static func parseValue(
         _ raw: String,
         format: String?,
-        characteristicType: String? = nil
+        characteristicType: String? = nil,
+        validValues: [NSNumber]? = nil
     ) -> Any? {
         if let characteristicType, hvacModes[characteristicType] != nil {
-            return hvacStateValue(raw, characteristicType: characteristicType)
+            guard let state = hvacStateValue(raw, characteristicType: characteristicType),
+                  allowsInteger(NSNumber(value: state), characteristicType: characteristicType, validValues: validValues)
+            else { return nil }
+            return state
         }
 
         let stringValue = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -550,20 +582,26 @@ enum CharacteristicMapper {
             || format == HMCharacteristicMetadataFormatUInt32
             || format == HMCharacteristicMetadataFormatUInt64
         {
-            // Handle named values
-            switch stringValue.lowercased() {
-            case "locked", "secured":
-                return HMCharacteristicValueTargetLockMechanismState.secured.rawValue
-            case "unlocked", "unsecured":
-                return HMCharacteristicValueTargetLockMechanismState.unsecured.rawValue
-            case "open": return HMCharacteristicValueDoorState.open.rawValue
-            case "closed": return HMCharacteristicValueDoorState.closed.rawValue
-            case "off": return 0
-            case "heat": return 1
-            case "cool": return 2
-            case "auto": return 3
-            default: return Int(stringValue)
+            let value: Int? = switch stringValue.lowercased() {
+            case "locked", "secured": HMCharacteristicValueTargetLockMechanismState.secured.rawValue
+            case "unlocked", "unsecured": HMCharacteristicValueTargetLockMechanismState.unsecured.rawValue
+            case "open": HMCharacteristicValueDoorState.open.rawValue
+            case "closed": HMCharacteristicValueDoorState.closed.rawValue
+            case "off": 0
+            case "heat": 1
+            case "cool": 2
+            case "auto": 3
+            default: Int(stringValue)
             }
+            if let value {
+                return allowsInteger(NSNumber(value: value), characteristicType: characteristicType, validValues: validValues)
+                    ? value : nil
+            }
+            if format == HMCharacteristicMetadataFormatUInt64, let value = UInt64(stringValue),
+               allowsInteger(NSNumber(value: value), characteristicType: characteristicType, validValues: validValues) {
+                return value
+            }
+            return nil
         }
 
         // Float types

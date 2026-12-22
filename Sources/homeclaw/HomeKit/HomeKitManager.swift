@@ -3940,7 +3940,10 @@ final class HomeKitManager: NSObject, Observable {
         guard let metadata = target.metadata,
               let typed = CharacteristicEventAppend.value(normalizedValue, format: metadata.format,
                   minimum: metadata.minimumValue, maximum: metadata.maximumValue,
-                  valid: metadata.validValues) else {
+                  valid: metadata.validValues),
+              metadata.format == HMCharacteristicMetadataFormatFloat
+                || CharacteristicMapper.allowsInteger(typed, characteristicType: target.characteristicType,
+                                                       validValues: metadata.validValues) else {
             throw ControlError.invalidArgument("An explicit finite boolean/numeric trigger value matching the characteristic's format, bounds and valid values is required")
         }
         let originalObjects = trigger.events

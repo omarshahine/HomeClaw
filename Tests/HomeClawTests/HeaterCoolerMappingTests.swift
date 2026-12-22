@@ -244,6 +244,23 @@ final class HeaterCoolerMappingTests: XCTestCase {
         }
     }
 
+    func testControlAndEqualityParserValidatesEnumDomains() {
+        let thermostat = HMCharacteristicTypeTargetHeatingCooling
+        XCTAssertEqual(parseState("auto", type: thermostat), 3)
+        XCTAssertNil(parseState("4", type: thermostat))
+        let door = HMCharacteristicTypeTargetDoorState
+        XCTAssertEqual(parseState("closed", type: door), 1)
+        XCTAssertNil(parseState("2", type: door))
+        XCTAssertEqual(CharacteristicMapper.parseValue(
+            "cool", format: "uint8", characteristicType: thermostat, validValues: [0, 2]
+        ) as? Int, 2)
+        XCTAssertNil(CharacteristicMapper.parseValue(
+            "cool", format: "uint8", characteristicType: thermostat, validValues: [0, 1]
+        ))
+        XCTAssertEqual(CharacteristicMapper.parseValue("42", format: "int") as? Int, 42)
+        XCTAssertNil(CharacteristicMapper.parseValue("42", format: "int", validValues: [1, 2]))
+    }
+
     private func parseState(_ input: String, type: String) -> Int? {
         CharacteristicMapper.parseValue(
             input, format: HMCharacteristicMetadataFormatUInt8, characteristicType: type
