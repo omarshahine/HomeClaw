@@ -255,6 +255,7 @@ struct Config: ParsableCommand {
         let configResponse = try SocketClient.send(command: "get_config")
         var mode = "all"
         var allowedIDs: [String] = []
+        var warnings: [String] = []
         if let configData = configResponse.data?.value as? [String: Any],
            let config = configData["config"] as? [String: Any]
         {
@@ -262,6 +263,7 @@ struct Config: ParsableCommand {
             if let ids = config["allowed_accessory_ids"] as? [String] {
                 allowedIDs = ids
             }
+            warnings = configurationWarningLines(config)
         }
 
         if shouldOutputJSON(json) {
@@ -298,6 +300,7 @@ struct Config: ParsableCommand {
             }
         }
         print("\n\(allowedCount) of \(accessories.count) accessories exposed")
+        warnings.forEach { print($0) }
     }
 
     private func runWebhookTest() throws {

@@ -323,6 +323,16 @@ final class HomeKitManager: NSObject, Observable {
     private var menuPushTask: Task<Void, Never>?
     private var hydrationRetryTask: Task<Void, Never>?
     private var savedReferenceTask: Task<Void, Never>?
+    private let serialNumberReader = SerialNumberReader()
+    /// Accessories that the allow list or a trigger uses again and whose first read has not started.
+    private var recoveredAccessoryIDs: Set<String> = []
+    /// Accessories that were read and subscribed to, or are now, since the last full read started.
+    private var readAccessoryIDs: Set<String> = []
+    private var isWarmingRecovered = false
+    /// Characteristics of the recovered accessory that is read now whose first read is not complete.
+    private var unreadCharacteristicIDs: Set<UUID> = []
+    /// Characteristics whose value did not load after a recovery and is still unknown.
+    private var missingFirstValues: Set<UUID> = []
 
     private(set) var homes: [HMHome] = []
 
@@ -368,10 +378,33 @@ final class HomeKitManager: NSObject, Observable {
 
     // MARK: - Saved References
 
-    /// Updates the ids saved in the configuration from the current HomeKit objects.
+    /// Updates the ids saved in the configuration from the current HomeKit objects. Then reads the
+    /// serial numbers it still needs from the accessories, and updates the ids again.
     func refreshSavedReferences() {
         guard !Self.isDemoMode else { return }
-        HomeClawConfig.shared.updateLiveReferences(homes.flatMap { home in
+        updateSavedReferences()
+        let wanted = HomeClawConfig.shared.accessoriesNeedingSerial()
+        guard !wanted.isEmpty else { return }
+        let accessories = Dictionary(
+            homes.flatMap(\.accessories).map { ($0.uniqueIdentifier.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
+        let items = wanted.compactMap { id -> SerialNumberReader.Item? in
+            guard let accessory = accessories[id], accessory.isReachable else { return nil }
+            return SerialNumberReader.Item(id: accessory.uniqueIdentifier) { [self] in
+                // `serialNumber(of:)` uses the first one that has a value, so that one must have answered.
+                for characteristic in AccessoryModel.serialNumberCharacteristics(of: accessory) {
+                    let succeeded = await readValueWithTimeout(characteristic).succeeded
+                    if (characteristic.value as? String)?.isEmpty == false { return succeeded }
+                }
+                return false
+            }
+        }
+        Task { await serialNumberReader.read(items) { updateSavedReferences() } }
+    }
+
+    private func updateSavedReferences() {
+        let config = HomeClawConfig.shared
+        let defaultHomeID = config.defaultHomeID
+        let recovered = config.updateLiveReferences(homes.flatMap { home in
             [LiveReference(kind: .home, id: home.uniqueIdentifier.uuidString,
                            details: SavedReferenceDetails(home: home.name, name: home.name))]
                 + home.accessories.map { accessory in
@@ -381,13 +414,67 @@ final class HomeKitManager: NSObject, Observable {
                             home: home.name, name: accessory.name, room: accessory.room?.name,
                             manufacturer: accessory.manufacturer, model: accessory.model,
                             serial: AccessoryModel.serialNumber(of: accessory),
-                            homeID: home.uniqueIdentifier.uuidString))
+                            homeID: home.uniqueIdentifier.uuidString),
+                        serialIsRead: serialNumberReader.readIDs.contains(accessory.uniqueIdentifier))
                 }
                 + allActionSets(in: home).map { entry in
                     LiveReference(kind: .scene, id: entry.actionSet.uniqueIdentifier.uuidString,
                                   details: SavedReferenceDetails(home: home.name, name: entry.actionSet.name))
                 }
         })
+        if !recovered.isEmpty || config.defaultHomeID != defaultHomeID { scheduleMenuDataPush() }
+        guard !recovered.isEmpty else { return }
+        // In mode `all` the full read can have read it before its trigger recovered.
+        recoveredAccessoryIDs.formUnion(recovered.subtracting(readAccessoryIDs))
+        Task { await warmRecoveredAccessories() }
+    }
+
+    /// Reads and subscribes to accessories that recovered after `warmCache` listed the
+    /// exposed ones. Without this they send no updates, so their triggers do not fire.
+    private func warmRecoveredAccessories() async {
+        guard !isWarmingRecovered else { return }
+        isWarmingRecovered = true
+        defer { isWarmingRecovered = false }
+        // An unreachable one stays in the list until it becomes reachable.
+        while let accessory = nextRecoveredAccessory() {
+            let id = accessory.uniqueIdentifier.uuidString
+            unreadCharacteristicIDs = Set(accessory.services.flatMap(\.characteristics).map(\.uniqueIdentifier))
+            defer { unreadCharacteristicIDs = [] }
+            // From here on, only `unreadCharacteristicIDs` tells what is a first value.
+            recoveredAccessoryIDs.remove(id)
+            readAccessoryIDs.insert(id)
+            await warm(accessory) { characteristic, name, value in
+                // From here on, an update of this one is a change, also while the others are read.
+                unreadCharacteristicIDs.remove(characteristic.uniqueIdentifier)
+                guard let value else {
+                    // A button has no value between two presses, so its next update is a press.
+                    if name != "input_event" { missingFirstValues.insert(characteristic.uniqueIdentifier) }
+                    return
+                }
+                cache.mergeValues(for: id, state: [name: value])
+            }
+        }
+        cache.setDeviceHash(exposedDeviceHash)
+        scheduleMenuDataPush()
+    }
+
+    private func nextRecoveredAccessory() -> HMAccessory? {
+        let exposed = filterAccessories(homes.flatMap(\.accessories))
+        recoveredAccessoryIDs.formIntersection(exposed.map(\.uniqueIdentifier.uuidString))
+        return exposed.first { $0.isReachable && recoveredAccessoryIDs.contains($0.uniqueIdentifier.uuidString) }
+    }
+
+    private var exposedDeviceHash: String {
+        CharacteristicCache.computeDeviceHash(
+            accessoryIDs: filterAccessories(homes.flatMap(\.accessories)).map(\.uniqueIdentifier.uuidString))
+    }
+
+    /// Whether an update only tells the first value of a recovered accessory, and so is not a change.
+    private func isFirstValue(_ characteristicID: UUID, of accessoryID: String, previous: String?) -> Bool {
+        // `previous` can be from another service of the same kind, so it does not count for a missing value.
+        let wasMissing = missingFirstValues.remove(characteristicID) != nil
+        return wasMissing || unreadCharacteristicIDs.contains(characteristicID)
+            || (previous == nil && recoveredAccessoryIDs.contains(accessoryID))
     }
 
     // MARK: - Readiness
@@ -875,6 +962,7 @@ final class HomeKitManager: NSObject, Observable {
         let confirmedValue: String?
         if case .confirmed(let observedValue) = verification {
             confirmedValue = observedValue
+            missingFirstValues.remove(hmCharacteristic.uniqueIdentifier)
             let name = CharacteristicMapper.name(for: hmCharacteristic.characteristicType)
             // The cache is keyed by name, so do not assign one channel's fresh
             // value to a flattened entry shared by more than one channel.
@@ -5922,11 +6010,13 @@ final class HomeKitManager: NSObject, Observable {
 
         // Accessories can load after their home. Match saved ids before filtering.
         refreshSavedReferences()
+        readAccessoryIDs = []
+        // This reads the recovered ones, so the loop below does not read them too.
+        if !recoveredAccessoryIDs.isEmpty { Task { await warmRecoveredAccessories() } }
         let start = Date()
         let allAccessories = homes.flatMap(\.accessories)
         let filtered = filterAccessories(allAccessories)
-        let ids = filtered.map(\.uniqueIdentifier.uuidString)
-        let currentHash = CharacteristicCache.computeDeviceHash(accessoryIDs: ids)
+        let currentHash = exposedDeviceHash
 
         // If device set changed, invalidate stale entries
         if !cache.deviceHashMatches(currentHash) {
@@ -5936,40 +6026,49 @@ final class HomeKitManager: NSObject, Observable {
 
         var warmedCount = 0
         for accessory in filtered {
-            guard accessory.isReachable else { continue }
+            let id = accessory.uniqueIdentifier.uuidString
+            guard accessory.isReachable, !recoveredAccessoryIDs.contains(id), readAccessoryIDs.insert(id).inserted
+            else { continue }
 
             var state: [String: String] = [:]
-            for service in accessory.services {
-                for characteristic in service.characteristics {
-                    let name = CharacteristicMapper.name(for: characteristic.characteristicType)
-                    if AccessoryModel.isInterestingState(name) {
-                        _ = await readValueWithTimeout(characteristic)
-                        state[name] = CharacteristicMapper.formatValue(
-                            characteristic.value, for: characteristic.characteristicType
-                        )
-                        // Subscribe to push notifications so the delegate callback fires
-                        // when the value changes externally (e.g. Home app, physical switch).
-                        // Without this, only security accessories (locks, doors) push updates.
-                        if !characteristic.isNotificationEnabled {
-                            try? await characteristic.enableNotification(true)
-                        }
-                    }
-                }
-            }
+            await warm(accessory) { _, name, value in state[name] = value ?? "--" }
             if !state.isEmpty {
-                cache.setValues(for: accessory.uniqueIdentifier.uuidString, state: state)
+                cache.setValues(for: id, state: state)
             }
             warmedCount += 1
             // Yield between accessories so other MainActor work (socket requests, UI) can run
             await Task.yield()
         }
 
-        cache.markWarmed(deviceHash: currentHash)
+        // Some may have been exposed again meanwhile. `warmRecoveredAccessories` reads those.
+        cache.markWarmed(deviceHash: exposedDeviceHash)
         let elapsed = Date().timeIntervalSince(start)
         AppLogger.homekit.info(
             "Cache warmed: \(warmedCount)/\(filtered.count) accessories in \(String(format: "%.1f", elapsed))s"
         )
         scheduleMenuDataPush()
+    }
+
+    /// Reads the interesting values of an accessory and subscribes to their changes. Reports each
+    /// value once it is read, or nil if the accessory gave none and HomeKit holds none.
+    private func warm(_ accessory: HMAccessory, report: (HMCharacteristic, String, String?) -> Void) async {
+        for service in accessory.services {
+            for characteristic in service.characteristics {
+                let name = CharacteristicMapper.name(for: characteristic.characteristicType)
+                guard AccessoryModel.isInterestingState(name) else { continue }
+                let succeeded = await readValueWithTimeout(characteristic).succeeded
+                if succeeded { missingFirstValues.remove(characteristic.uniqueIdentifier) }
+                report(characteristic, name, succeeded || characteristic.value != nil
+                    ? CharacteristicMapper.formatValue(characteristic.value, for: characteristic.characteristicType)
+                    : nil)
+                // Subscribe to push notifications so the delegate callback fires
+                // when the value changes externally (e.g. Home app, physical switch).
+                // Without this, only security accessories (locks, doors) push updates.
+                if !characteristic.isNotificationEnabled {
+                    try? await characteristic.enableNotification(true)
+                }
+            }
+        }
     }
 
     /// Extracts interesting state from an accessory after a live read and updates the cache.
@@ -5988,6 +6087,7 @@ final class HomeKitManager: NSObject, Observable {
                     {
                         continue
                     }
+                    if characteristic.value != nil { missingFirstValues.remove(characteristic.uniqueIdentifier) }
                     state[name] = CharacteristicMapper.formatValue(
                         characteristic.value, for: characteristic.characteristicType
                     )
@@ -6793,6 +6893,8 @@ extension HomeKitManager: HMAccessoryDelegate {
 
             // Capture previous value before updating the cache
             let previousValue = cache.cachedState(for: accessoryID)?[name]
+            let isFirst = isFirstValue(
+                characteristic.uniqueIdentifier, of: accessoryID, previous: previousValue)
 
             // Update the single value in the cache
             var state = cache.cachedState(for: accessoryID) ?? [:]
@@ -6810,7 +6912,7 @@ extension HomeKitManager: HMAccessoryDelegate {
 
             // During cache warmup, readValue() triggers this delegate for every characteristic.
             // Those are initial reads, not real state changes — skip logging and webhooks.
-            guard !isWarmingCache else {
+            guard !isWarmingCache, !isFirst else {
                 scheduleMenuDataPush()
                 return
             }
@@ -6877,6 +6979,11 @@ extension HomeKitManager: HMAccessoryDelegate {
             AppLogger.homekit.info(
                 "[\(home?.name ?? "?")] Reachability: \(accessory.name) \(reachable ? "reachable" : "unreachable")"
             )
+            // It may be one that HomeClaw waits for.
+            if reachable {
+                refreshSavedReferences()
+                if recoveredAccessoryIDs.contains(accessoryID) { await warmRecoveredAccessories() }
+            }
             scheduleMenuDataPush()
         }
     }

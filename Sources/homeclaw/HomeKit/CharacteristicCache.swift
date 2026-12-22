@@ -95,6 +95,12 @@ final class CharacteristicCache: @unchecked Sendable {
         save()
     }
 
+    /// Record the exposed accessories after some were added, so their values are kept.
+    func setDeviceHash(_ hash: String) {
+        data.deviceHash = hash
+        save()
+    }
+
     /// Clear all cached values (e.g., when device set changes).
     func invalidateValues() {
         data.values.removeAll()

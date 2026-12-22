@@ -285,7 +285,7 @@ Config file: `~/.config/homeclaw/config.json`
 | `allowed_accessory_ids` | Array of UUIDs | `[]` |
 | `temperature_unit` | `fahrenheit`, `celsius`, `auto` | `auto` (uses system locale) |
 
-HomeKit ids (homes, rooms, accessories, services, scenes, automations) can change when the Mac restarts. Do not save an id for later sessions: save the home, room and accessory names and look the id up again. HomeClaw updates its own saved ids. `unresolved_references` in `homekit_status` and `homekit_config` lists settings it could not match; tell the user to choose that home or accessory again.
+HomeKit ids (homes, rooms, accessories, services, scenes, automations) can change when the Mac restarts. Do not save an id for later sessions: save the home, room and accessory names and look the id up again. HomeClaw updates its own saved ids. `unresolved_references` in `homekit_status` and `homekit_config` lists settings it could not match; tell the user to choose that home or accessory again, except for the reason `serial_not_read`: HomeClaw waits for the accessory to answer and then fixes it by itself.
 
 Use `homekit_config` to view and modify settings. When `temperature_unit` changes, the characteristic cache is automatically invalidated and refreshed.
 

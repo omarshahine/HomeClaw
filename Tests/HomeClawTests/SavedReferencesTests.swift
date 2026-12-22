@@ -171,12 +171,13 @@ final class SavedReferencesTests: XCTestCase {
             accessory("NEW", "Lamp", home: "Home B"), accessory("NEW", "Lamp", model: "Model 2"),
             accessory("NEW", "Lamp", serial: "S2"), accessory("NEW", "Lamp", serial: nil),
         ] {
+            let serialIsMissing = changed.details.serial == nil
             let config = allowlist(["OLD"], [home("H", "Home A"), accessory("OLD", "Lamp")])
             let live = [home("H2", "Home A"), home("HB2", "Home B"), changed]
             config.see(live)
             XCTAssertEqual(exposed(config, live), [], "\(changed.details)")
             XCTAssertEqual(config.allowedIDs, ["OLD"])
-            XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.notFound])
+            XCTAssertEqual(config.unresolvedReferences.map(\.reason), [serialIsMissing ? .serialNotRead : .notFound])
         }
     }
 
@@ -255,7 +256,7 @@ final class SavedReferencesTests: XCTestCase {
         config.see(paired, now: start)
         config.see(paired, now: start + .seconds(300))
         assertNothingPassed(config, paired)
-        config.setAllowedAccessories(["PAIRED"], among: ["PAIRED"])
+        config.setAllowedAccessories([.init(id: "PAIRED", isAllowed: true, isChosen: true)])
         XCTAssertEqual(exposed(config, paired), ["PAIRED"])
 
         let live = [home("H2", "Home A"), accessory("NEW", "Lamp")]
@@ -376,7 +377,7 @@ final class SavedReferencesTests: XCTestCase {
             config.see(both)
             assertNothingPassed(config, both)
             if selectsAgain {
-                config.setAllowedAccessories(["NEW-1"], among: ["NEW-1", "NEW-2"])
+                config.setAllowedAccessories([.init(id: "NEW-1", isAllowed: true, isChosen: true), .init(id: "NEW-2", isAllowed: false)])
                 XCTAssertEqual(exposed(config, both), ["NEW-1"])
             }
             for live in [
@@ -532,12 +533,388 @@ final class SavedReferencesTests: XCTestCase {
             home("H2", "Home A"), accessory("NEW-1", "Lamp"), accessory("NEW-2", "Lamp", serial: nil),
         ])
         XCTAssertEqual(config.allowedIDs, ["OLD"])
-        XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.ambiguous])
+        XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.serialNotRead])
         // Once the serial number has loaded, the two are distinct.
         config.see([
             home("H2", "Home A"), accessory("NEW-1", "Lamp"), accessory("NEW-2", "Lamp", serial: "S2"),
         ])
         XCTAssertEqual(config.allowedIDs, ["NEW-1"])
+    }
+
+    // MARK: - Serial number not loaded after a restart of the Mac
+
+    /// HomeKit gives no serial number after a restart of the Mac until something reads it.
+    private func notRead(_ reference: LiveReference) -> LiveReference {
+        var reference = reference
+        reference.serialIsRead = false
+        return reference
+    }
+
+    /// Shows `live` for longer than the time after which a missing accessory counts as removed.
+    private func seeForLong(_ config: HomeClawConfig, _ live: [LiveReference]) {
+        let start = SuspendingClock.now
+        for seconds in [0, 300, 600] { config.see(live, now: start + .seconds(seconds)) }
+    }
+
+    func testSerialNumberThatLoadsLateStillRecovers() {
+        // `S0` stands for an old value that HomeKit still holds. An equal one is no proof either.
+        for held in [nil, "S0", "S1"] {
+            try? FileManager.default.removeItem(at: configFile)
+            allowedLamp().defaultHomeID = "H"
+            let config = load()
+            let early = [home("H2", "Home A"), notRead(accessory("NEW", "Lamp", serial: held))]
+            seeForLong(config, early)
+            XCTAssertEqual(config.defaultHomeID, "H2", "A home needs no serial number")
+            assertNothingPassed(config, early)
+            XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.serialNotRead, .serialNotRead])
+
+            for config in [config, load()] {
+                let live = [home("H2", "Home A"), accessory("NEW", "Lamp")]
+                config.see(live)
+                XCTAssertEqual(exposed(config, live), ["NEW"])
+                XCTAssertEqual(config.webhookTriggers.map(\.accessoryID), ["NEW"])
+                XCTAssertEqual(config.unresolvedReferences, [])
+            }
+        }
+    }
+
+    func testAnotherSerialNumberReadFromTheDeviceIsNeverMatched() {
+        let config = allowedLamp()
+        seeForLong(config, [home("H2", "Home A"), notRead(accessory("NEW", "Lamp", serial: nil))])
+        let other = [home("H2", "Home A"), accessory("NEW", "Lamp", serial: "S2")]
+        seeForLong(config, other)
+        assertNothingPassed(config, other)
+        XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.notFound, .notFound])
+        // The saved one was missing, so an equal one that appears now is a new accessory.
+        let added = other + [accessory("ADDED", "Lamp")]
+        config.see(added)
+        assertNothingPassed(config, added)
+    }
+
+    func testUnreadSerialNumberDoesNotReplaceTheSavedOne() {
+        for held in [nil, "S0"] {
+            try? FileManager.default.removeItem(at: configFile)
+            let config = allowedLamp()
+            seeForLong(config, [home("H", "Home A"), notRead(accessory("OLD", "Lamp", serial: held))])
+            let live = [home("H2", "Home A"), accessory("NEW", "Lamp")]
+            let restarted = load()
+            restarted.see(live)
+            XCTAssertEqual(exposed(restarted, live), ["NEW"])
+        }
+    }
+
+    /// An unread value must not make one of two possible accessories look like the only one.
+    func testTwoWithUnreadSerialNumbersAreNotGuessed() {
+        for held in [nil, "S0"] {
+            try? FileManager.default.removeItem(at: configFile)
+            let config = allowedLamp()
+            let early = [
+                home("H2", "Home A"), notRead(accessory("NEW-1", "Lamp", serial: held)), accessory("NEW-2", "Lamp"),
+            ]
+            seeForLong(config, early)
+            assertNothingPassed(config, early)
+            XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.serialNotRead, .serialNotRead])
+            XCTAssertEqual(config.waitingTriggerCandidates, [:], "Neither may be shown as the saved one")
+
+            let live = [home("H2", "Home A"), accessory("NEW-1", "Lamp", serial: "S2"), accessory("NEW-2", "Lamp")]
+            config.see(live)
+            XCTAssertEqual(exposed(config, live), ["NEW-2"])
+        }
+    }
+
+    /// HomeKit holds an old serial number for a look-alike. After a restart it lists only that one.
+    func testOldSerialNumberDoesNotRuleOutALookalike() {
+        let config = allowlist(["OLD"], [home("H", "Home A"), accessory("OLD", "Lamp"), accessory("TWIN", "Lamp")])
+        config.see([home("H", "Home A"), accessory("OLD", "Lamp"), notRead(accessory("TWIN", "Lamp", serial: "S0"))])
+        let restarted = load()
+        let live = [home("H2", "Home A"), accessory("NEW-TWIN", "Lamp")]
+        restarted.see(live)
+        XCTAssertEqual(exposed(restarted, live), [])
+        XCTAssertEqual(restarted.unresolvedReferences.map(\.reason), [.ambiguous])
+    }
+
+    /// Two lamps with the same name were told apart once. A later start in which one is offline must not undo that.
+    func testLampsThatWereToldApartStillRecover() {
+        for held in [nil, "S2"] {
+            try? FileManager.default.removeItem(at: configFile)
+            _ = allowlist(["OLD"], [home("H", "Home A"), accessory("OLD", "Lamp"), accessory("OTHER", "Lamp", serial: "S2")])
+            for _ in 0..<2 {
+                load().see([home("H", "Home A"), accessory("OLD", "Lamp"), notRead(accessory("OTHER", "Lamp", serial: held))])
+            }
+            let config = load()
+            let live = [home("H2", "Home A"), accessory("NEW", "Lamp"), accessory("NEW-OTHER", "Lamp", serial: "S2")]
+            config.see(live)
+            XCTAssertEqual(exposed(config, live), ["NEW"])
+        }
+    }
+
+    /// HomeKit lists the other lamp a moment later than the saved one, and its serial number is not read again.
+    func testLampsThatWereToldApartStillRecoverWhenOneWasNotListedForAMoment() {
+        _ = allowlist(["OLD"], [home("H", "Home A"), accessory("OLD", "Lamp"), accessory("OTHER", "Lamp", serial: "S2")])
+        let restarted = load()
+        restarted.see([home("H", "Home A"), accessory("OLD", "Lamp")])
+        restarted.see([home("H", "Home A"), accessory("OLD", "Lamp"), notRead(accessory("OTHER", "Lamp", serial: nil))])
+        let config = load()
+        let live = [home("H2", "Home A"), accessory("NEW", "Lamp"), accessory("NEW-OTHER", "Lamp", serial: "S2")]
+        config.see(live)
+        XCTAssertEqual(exposed(config, live), ["NEW"])
+    }
+
+    func testRecoveryReturnsOnlyTheAccessoriesThatAreExposedAgain() {
+        let config = allowlist(["OLD-1", "OLD-2", "OLD-3"], [
+            home("H", "Home A"), accessory("OLD-1", "Lamp"), accessory("OLD-2", "Fan"), accessory("OLD-3", "Lock"),
+        ])
+        let early = [home("H2", "Home A"), accessory("NEW-1", "Lamp"), notRead(accessory("NEW-2", "Fan", serial: nil))]
+        XCTAssertEqual(config.updateLiveReferences(withHomeIDs(early)), ["NEW-1"])
+        XCTAssertEqual(config.updateLiveReferences(withHomeIDs(early)), [])
+        let later = [home("H2", "Home A"), accessory("NEW-1", "Lamp"), accessory("NEW-2", "Fan")]
+        config.filterMode = "all"
+        XCTAssertEqual(config.updateLiveReferences(withHomeIDs(later)), [], "All are exposed already")
+    }
+
+    func testRecoveryReturnsTheAccessoryOfARecoveredTriggerInBothModes() {
+        for mode in ["allowlist", "all"] {
+            try? FileManager.default.removeItem(at: configFile)
+            let config = allowlist([], [home("H", "Home A"), accessory("OLD", "Lamp")])
+            config.webhookTriggers = [trigger(on: "OLD")]
+            config.filterMode = mode
+            let live = [home("H2", "Home A"), accessory("NEW", "Lamp")]
+            XCTAssertEqual(config.updateLiveReferences(withHomeIDs(live)), ["NEW"])
+            XCTAssertEqual(config.updateLiveReferences(withHomeIDs(live)), [])
+        }
+    }
+
+    // MARK: - Settings while an accessory waits
+
+    /// `OLD` is allowed and waits for the serial number of `NEW`.
+    private func waitingConfig() -> HomeClawConfig {
+        try? FileManager.default.removeItem(at: configFile)
+        let config = allowedLamp()
+        config.see([home("H2", "Home A"), notRead(accessory("NEW", "Lamp", serial: nil)), accessory("FAN", "Fan")])
+        return config
+    }
+
+    private func rows(_ config: HomeClawConfig) -> [HomeClawConfig.AllowListRow] {
+        [.init(id: "NEW", isAllowed: true, waitingIDs: config.waitingAccessories.map(\.id)), .init(id: "FAN", isAllowed: false)]
+    }
+
+    func testMessagesSayThatHomeClawWaits() {
+        let config = waitingConfig()
+        XCTAssertEqual(config.waitingAccessories.map(\.candidateID), ["NEW"])
+        XCTAssertEqual(Set(config.waitingTriggerCandidates.values), ["NEW"])
+        XCTAssertEqual(config.warnings.map { $0["code"] }, ["waiting_allow_list"])
+        for reference in config.unresolvedReferences {
+            let message = reference.dictionary["message"] as? String ?? ""
+            XCTAssertTrue(message.contains("waits for the serial number"), message)
+            XCTAssertTrue(message.contains(reference.triggerID == nil ? "stays hidden" : "does not fire"), message)
+            XCTAssertFalse(message.contains("matches nothing"), message)
+        }
+    }
+
+    func testRemoveMissingKeepsWaitingAccessories() {
+        let config = waitingConfig()
+        config.setAllowedAccessories(["OLD", "GONE"])
+        config.removeUnresolvedAllowedAccessories()
+        XCTAssertEqual(config.allowedIDs, ["OLD"])
+    }
+
+    func testChangingAnotherAccessoryKeepsAWaitingOneHiddenAndSelected() {
+        let config = waitingConfig()
+        var list = rows(config)
+        list[1].isAllowed = true
+        list[1].isChosen = true
+        config.setAllowedAccessories(list)
+        XCTAssertEqual(config.allowedIDs, ["OLD", "FAN"], "NEW is not confirmed yet")
+        config.see([home("H2", "Home A"), accessory("NEW", "Lamp"), accessory("FAN", "Fan")])
+        XCTAssertEqual(config.allowedIDs, ["NEW", "FAN"])
+
+        // The list was read before the recovery and is saved after it.
+        config.setAllowedAccessories(list)
+        XCTAssertEqual(config.allowedIDs, ["NEW", "FAN"])
+    }
+
+    func testDeselectedWaitingAccessoryIsNeverExposed() {
+        let live = [home("H2", "Home A"), accessory("NEW", "Lamp"), accessory("FAN", "Fan")]
+        for savesAfterRecovery in [false, true] {
+            let config = waitingConfig()
+            var list = rows(config)
+            list[0].isAllowed = false
+            list[0].isChosen = true
+            if savesAfterRecovery { config.see(live) }
+            config.setAllowedAccessories(list)
+            config.see(live)
+            XCTAssertEqual(exposed(config, live), [])
+        }
+        // Two may match, so the waiting one has no row. Deselect All removes it by its saved id.
+        let config = waitingConfig()
+        config.setAllowedAccessories([.init(id: "NEW", isAllowed: false), .init(id: "FAN", isAllowed: false)], removing: ["OLD"])
+        config.see(live)
+        XCTAssertEqual(exposed(config, live), [])
+    }
+
+    func testChoosingAWaitingAccessoryAgainExposesItAtOnce() {
+        let config = waitingConfig()
+        var list = rows(config)
+        list[0].isChosen = true
+        config.setAllowedAccessories(list)
+        XCTAssertEqual(config.allowedIDs, ["NEW"])
+    }
+
+    /// A client can save the new id while the old one still waits. They are one selection, so removing
+    /// the new id, in Settings or by a client, must be enough.
+    func testRemovingAnAllowedCandidateAlsoRemovesTheWaitingID() {
+        let live = [home("H2", "Home A"), accessory("NEW", "Lamp"), accessory("FAN", "Fan")]
+        let removals: [(HomeClawConfig) -> Void] = [
+            { $0.setAllowedAccessories([.init(id: "NEW", isAllowed: false, isChosen: true), .init(id: "FAN", isAllowed: false)]) },
+            { config in config.setAllowedAccessories((config.allowedIDs ?? []).filter { $0 != "NEW" }) },
+        ]
+        for remove in removals {
+            let config = waitingConfig()
+            config.setAllowedAccessories(["OLD", "NEW", "FAN"])
+            XCTAssertEqual(config.allowedIDs, ["NEW", "FAN"])
+            XCTAssertEqual(config.waitingAccessories, [])
+            remove(config)
+            config.see(live)
+            XCTAssertEqual(exposed(config, live), ["FAN"])
+        }
+    }
+
+    /// `OLD` waits, and `NEW` and `TWIN` may both be it, so neither is shown as selected.
+    private func twoCandidates() -> HomeClawConfig {
+        let config = waitingConfig()
+        config.see([
+            home("H2", "Home A"), notRead(accessory("NEW", "Lamp", serial: nil)), notRead(accessory("TWIN", "Lamp", serial: nil)),
+        ])
+        return config
+    }
+
+    /// The list was read before the recovery and is saved after it.
+    func testSavingAnotherChangeKeepsAnAccessoryThatRecoveredMeanwhile() {
+        let config = twoCandidates()
+        config.see([home("H2", "Home A"), accessory("NEW", "Lamp"), accessory("TWIN", "Lamp", serial: "S2")])
+        XCTAssertEqual(config.allowedIDs, ["NEW"])
+        config.setAllowedAccessories([
+            .init(id: "NEW", isAllowed: false), .init(id: "TWIN", isAllowed: false), .init(id: "FAN", isAllowed: true, isChosen: true),
+        ])
+        XCTAssertEqual(config.allowedIDs, ["NEW", "FAN"])
+    }
+
+    /// In mode `all` everything starts selected, so the first change must save the others too.
+    func testFirstChangeSavesTheRowsThatStartSelected() {
+        let config = load()
+        var list: [HomeClawConfig.AllowListRow] = [.init(id: "A", isAllowed: true), .init(id: "B", isAllowed: true)]
+        list[0].isAllowed = false
+        list[0].isChosen = true
+        config.setAllowedAccessories(list, allStartSelected: true)
+        XCTAssertEqual(config.allowedIDs, ["B"])
+
+        // A client limited access while the list was open.
+        config.setAllowedAccessories(["C"])
+        config.setAllowedAccessories(list, allStartSelected: true)
+        XCTAssertEqual(config.allowedIDs, ["C"])
+    }
+
+    /// The list shows A as selected. Then a client clears the selection, and the user selects B.
+    func testSelectionThatAClientClearedStaysCleared() {
+        let config = load()
+        config.setAllowedAccessories(["A"])
+        config.setAllowedAccessories([])
+        config.setAllowedAccessories([.init(id: "A", isAllowed: true), .init(id: "B", isAllowed: true, isChosen: true)])
+        XCTAssertEqual(config.allowedIDs, ["B"])
+    }
+
+    func testSettingsReloadsWhenTheOnlyCandidateIsRuledOut() {
+        let config = waitingConfig()
+        var reloads = 0
+        let observer = NotificationCenter.default.addObserver(forName: .savedReferencesDidRecover, object: config, queue: nil) { _ in
+            MainActor.assumeIsolated { reloads += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let ruledOut = [home("H2", "Home A"), accessory("NEW", "Lamp", serial: "S2"), accessory("FAN", "Fan")]
+        config.see(ruledOut)
+        XCTAssertEqual(config.waitingAccessories, [])
+        XCTAssertEqual(config.allowedIDs, ["OLD"])
+        XCTAssertEqual(reloads, 1)
+        config.see(ruledOut)
+        XCTAssertEqual(reloads, 1, "Nothing changed")
+    }
+
+    func testAChoiceIsSavedOnce() {
+        let config = load()
+        var list: [HomeClawConfig.AllowListRow] = [
+            .init(id: "A", isAllowed: true, isChosen: true), .init(id: "B", isAllowed: false),
+        ]
+        config.setAllowedAccessories(list)
+        for index in list.indices { list[index].didSave() }
+        // A client replaces the selection while the list is open.
+        config.setAllowedAccessories(["C"])
+        list[1].isAllowed = true
+        list[1].isChosen = true
+        config.setAllowedAccessories(list)
+        XCTAssertEqual(config.allowedIDs, ["B", "C"])
+    }
+
+    /// Two may match and one is allowed itself. After it was deselected, the other is ruled out.
+    func testDeselectingOneOfTwoCandidatesNeverExposesItLater() {
+        // It can also be switched on and off again before the list is saved.
+        for ids in [["OLD", "NEW"], ["OLD"]] {
+            let config = twoCandidates()
+            config.setAllowedAccessories(ids)
+            config.setAllowedAccessories([.init(id: "NEW", isAllowed: false, isChosen: true), .init(id: "TWIN", isAllowed: false)])
+            let live = [home("H2", "Home A"), accessory("NEW", "Lamp"), accessory("TWIN", "Lamp", serial: "S2")]
+            config.see(live)
+            XCTAssertEqual(exposed(config, live), [])
+        }
+    }
+
+    /// The saved accessory can be the other one, so it must not be lost.
+    func testChoosingOneOfTwoCandidatesKeepsTheWait() {
+        for (new, twin, expected) in [("S1", "S2", ["NEW"]), ("S2", "S1", ["NEW", "TWIN"])] {
+            let config = twoCandidates()
+            config.setAllowedAccessories([.init(id: "NEW", isAllowed: true, isChosen: true), .init(id: "TWIN", isAllowed: false)])
+            XCTAssertEqual(config.allowedIDs, ["OLD", "NEW"])
+            XCTAssertEqual(config.waitingAccessories.map(\.id), ["OLD"])
+            let live = [home("H2", "Home A"), accessory("NEW", "Lamp", serial: new), accessory("TWIN", "Lamp", serial: twin)]
+            config.see(live)
+            XCTAssertEqual(exposed(config, live).sorted(), expected)
+        }
+    }
+
+    func testWebhookTabShowsAWaitingTriggerAtItsAccessory() {
+        let config = waitingConfig()
+        let shown = WebhookTriggerSelection(config.webhookTriggers, candidates: config.waitingTriggerCandidates)
+        XCTAssertEqual(shown.accessoryIDs, ["NEW"], "Otherwise the user adds a second trigger")
+        XCTAssertEqual(config.waitingTriggerIDs(home: "Home A"), config.webhookTriggers.map(\.id))
+        XCTAssertEqual(config.waitingTriggerIDs(home: "Home B"), [])
+    }
+
+    /// Without a saved serial number there is nothing to wait for, and a new one still rules a match out.
+    func testUnreadSerialNumberIsNotIgnoredWhenNoneWasSaved() {
+        let config = allowlist(["OLD"], [home("H", "Home A"), accessory("OLD", "Lamp", serial: nil)])
+        let live = [home("H2", "Home A"), notRead(accessory("OTHER", "Lamp", serial: "S2"))]
+        config.see(live)
+        XCTAssertEqual(exposed(config, live), [])
+    }
+
+    func testUnreadSerialNumberInAnUnchangedHomeStillCountsAsRemoved() {
+        let config = allowedLamp()
+        let added = [home("H", "Home A"), notRead(accessory("ADDED", "Lamp", serial: nil))]
+        seeForLong(config, added)
+        XCTAssertEqual(config.unresolvedReferences.map(\.reason), [.notFound, .notFound])
+        let live = [home("H2", "Home A"), accessory("NEW", "Lamp")]
+        config.see(live)
+        assertNothingPassed(config, live)
+    }
+
+    func testSerialNumbersAreReadForSavedAccessoriesAndTheirNamesakesOnly() {
+        let config = allowlist(["OLD-1", "OLD-2"], [
+            home("H", "Home A"), accessory("OLD-1", "Lamp"), accessory("OLD-2", "Fan"), accessory("OLD-3", "Lock"),
+        ])
+        config.see([
+            home("H2", "Home A"), accessory("OLD-2", "Fan"), notRead(accessory("NEW-1", "Lamp", serial: nil)),
+            accessory("NEW-4", "Lamp", room: "Room 2"), accessory("NEW-3", "Lock"), accessory("NEW-5", "Lamp", home: "Home B"),
+        ])
+        XCTAssertEqual(config.accessoriesNeedingSerial(), ["NEW-1", "NEW-4", "OLD-2"], "Unmatched ones first")
     }
 
     func testSettingsSaveKeepsMissingAccessories() {
@@ -546,10 +923,10 @@ final class SavedReferencesTests: XCTestCase {
         ])
         config.see([home("H2", "Home A"), accessory("NEW-1", "Lamp")])
         // Deselecting the visible accessory must not expose everything or drop the other one.
-        config.setAllowedAccessories([], among: ["NEW-1"])
+        config.setAllowedAccessories([.init(id: "NEW-1", isAllowed: false, isChosen: true)])
         XCTAssertEqual(config.allowedIDs, ["OLD-2"])
 
-        config.setAllowedAccessories(["NEW-1"], among: ["NEW-1"])
+        config.setAllowedAccessories([.init(id: "NEW-1", isAllowed: true, isChosen: true)])
         XCTAssertEqual(config.allowedIDs, ["NEW-1", "OLD-2"])
         config.see([home("H2", "Home A"), accessory("NEW-1", "Lamp"), accessory("NEW-2", "Fan")])
         XCTAssertEqual(config.allowedIDs, ["NEW-1", "NEW-2"])
@@ -707,14 +1084,19 @@ final class SavedReferencesTests: XCTestCase {
     }
 }
 
+/// Each accessory carries the id of its home, as in HomeKit.
+private func withHomeIDs(_ live: [LiveReference]) -> [LiveReference] {
+    live.map { item in
+        guard item.kind == .accessory, item.details.homeID == nil else { return item }
+        var details = item.details
+        details.homeID = live.first { $0.kind == .home && $0.details.name == details.home }?.id
+        return LiveReference(kind: item.kind, id: item.id, details: details, serialIsRead: item.serialIsRead)
+    }
+}
+
 private extension HomeClawConfig {
-    /// Reports `live` as HomeKit does: each accessory carries the id of its home.
+    /// Reports `live` as HomeKit does.
     func see(_ live: [LiveReference], now: SuspendingClock.Instant = .now) {
-        updateLiveReferences(live.map { item in
-            guard item.kind == .accessory, item.details.homeID == nil else { return item }
-            var details = item.details
-            details.homeID = live.first { $0.kind == .home && $0.details.name == details.home }?.id
-            return LiveReference(kind: item.kind, id: item.id, details: details)
-        }, now: now)
+        updateLiveReferences(withHomeIDs(live), now: now)
     }
 }

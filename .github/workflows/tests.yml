@@ -157,6 +157,11 @@ jobs:
           MENU_SCENE_EVIDENCE_DIR: ${{ runner.temp }}/menu-scenes
         run: bash scripts/test-menu-scenes.sh
 
+      - name: Test recovery after an id change without HomeKit
+        env:
+          SAVED_REFERENCE_EVIDENCE_DIR: ${{ runner.temp }}/saved-reference-recovery
+        run: bash scripts/test-saved-reference-recovery.sh
+
       - name: Verify generated HomeKit entitlement
         run: |
           python3 - <<'PY'

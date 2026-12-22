@@ -187,8 +187,15 @@ final class HomeClawConfig: @unchecked Sendable {
                 add("empty_allow_list", "No accessory is exposed: the filter mode is allowlist and no accessory is "
                     + "selected. Select accessories, or set the filter mode to all.")
             } else if Set(unresolvedReferences.filter { $0.setting == .allowedAccessory }.map(\.id)).isSuperset(of: saved) {
-                add("stale_allow_list", "No accessory is exposed: none of the selected accessories was found in "
-                    + "HomeKit. Select them again, or set the filter mode to all.")
+                let waiting = waitingAccessories.count
+                if waiting > 0 {
+                    add("waiting_allow_list", "No accessory is exposed yet: HomeClaw waits for the serial numbers of "
+                        + "selected accessories (\(waiting)), to confirm that they are the same ones. This can take a few "
+                        + "minutes after the Mac restarts, or until the accessories are reachable.")
+                } else {
+                    add("stale_allow_list", "No accessory is exposed: none of the selected accessories was found in "
+                        + "HomeKit. Select them again, or set the filter mode to all.")
+                }
             }
         }
         return result
@@ -219,28 +226,92 @@ final class HomeClawConfig: @unchecked Sendable {
     func setAllowedAccessories(_ ids: [String]) {
         config.allowedAccessoryIDs = ids.isEmpty ? nil : ids
         reconcileReferences()
+        // A waiting id and the only accessory that it may be are one selection. Keep the accessory, so
+        // that removing it later is enough to hide it.
+        let allowed = Set(config.allowedAccessoryIDs ?? [])
+        let double = Set(waitingAccessories.filter { $0.candidateID.map(allowed.contains) ?? false }.map(\.id))
+        if !double.isEmpty {
+            config.allowedAccessoryIDs?.removeAll(where: double.contains)
+            reconcileReferences()
+        }
         save()
     }
 
-    /// Saves a selection made from a list of `known` accessories. Saved ids outside that
-    /// list are kept: the user could not see them, so did not deselect them.
-    func setAllowedAccessories(_ selected: [String], among known: Set<String>) {
-        setAllowedAccessories(selected + (config.allowedAccessoryIDs ?? []).filter { !known.contains($0) })
+    /// One accessory in a list where the user selects what is exposed.
+    struct AllowListRow {
+        let id: String
+        var isAllowed: Bool
+        /// Saved ids that this accessory probably had. It is selected, but not exposed before it is confirmed.
+        var waitingIDs: [String] = []
+        /// The user switched it. That replaces what was saved, and needs no confirmation.
+        var isChosen = false
+
+        var isWaiting: Bool { isAllowed && !isChosen && !waitingIDs.isEmpty }
+
+        /// Call this after the list was saved, so that a later save does not repeat this choice.
+        mutating func didSave() {
+            if isChosen { waitingIDs = [] }
+            isChosen = false
+        }
     }
 
-    /// Removes allowed ids that match no accessory now.
+    /// Saves what the user switched, on top of the current selection: that can have changed after the
+    /// list was read. `removing` are saved ids without a row that the user deselected as well.
+    /// `allStartSelected`: the list was read while nothing was saved, so it showed every row as selected.
+    func setAllowedAccessories(
+        _ rows: [AllowListRow], removing: Set<String> = [], allStartSelected: Bool = false
+    ) {
+        let saved = config.allowedAccessoryIDs ?? []
+        let chosen = rows.filter(\.isChosen)
+        let switchedOff = Set(chosen.filter { !$0.isAllowed }.map(\.id))
+        // One that was switched off must not be exposed when its serial number arrives, so also remove
+        // each waiting id that it may be. Switching one on does not end the wait for another one.
+        let hidden = waitingAccessories.filter { reference in
+            let key = SavedReferenceResolver.Request(kind: .accessory, id: reference.id).storageKey
+            let possible = (config.savedReferences?[key]?.lookalikeIDs ?? []) + [reference.candidateID].compactMap { $0 }
+            return possible.contains(where: switchedOff.contains)
+        }.map(\.id)
+        let removed = removing.union(switchedOff).union(hidden).union(chosen.flatMap(\.waitingIDs))
+        let kept = saved.filter { !removed.contains($0) }
+        // The rows that start selected are part of the selection too, unless a client saved one meanwhile.
+        // An empty list alone does not mean that: a client can have cleared it.
+        let selected = (allStartSelected && saved.isEmpty ? rows : chosen).filter { $0.isAllowed && !$0.isWaiting }.map(\.id)
+        setAllowedAccessories(kept + selected.filter { !kept.contains($0) })
+    }
+
+    /// Selected accessories that are not exposed yet, because HomeClaw waits for a serial number.
+    var waitingAccessories: [UnresolvedReference] {
+        allUnresolvedReferences.filter { $0.setting == .allowedAccessory && $0.isWaiting }
+    }
+
+    /// By trigger id, the accessory that a waiting trigger is probably for.
+    var waitingTriggerCandidates: [String: String] {
+        Dictionary(allUnresolvedReferences.compactMap { reference in
+            guard let trigger = reference.triggerID, let candidate = reference.candidateID else { return nil }
+            return (trigger, candidate)
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Triggers that wait for a serial number, for accessories of the home with this name.
+    func waitingTriggerIDs(home: String) -> [String] {
+        allUnresolvedReferences.filter { $0.isWaiting && $0.details?.home == home }.compactMap(\.triggerID)
+    }
+
+    /// Removes allowed ids that match no accessory now. Those that wait for a serial number are kept.
     func removeUnresolvedAllowedAccessories() {
-        let unresolved = Set(allUnresolvedReferences.filter { $0.setting == .allowedAccessory }.map(\.id))
+        let unresolved = Set(allUnresolvedReferences.filter { $0.setting == .allowedAccessory && !$0.isWaiting }.map(\.id))
         setAllowedAccessories((config.allowedAccessoryIDs ?? []).filter { !unresolved.contains($0) })
     }
 
     // MARK: - Saved HomeKit references
 
     /// Finds saved ids again after HomeKit changed them, and refreshes the saved details
-    /// of the ids that still match.
-    func updateLiveReferences(_ live: [LiveReference], now: SuspendingClock.Instant = .now) {
+    /// of the ids that still match. Returns the accessories that the allow list exposes again or that a
+    /// trigger is for again.
+    @discardableResult
+    func updateLiveReferences(_ live: [LiveReference], now: SuspendingClock.Instant = .now) -> Set<String> {
         // No homes means HomeKit has not loaded, not that every saved id is gone.
-        guard live.contains(where: { $0.kind == .home }) else { return }
+        guard live.contains(where: { $0.kind == .home }) else { return [] }
         liveReferences = live
         let filled = Set(live.filter { $0.kind == .accessory }.compactMap(\.details.homeID))
         homesFilledSince = Dictionary(uniqueKeysWithValues: filled.map { ($0, homesFilledSince[$0] ?? now) })
@@ -248,18 +319,41 @@ final class HomeClawConfig: @unchecked Sendable {
         // Until then a missing accessory may still be loading, so it does not count as removed.
         let settled = homesFilledSince.filter { now - $0.value >= .seconds(300) }
         let before = (config.defaultHomeID, config.allowedAccessoryIDs, config.webhookTriggers)
-        guard reconcileReferences(settledHomes: Set(settled.keys)) else { return }
+        // Settings also shows why an id is unresolved, and which accessory it may be.
+        func unresolvedStates() -> [[String?]] { allUnresolvedReferences.map { [$0.id, $0.reason.rawValue, $0.candidateID] } }
+        let statesBefore = unresolvedStates()
         defer {
-            if before != (config.defaultHomeID, config.allowedAccessoryIDs, config.webhookTriggers) {
+            if before != (config.defaultHomeID, config.allowedAccessoryIDs, config.webhookTriggers)
+                || statesBefore != unresolvedStates() {
                 NotificationCenter.default.post(name: .savedReferencesDidRecover, object: self)
             }
         }
+        guard reconcileReferences(settledHomes: Set(settled.keys)) else { return [] }
+        var recovered = filterMode == "allowlist" ? Set(config.allowedAccessoryIDs ?? []).subtracting(before.1 ?? []) : []
+        recovered.formUnion(Set((config.webhookTriggers ?? []).compactMap(\.accessoryID))
+            .subtracting((before.2 ?? []).compactMap(\.accessoryID)))
         // No user asked for this save, so it must not replace an edit made by hand.
         guard (try? Data(contentsOf: configFile)) == knownFileContents else {
             AppLogger.app.warning("config.json changed on disk. HomeClaw did not save refreshed HomeKit ids over it")
-            return
+            return recovered
         }
         save()
+        return recovered
+    }
+
+    /// Ids of the accessories that may be a saved one: the ones with its home and name. HomeClaw
+    /// must know their serial numbers. Those of saved accessories that are not found yet are first.
+    func accessoriesNeedingSerial() -> [String] {
+        struct Name: Hashable { let home, name: String }
+        let live = (liveReferences ?? []).filter { $0.kind == .accessory }
+        let found = Set(live.map { SavedReferenceResolver.Request(kind: .accessory, id: $0.id).storageKey })
+        var isFound: [Name: Bool] = [:]
+        for (key, details) in config.savedReferences ?? [:] where key.hasPrefix("\(SavedReferenceKind.accessory.rawValue):") {
+            let name = Name(home: details.home, name: details.name)
+            isFound[name] = isFound[name] != false && found.contains(key)
+        }
+        let wanted = live.map { (id: $0.id, isFound: isFound[Name(home: $0.details.home, name: $0.details.name)]) }
+        return wanted.filter { $0.isFound == false }.map(\.id) + wanted.filter { $0.isFound == true }.map(\.id)
     }
 
     /// Returns whether `config` changed. Unresolved ids and their details are kept as they are.
@@ -304,7 +398,7 @@ final class HomeClawConfig: @unchecked Sendable {
                     details.seenTogetherIDs = seenTogether.isEmpty ? nil : seenTogether
                 }
                 updated[key] = details
-            case .unresolved(_, let details): updated[request.storageKey] = details
+            case .unresolved(_, let details, _): updated[request.storageKey] = details
             }
         }
         let home = config.defaultHomeID.map { currentID(.home, $0) }
@@ -318,10 +412,11 @@ final class HomeClawConfig: @unchecked Sendable {
         }
 
         let unresolved = uses.compactMap { use -> UnresolvedReference? in
-            guard case .unresolved(let reason, _)? = outcomes[use.request] else { return nil }
+            guard case .unresolved(let reason, _, let candidate)? = outcomes[use.request] else { return nil }
             return UnresolvedReference(
                 setting: use.setting, kind: use.request.kind, id: use.request.id, reason: reason,
-                details: saved[use.request.storageKey], triggerID: use.triggerID)
+                details: saved[use.request.storageKey], triggerID: use.triggerID,
+                candidateID: candidate)
         }
         if unresolved != allUnresolvedReferences {
             AppLogger.app.warning("Saved HomeKit references that match nothing now: \(unresolved.count)")
@@ -565,14 +660,15 @@ struct WebhookTriggerSelection: Equatable {
     /// "now" or "next-heartbeat", by scene id, accessory id or characteristic key.
     var wakeModes: [String: String] = [:]
 
-    init(_ triggers: [HomeClawConfig.WebhookTrigger]) {
+    /// - Parameter candidates: By trigger id, the accessory to show for a trigger that waits for it.
+    init(_ triggers: [HomeClawConfig.WebhookTrigger], candidates: [String: String] = [:]) {
         for trigger in triggers {
             let mode = trigger.wakeMode ?? "next-heartbeat"
             if let id = trigger.sceneID, !id.isEmpty {
                 sceneIDs.insert(id)
                 wakeModes[id] = mode
             }
-            guard let id = trigger.accessoryID, !id.isEmpty else { continue }
+            guard let id = candidates[trigger.id] ?? trigger.accessoryID, !id.isEmpty else { continue }
             if let characteristic = trigger.characteristic, !characteristic.isEmpty {
                 characteristics.insert("\(id):\(characteristic)")
                 wakeModes["\(id):\(characteristic)"] = mode
