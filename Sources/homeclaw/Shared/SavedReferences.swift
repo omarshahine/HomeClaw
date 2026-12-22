@@ -82,6 +82,20 @@ struct UnresolvedReference: Equatable, Sendable {
 /// saved details must match exactly one object; anything else stays unresolved.
 /// An accessory is matched by details only right after its home got a new id too, and only
 /// if it was present and unique before that. An equal one that appears later is a new one.
+///
+/// Known limit, accepted on purpose: HomeClaw can match an equal accessory that is not the saved
+/// one if it could not see the difference before the restart. Home, name, room, manufacturer,
+/// model and serial number must all be equal, which needs a shared serial number, as behind one
+/// bridge. It happens when
+/// - the saved accessory was removed while HomeClaw did not run, in the first 5 minutes after it
+///   started, just before the restart, or as the only accessory of its home, and an equal one is
+///   there after the restart; or
+/// - an equal accessory was added while HomeClaw did not run, and after the restart HomeKit lists
+///   it before the saved one.
+/// All ids are new after a restart and HomeKit offers no other stable key, so nothing tells the
+/// two apart. Waiting before every match would hide all accessories after each normal restart.
+/// The user corrects it by selecting the right accessory in Settings, or avoids it by giving
+/// equal accessories different names.
 enum SavedReferenceResolver {
     struct Request: Hashable, Sendable {
         let kind: SavedReferenceKind
@@ -119,8 +133,6 @@ enum SavedReferenceResolver {
             guard let id = details.homeID else { return true }
             return byID[Request(kind: .home, id: id).storageKey] != nil
         }
-        // A home without accessories may still be loading, so it says nothing about what was removed.
-        let filledHomes = Set(live.filter { $0.kind == .accessory }.compactMap(\.details.homeID))
         /// HomeKit may not list a look-alike for a while. Forget it only when it is seen to differ.
         func remembered(
             _ kind: SavedReferenceKind, _ ids: [String], _ details: SavedReferenceDetails,
@@ -143,7 +155,7 @@ enum SavedReferenceResolver {
                 // right one, so only different hardware rules it out.
                 details.lookalikeIDs = remembered(
                     request.kind, details.lookalikeIDs, details, unless: { !couldBeSameHardware($0, $1) })
-                if request.kind == .accessory, let id = details.homeID, filledHomes.contains(id) {
+                if request.kind == .accessory, let id = details.homeID, settledHomes.contains(id) {
                     details.isRemoved = true
                 }
                 if found.count > 1 || (found.count == 1 && details.lookalikeIDs.contains { $0 != found[0].id }) {

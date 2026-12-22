@@ -1180,6 +1180,9 @@ private struct WebhookSettingsView: View {
             await loadSettings()
             loadCircuitState()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .savedReferencesDidRecover)) { _ in
+            Task { await loadTriggers() }
+        }
         .onReceive(
             NotificationCenter.default.publisher(for: .webhookCircuitStateDidChange)
         ) { notification in
@@ -1442,42 +1445,12 @@ private struct WebhookSettingsView: View {
             webhookToken = webhook.token
         }
 
-        let triggers = config.webhookTriggers
-        enabledSceneIDs = Set(triggers.compactMap(\.sceneID).filter { !$0.isEmpty })
-        // Accessory-level triggers (no characteristic filter)
-        enabledAccessoryIDs = Set(
-            triggers
-                .filter { $0.accessoryID != nil && ($0.characteristic == nil || $0.characteristic?.isEmpty == true) }
-                .compactMap(\.accessoryID)
-        )
-        // Per-characteristic triggers
-        enabledCharacteristics = Set(
-            triggers.compactMap { trigger -> String? in
-                guard let accID = trigger.accessoryID, !accID.isEmpty,
-                      let char = trigger.characteristic, !char.isEmpty
-                else { return nil }
-                return "\(accID):\(char)"
-            }
-        )
+        await loadTriggers()
+    }
 
-        // Load per-trigger wake modes
-        for trigger in triggers {
-            let mode = trigger.wakeMode ?? "next-heartbeat"
-            if let sceneID = trigger.sceneID, !sceneID.isEmpty {
-                wakeModes[sceneID] = mode
-            }
-            if let accID = trigger.accessoryID, !accID.isEmpty {
-                if let char = trigger.characteristic, !char.isEmpty {
-                    wakeModes["\(accID):\(char)"] = mode
-                } else {
-                    wakeModes[accID] = mode
-                }
-            }
-        }
-
+    @MainActor
+    private func loadTriggers() async {
         let hk = HomeKitManager.shared
-        unresolvedTriggerCount = config.unresolvedReferences.count { $0.setting == .webhookTrigger }
-
         // Load scenes with home name
         let sceneList = await hk.listScenes()
         allScenes = sceneList.map { SceneItem(
@@ -1509,6 +1482,16 @@ private struct WebhookSettingsView: View {
                 characteristics: chars
             )
         }
+
+        // The lists wait for HomeKit, which can replace saved ids. Read the triggers after that,
+        // so a recovered trigger is shown as selected and is not added twice.
+        let config = HomeClawConfig.shared
+        let selection = WebhookTriggerSelection(config.webhookTriggers)
+        enabledSceneIDs = selection.sceneIDs
+        enabledAccessoryIDs = selection.accessoryIDs
+        enabledCharacteristics = selection.characteristics
+        wakeModes = selection.wakeModes
+        unresolvedTriggerCount = config.unresolvedReferences.count { $0.setting == .webhookTrigger }
 
         if selectedHome.isEmpty, let firstName = homeNames.first {
             selectedHome = firstName

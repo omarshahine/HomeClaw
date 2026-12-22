@@ -245,8 +245,15 @@ final class HomeClawConfig: @unchecked Sendable {
         let filled = Set(live.filter { $0.kind == .accessory }.compactMap(\.details.homeID))
         homesFilledSince = Dictionary(uniqueKeysWithValues: filled.map { ($0, homesFilledSince[$0] ?? now) })
         // HomeKit does not say when a home is complete. Give it 5 minutes from its first accessory.
+        // Until then a missing accessory may still be loading, so it does not count as removed.
         let settled = homesFilledSince.filter { now - $0.value >= .seconds(300) }
+        let before = (config.defaultHomeID, config.allowedAccessoryIDs, config.webhookTriggers)
         guard reconcileReferences(settledHomes: Set(settled.keys)) else { return }
+        defer {
+            if before != (config.defaultHomeID, config.allowedAccessoryIDs, config.webhookTriggers) {
+                NotificationCenter.default.post(name: .savedReferencesDidRecover, object: self)
+            }
+        }
         // No user asked for this save, so it must not replace an edit made by hand.
         guard (try? Data(contentsOf: configFile)) == knownFileContents else {
             AppLogger.app.warning("config.json changed on disk. HomeClaw did not save refreshed HomeKit ids over it")
@@ -537,6 +544,40 @@ final class HomeClawConfig: @unchecked Sendable {
             knownFileContents = data
         } catch {
             // Log but don't crash
+        }
+    }
+}
+
+extension Notification.Name {
+    /// Saved HomeKit ids were replaced by the current ones. Views that hold saved ids read them again.
+    static let savedReferencesDidRecover = Notification.Name("SavedReferencesDidRecover")
+}
+
+/// What the Webhook tab shows as selected, by HomeKit id.
+struct WebhookTriggerSelection: Equatable {
+    var sceneIDs: Set<String> = []
+    /// Accessories with a trigger for any change.
+    var accessoryIDs: Set<String> = []
+    /// Triggers for one characteristic, as "accessoryID:characteristic".
+    var characteristics: Set<String> = []
+    /// "now" or "next-heartbeat", by scene id, accessory id or characteristic key.
+    var wakeModes: [String: String] = [:]
+
+    init(_ triggers: [HomeClawConfig.WebhookTrigger]) {
+        for trigger in triggers {
+            let mode = trigger.wakeMode ?? "next-heartbeat"
+            if let id = trigger.sceneID, !id.isEmpty {
+                sceneIDs.insert(id)
+                wakeModes[id] = mode
+            }
+            guard let id = trigger.accessoryID, !id.isEmpty else { continue }
+            if let characteristic = trigger.characteristic, !characteristic.isEmpty {
+                characteristics.insert("\(id):\(characteristic)")
+                wakeModes["\(id):\(characteristic)"] = mode
+            } else {
+                accessoryIDs.insert(id)
+                wakeModes[id] = mode
+            }
         }
     }
 }

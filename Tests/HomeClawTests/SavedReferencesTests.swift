@@ -229,7 +229,9 @@ final class SavedReferencesTests: XCTestCase {
     func testReplacementSelectedByTheUserSurvivesARestart() {
         let config = allowedLamp()
         let paired = [home("H", "Home A"), accessory("PAIRED", "Lamp")]
-        config.see(paired)
+        let start = SuspendingClock.now
+        config.see(paired, now: start)
+        config.see(paired, now: start + .seconds(300))
         assertNothingPassed(config, paired)
         config.setAllowedAccessories(["PAIRED"], among: ["PAIRED"])
         XCTAssertEqual(exposed(config, paired), ["PAIRED"])
@@ -252,7 +254,9 @@ final class SavedReferencesTests: XCTestCase {
             _ = allowedLamp([accessory("FAN", "Fan")])
             for live in steps {
                 let config = load()
-                config.see(live)
+                let start = SuspendingClock.now
+                config.see(live, now: start)
+                config.see(live, now: start + .seconds(300))
                 assertNothingPassed(config, live)
             }
         }
@@ -340,6 +344,24 @@ final class SavedReferencesTests: XCTestCase {
         restarted.see(live)
         XCTAssertEqual(exposed(restarted, live), ["NEW"])
         XCTAssertEqual(restarted.webhookTriggers.map(\.accessoryID), ["NEW"])
+    }
+
+    /// HomeClaw starts again without an id change, and HomeKit first lists only some accessories.
+    func testRestartDuringAPartialListOfTheSameHomeStillRecovers() {
+        for (seconds, recovers) in [(299, true), (300, false)] {
+            try? FileManager.default.removeItem(at: configFile)
+            _ = allowedLamp([accessory("FAN", "Fan")])
+            let partial = [home("H", "Home A"), accessory("FAN", "Fan")]
+            let config = load()
+            let start = SuspendingClock.now
+            config.see(partial, now: start)
+            config.see(partial, now: start + .seconds(seconds))
+            let restarted = load()
+            let live = [home("H2", "Home A"), accessory("NEW", "Lamp"), accessory("NEW-F", "Fan")]
+            restarted.see(live)
+            XCTAssertEqual(exposed(restarted, live), recovers ? ["NEW"] : [])
+            XCTAssertEqual(restarted.webhookTriggers.map(\.accessoryID), [recovers ? "NEW" : "OLD"])
+        }
     }
 
     func testPartialLoadDoesNotLoseThePermission() {
@@ -497,6 +519,38 @@ final class SavedReferencesTests: XCTestCase {
         XCTAssertEqual(config.webhookTriggers.map(\.label), ["Lamp 2"])
         XCTAssertEqual(config.unresolvedReferences, [])
         XCTAssertNil(config.updateWebhookTrigger(id: "none", refresh: {}, change: { _ in }))
+    }
+
+    func testWebhookTabReadsRecoveredTriggers() {
+        let config = load()
+        config.see([home("H", "Home A"), accessory("OLD", "Lamp"), scene("OLD-S", "Evening")])
+        var lock = trigger(on: "OLD")
+        lock.characteristic = "power"
+        lock.wakeMode = "now"
+        var evening = HomeClawConfig.WebhookTrigger.create(label: "Evening")
+        evening.sceneID = "OLD-S"
+        config.webhookTriggers = [trigger(on: "OLD"), lock, evening]
+
+        // What the tab holds is read again when this is posted.
+        var shown = WebhookTriggerSelection(config.webhookTriggers)
+        var posts = 0
+        let observer = NotificationCenter.default.addObserver(
+            forName: .savedReferencesDidRecover, object: config, queue: nil
+        ) { _ in
+            MainActor.assumeIsolated {
+                posts += 1
+                shown = WebhookTriggerSelection(config.webhookTriggers)
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let live = [home("H2", "Home A"), accessory("NEW", "Lamp"), scene("NEW-S", "Evening")]
+        config.see(live)
+        config.see(live)
+        XCTAssertEqual(posts, 1, "Nothing changed the second time")
+        XCTAssertEqual(shown.accessoryIDs, ["NEW"])
+        XCTAssertEqual(shown.characteristics, ["NEW:power"])
+        XCTAssertEqual(shown.sceneIDs, ["NEW-S"])
+        XCTAssertEqual(shown.wakeModes, ["NEW": "next-heartbeat", "NEW:power": "now", "NEW-S": "next-heartbeat"])
     }
 
     // MARK: - Unchanged behavior and output
