@@ -75,6 +75,8 @@ export function auditViolations({ report, explanation, promzardExplanation, poli
         && finding.via[0].url === `https://github.com/advisories/${advisory}`
         && promzardExplanation?.length === 1 && entry.name === 'promzard' && entry.dev === true
         && entry.location === path && only(entry.dependents?.map(edge => edge.from?.location), consumer)
+        // On purpose: promzard without an init-package-json finding means that a usable
+        // fixed promzard exists. Then the audit must fail, and this exception must go.
         && only(meta?.nodes, consumer) && only(meta?.via, 'promzard')) {
       covered.add('promzard').add('init-package-json');
     }

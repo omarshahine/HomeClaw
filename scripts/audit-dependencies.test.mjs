@@ -172,6 +172,13 @@ for (const [label, change] of [
   });
 }
 
+test('promzard without an init-package-json finding fails on purpose: a usable fix exists', () => {
+  const input = promzardFixture();
+  delete input.report.vulnerabilities['init-package-json'];
+  input.report.vulnerabilities.npm.via = ['tar'];
+  assert.deepEqual(auditViolations(input), ['Unexcepted audit finding: promzard']);
+});
+
 test('an invalid exception fails even when npm no longer reports the finding', () => {
   const clean = () => {
     const input = scopedFixture();
