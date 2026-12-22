@@ -172,6 +172,27 @@ for (const [label, change] of [
   });
 }
 
+test('an invalid exception fails even when npm no longer reports the finding', () => {
+  const clean = () => {
+    const input = scopedFixture();
+    input.policy.promzardException = promzardFixture().policy.promzardException;
+    input.report.vulnerabilities = {};
+    return input;
+  };
+  assert.deepEqual(auditViolations(clean()), []);
+  for (const [change, expected] of [
+    [f => { f.policy.promzardException.expires = '2026-12-05T12:00:00Z'; }, 'Invalid or expired promzard exception'],
+    [f => { f.policy.promzardException.advisory = 'GHSA-other'; }, 'Invalid or expired promzard exception'],
+    [f => { f.policy.promzardException.added = null; }, 'Invalid or expired promzard exception'],
+    [f => { f.policy.promzardException = null; }, 'Invalid or expired promzard exception'],
+    [f => { f.policy.scopedAdvisories[0].reviewBy = '2026-12-05T12:00:00Z'; }, 'Invalid or expired scoped tar advisory exception'],
+  ]) {
+    const input = clean();
+    change(input);
+    assert.deepEqual(auditViolations(input), [expected]);
+  }
+});
+
 // The checked-in policy, against the findings it is meant to cover.
 function currentPolicyFixture(now = '2027-01-04T23:59:58Z') {
   const input = promzardFixture();

@@ -54,21 +54,23 @@ export function auditViolations({ report, explanation, promzardExplanation, poli
   // One advisory in the npm init prompt, at one path, with one consumer.
   // Unlike the policy file, these identities are fixed here on purpose.
   const prompt = policy.promzardException;
-  if (prompt && vulnerabilities.promzard) {
-    const added = new Date(prompt.added);
-    const expires = new Date(prompt.expires);
-    const advisory = 'GHSA-fc4x-77cm-c82f';
+  const advisory = 'GHSA-fc4x-77cm-c82f';
+  // Checked even when npm reports no finding, so an expired entry is noticed and removed.
+  const validPrompt = prompt?.advisory === advisory
+    && typeof prompt.added === 'string' && typeof prompt.expires === 'string'
+    && new Date(prompt.added) <= now && now < new Date(prompt.expires)
+    && new Date(prompt.expires) <= new Date(policy.expires)
+    && typeof prompt.reason === 'string' && prompt.reason.trim().length > 0
+    && typeof prompt.upgradeBlocker === 'string' && prompt.upgradeBlocker.trim().length > 0;
+  if (prompt !== undefined && !validPrompt) failures.push('Invalid or expired promzard exception');
+  if (validPrompt && vulnerabilities.promzard) {
     const path = 'node_modules/npm/node_modules/promzard';
     const consumer = 'node_modules/npm/node_modules/init-package-json';
     const only = (list, value) => list?.length === 1 && list[0] === value;
     const finding = vulnerabilities.promzard;
     const meta = vulnerabilities['init-package-json'];
     const entry = promzardExplanation?.[0];
-    if (prompt.advisory === advisory
-        && typeof prompt.added === 'string' && typeof prompt.expires === 'string'
-        && added <= now && now < expires && expires <= new Date(policy.expires)
-        && prompt.reason?.trim() && prompt.upgradeBlocker?.trim()
-        && only(finding.nodes, path) && finding.via?.length === 1
+    if (only(finding.nodes, path) && finding.via?.length === 1
         && finding.via[0].name === 'promzard'
         && finding.via[0].url === `https://github.com/advisories/${advisory}`
         && promzardExplanation?.length === 1 && entry.name === 'promzard' && entry.dev === true
