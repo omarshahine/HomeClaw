@@ -1,5 +1,5 @@
 New
-- Sensor automations with a threshold: run an automation when a sensor goes above or below a number, or into a range. For example: turn on a lamp when the room gets dark. You can also change the threshold of an existing automation without making it again.
+- Sensor automations with a threshold: run an automation when a sensor is at or above a number, at or below it, or in a range. For example: turn on a lamp when the room gets dark. You can also change the threshold of an existing automation without making it again.
 - Overnight time windows: an automation can be limited to hours that cross midnight, such as 9 PM to 8 AM.
 - Security systems: read the state of an alarm and use it to start an automation or as a condition. HomeClaw cannot arm or disarm the alarm.
 - Thermostats and heater-coolers: more Matter thermostats show named controls, and scenes and automations accept mode names such as heat, cool and auto.
@@ -14,4 +14,4 @@ Improved
 Fixed
 - After a Mac restart, HomeKit can give your homes and accessories new ids. HomeClaw now finds your default home, allowed accessories and webhook triggers again. If it is not sure about a match, it keeps your setting, does not expose the accessory, and tells you in Settings.
 - An empty list of allowed accessories now exposes no accessories. Before, it exposed all of them.
-- If the settings file cannot be read, HomeClaw keeps the file and exposes nothing until you choose again.
+- If the settings file cannot be read, HomeClaw keeps the file and exposes no accessories until you choose again.

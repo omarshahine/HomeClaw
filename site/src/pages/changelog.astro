@@ -16,7 +16,7 @@ import MarkdownPage from '../layouts/MarkdownPage.astro';
   <ul>
     <li>
       <strong>Threshold triggers</strong>: <code>automations create</code> takes <code>--trigger-min</code> and
-      <code>--trigger-max</code>, so an automation runs when a sensor goes above or below a number, or into a range.
+      <code>--trigger-max</code>, so an automation runs when a sensor is at or above a number, at or below it, or in a range.
       <code>automations edit-threshold</code> changes the threshold of an existing automation in place.
     </li>
     <li>
@@ -31,7 +31,7 @@ import MarkdownPage from '../layouts/MarkdownPage.astro';
       automations accept mode names such as <code>heat</code>, <code>cool</code> and <code>auto</code>.
     </li>
     <li>
-      <strong>Scenes</strong>: <code>rename-scene</code> renames a scene in place. Over MCP, <code>homekit_scenes</code>
+      <strong>Scenes</strong>: <code>rename-scene</code> renames a scene in place. Over stdio MCP, <code>homekit_scenes</code>
       with <code>action=update</code> changes some actions and keeps the rest.
     </li>
     <li>
@@ -56,7 +56,7 @@ import MarkdownPage from '../layouts/MarkdownPage.astro';
     </li>
     <li>An empty list of allowed accessories now exposes no accessories. Before, it exposed all of them.</li>
     <li>
-      If the settings file cannot be read, HomeClaw keeps the file and exposes nothing until you choose again.
+      If the settings file cannot be read, HomeClaw keeps the file and exposes no accessories until you choose again.
     </li>
   </ul>
 
