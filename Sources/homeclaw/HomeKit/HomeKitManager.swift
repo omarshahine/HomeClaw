@@ -6051,12 +6051,17 @@ final class HomeKitManager: NSObject, Observable {
             throw ControlError.homeNotFound(selector)
         }
         await waitForReady()
-        let matches = filteredHomes(homeID: selector)
-        guard let home = matches.first else { throw ControlError.homeNotFound(selector) }
-        guard matches.count == 1 else {
+        return try Self.requireUniqueSocketHome(
+            selector, matchingIDs: filteredHomes(homeID: selector).map { $0.uniqueIdentifier.uuidString }
+        )
+    }
+
+    static func requireUniqueSocketHome(_ selector: String, matchingIDs: [String]) throws -> String {
+        guard let id = matchingIDs.first else { throw ControlError.homeNotFound(selector) }
+        guard matchingIDs.count == 1 else {
             throw ControlError.invalidArgument("Home '\(selector)' matches multiple homes. Use a home UUID.")
         }
-        return home.uniqueIdentifier.uuidString
+        return id
     }
 
     private func filteredHomes(homeID: String?) -> [HMHome] {
