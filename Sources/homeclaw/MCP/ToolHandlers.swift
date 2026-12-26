@@ -64,8 +64,13 @@ enum ToolHandlers {
                         guard let value = try await hk.getAccessory(id: id, homeID: string(args, "home_id"), refresh: !noRefresh) else { throw HomeKitManager.ControlError.accessoryNotFound(id) }
                         return try freshAccessory(value, noRefresh: noRefresh)
                     case "get_energy":
-                        guard let id = nonEmptyString(args, "accessory_id") else {
+                        guard let id = string(args, "accessory_id"),
+                              !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                             throw HomeKitManager.ControlError.invalidArgument("accessory_id is required")
+                        }
+                        // Never discard an explicit selector. The default home can have a meter of the same name.
+                        guard args["home"] == nil else {
+                            throw HomeKitManager.ControlError.invalidArgument("Use home_id instead of home")
                         }
                         guard !bool(args, "no_refresh") else {
                             throw HomeKitManager.ControlError.invalidArgument("get_energy requires a live read")

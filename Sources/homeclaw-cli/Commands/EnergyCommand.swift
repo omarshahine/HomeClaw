@@ -30,19 +30,23 @@ struct Energy: ParsableCommand {
         var args = ["id": accessory]
         args["home_id"] = home
         let outputJSON = shouldOutputJSON(json)
+        var meter: [String: String]?
         while true {
             let response = try send(args)
             guard response.success else { throw CommandFailure(response.error ?? "Energy read failed") }
             guard let snapshot = response.data?.value as? [String: Any] else {
                 throw CommandFailure("Invalid energy response")
             }
-            try emit(Self.format(snapshot, json: outputJSON))
-            guard let watch else { return }
-            // A rename or change of default home must not switch meters mid-stream.
+            let line = try Self.format(snapshot, json: outputJSON)
+            guard let watch else { return try emit(line) }
+            // A rename, a removal or a change of default home must not switch meters mid-stream.
             guard let id = snapshot["id"] as? String, let homeID = snapshot["home_id"] as? String else {
                 throw CommandFailure("Missing meter identity")
             }
             args = ["id": id, "home_id": homeID]
+            guard meter == nil || meter == args else { throw CommandFailure("A different meter answered") }
+            meter = args
+            try emit(line)
             sleep(TimeInterval(watch))
         }
     }

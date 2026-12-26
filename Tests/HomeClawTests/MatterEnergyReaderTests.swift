@@ -210,6 +210,75 @@ final class MatterEnergyReaderTests: XCTestCase {
         }
     }
 
+    func testEveryTransportRefusesTheSameEnergyInput() async throws {
+        // Socket arguments (nil if the input has another meaning there) and MCP arguments.
+        let refused: [(String, String?, String)] = [
+            ("no accessory", #"{}"#, #"{}"#),
+            ("empty accessory", #"{"id":""}"#, #"{"accessory_id":""}"#),
+            ("blank accessory", #"{"id":" "}"#, #"{"accessory_id":" "}"#),
+            ("accessory type", #"{"id":1}"#, #"{"accessory_id":1}"#),
+            ("blank home", #"{"id":"Plug","home_id":" "}"#, #"{"accessory_id":"Plug","home_id":" "}"#),
+            ("home type", #"{"id":"Plug","home_id":1}"#, #"{"accessory_id":"Plug","home_id":1}"#),
+            ("ambiguous home", #"{"id":"Plug","home_id":"Cabin"}"#, #"{"accessory_id":"Plug","home_id":"Cabin"}"#),
+            // The socket resolves "home" as an alias. MCP has only home_id.
+            ("home key", nil, #"{"accessory_id":"Plug","home":"Main"}"#),
+            ("both home keys", nil, #"{"accessory_id":"Plug","home":"Main","home_id":"Main"}"#),
+            ("no live read", #"{"id":"Plug","no_refresh":true}"#, #"{"accessory_id":"Plug","no_refresh":true}"#),
+            ("no_refresh type", #"{"id":"Plug","no_refresh":"x"}"#, #"{"accessory_id":"Plug","no_refresh":"x"}"#),
+            ("socket refresh off", #"{"id":"Plug","refresh":"false"}"#, #"{"accessory_id":"Plug","no_refresh":true}"#),
+            ("dry_run type", #"{"id":"Plug","dry_run":"x"}"#, #"{"accessory_id":"Plug","dry_run":"x"}"#),
+        ]
+        for (label, socket, mcp) in refused {
+            for (transport, answer, homes) in try await energyAnswers(socket: socket, mcp: mcp) {
+                XCTAssertNotNil(answer["error"], "\(transport): \(label)")
+                XCTAssertEqual(homes, [], "\(transport): \(label) must not start a read")
+            }
+        }
+        let accepted: [(String, String, String, String?)] = [
+            ("default home", #"{"id":"Plug"}"#, #"{"accessory_id":"Plug"}"#, nil),
+            ("named home", #"{"id":"Plug","home":"Main"}"#, #"{"accessory_id":"Plug","home_id":"Main"}"#, "MAIN-ID"),
+            ("live read", #"{"id":"Plug","no_refresh":false,"dry_run":true}"#,
+             #"{"accessory_id":"Plug","no_refresh":false,"dry_run":true}"#, nil),
+        ]
+        for (label, socket, mcp, home) in accepted {
+            for (transport, answer, homes) in try await energyAnswers(socket: socket, mcp: mcp) {
+                XCTAssertNil(answer["error"], "\(transport): \(label)")
+                XCTAssertEqual(homes, [home], "\(transport): \(label)")
+            }
+        }
+        for (transport, answer, _) in try await energyAnswers(
+            socket: #"{"id":"Broken"}"#, mcp: #"{"accessory_id":"Broken"}"#) {
+            XCTAssertEqual(answer["error"] as? String, "No power", transport)
+        }
+    }
+
+    /// Send one request over each transport, each with its own meter.
+    private func energyAnswers(socket: String?, mcp: String) async throws -> [(String, [String: Any], [String?])] {
+        func object(_ data: Data) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+        func overSocket(_ command: String, _ args: [String: Any], _ meter: FakeMeter) async throws -> [String: Any] {
+            let request = try JSONSerialization.data(withJSONObject: ["command": command, "args": args])
+            return try object(Data(await SocketServer.shared.processRequest(
+                request, registry: EnergyRegistry(meter: meter), homeRouting: meter, energy: meter).utf8))
+        }
+        var arguments = try object(Data(mcp.utf8))
+        arguments["action"] = "get_energy"
+        var answers: [(String, [String: Any], [String?])] = []
+        if let socket {
+            let meter = FakeMeter()
+            answers.append(("socket", try await overSocket("get_energy", object(Data(socket.utf8)), meter), meter.homes))
+        }
+        let stdio = FakeMeter(), http = FakeMeter()
+        let relayed = try await overSocket("mcp_call", ["name": "homekit_accessories", "arguments": arguments], stdio)
+        answers.append(("stdio", relayed, stdio.homes))
+        let data = await ToolHandlers.call(
+            name: "homekit_accessories", arguments: try JSONSerialization.data(withJSONObject: arguments),
+            energy: http, isHTTP: true)
+        answers.append(("http", try object(data), http.homes))
+        return answers
+    }
+
     func testEnergyRequiresLiveTargetInBothTransports() async throws {
         for http in [false, true] {
             for (args, message) in [
@@ -225,7 +294,7 @@ final class MatterEnergyReaderTests: XCTestCase {
 }
 
 @MainActor
-private final class FakeMeter: MCPEnergyReading {
+private final class FakeMeter: MCPEnergyReading, SocketHomeRouting {
     private(set) var homes: [String?] = []
 
     func resolveSocketHome(_ selector: String) async throws -> String {
@@ -235,6 +304,18 @@ private final class FakeMeter: MCPEnergyReading {
 
     func getEnergy(id: String, homeID: String?) async throws -> [String: Any] {
         homes.append(homeID)
+        if id == "Broken" { throw MatterEnergyReader.ReadError(message: "No power") }
         return ["id": id]
+    }
+
+    func triggerScene(id: String, homeID: String?, fromMenu: Bool) async throws -> [String: Any] { [:] }
+    func deleteScene(name: String, homeName: String?, dryRun: Bool) async throws -> [String: Any] { [:] }
+}
+
+private struct EnergyRegistry: MCPToolRegistry {
+    let meter: FakeMeter
+    var toolsJSON: Data { ToolHandlers.allToolsJSON }
+    func call(name: String, arguments: Data) async -> Data {
+        await ToolHandlers.call(name: name, arguments: arguments, energy: meter)
     }
 }

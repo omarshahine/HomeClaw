@@ -79,6 +79,35 @@ struct ReadCommandParsingTests {
         #expect(sleeps == [5])
     }
 
+    @Test func energyWatchStopsBeforeItShowsAnotherMeter() throws {
+        func response(_ ids: String) throws -> SocketClient.CLIResponse {
+            try JSONDecoder().decode(SocketClient.CLIResponse.self, from: Data((#"{"success":true,"data":{\#(ids)"#
+                + #""name":"Desk Plug","observed_at":"2026-10-01T12:00:00.000Z","#
+                + #""endpoints":[{"endpoint":1,"active_power_w":5}]}}"#).utf8))
+        }
+        let first = #""id":"METER-1","home_id":"HOME-1","#
+        for (other, message) in [
+            (#""id":"METER-2","home_id":"HOME-1","#, "A different meter answered"),
+            (#""id":"METER-1","home_id":"HOME-2","#, "A different meter answered"),
+            (#""home_id":"HOME-1","#, "Missing meter identity"),
+        ] {
+            var responses = try [response(first), response(first), response(other)]
+            var lines = 0
+            do {
+                try Energy.parse(["Desk Plug", "--watch", "5"]).run(
+                    send: { _ in
+                        guard !responses.isEmpty else { throw CommandFailure("Polled after a change") }
+                        return responses.removeFirst()
+                    },
+                    emit: { _ in lines += 1 }, sleep: { _ in })
+                Issue.record("Another meter must end the watch")
+            } catch let error as CommandFailure {
+                #expect(error.message == message)
+            }
+            #expect(lines == 2)
+        }
+    }
+
     @Test("list takes optional --room and --category filters")
     func list() throws {
         let cmd = try List.parse(["--room", "Kitchen", "--category", "lightbulb", "--json"])
