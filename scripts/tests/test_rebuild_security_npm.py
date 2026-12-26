@@ -27,8 +27,9 @@ def tarball(files):
 
 
 class RemovedPackageTests(unittest.TestCase):
-    def rebuild(self, consumer=None, field="dependencies"):
-        """Rebuild with `consumer` (a bundled package) declaring cssesc."""
+    def rebuild(self, consumer=None, needs=None):
+        """Rebuild with the fields `needs` in the manifest of `consumer`."""
+        needs = needs or {"dependencies": {"cssesc": "^3.0.0"}}
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -37,7 +38,6 @@ class RemovedPackageTests(unittest.TestCase):
         script = root / "scripts/rebuild-security-npm.py"
         shutil.copy(ROOT / "scripts/rebuild-security-npm.py", script)
         sources = json.loads((ROOT / "vendor/npm-security-sources.json").read_text())
-        needs = {field: {"cssesc": "^3.0.0"}}
         downloads = {}
         for source in sources:
             name = source["name"]
@@ -64,9 +64,28 @@ class RemovedPackageTests(unittest.TestCase):
         self.assertFalse([name for name in names if "cssesc" in name])
 
     def test_rejects_a_replacement_package_that_needs_cssesc(self):
-        for field in ("dependencies", "optionalDependencies", "peerDependencies"):
-            with self.subTest(field), self.assertRaisesRegex(ValueError, "still has a consumer: node_modules/postcss-selector-parser/"):
-                self.rebuild("postcss-selector-parser", field)
+        dependencies = ("dependencies", "optionalDependencies", "peerDependencies")
+        bundles = ("bundleDependencies", "bundledDependencies")
+        cases = [{field: {"cssesc": "^3.0.0"}} for field in dependencies + bundles]
+        cases += [{field: ["other", "cssesc"]} for field in dependencies + bundles]
+        cases += [{field: value} for field in dependencies for value in (["cssesc@^3.0.0"], "other@1, cssesc@^3.0.0")]
+        cases += [{field: True, "dependencies": {"cssesc": "^3.0.0"}} for field in bundles]
+        for needs in cases:
+            with self.subTest(needs), self.assertRaisesRegex(ValueError, "still has a consumer: node_modules/postcss-selector-parser/"):
+                self.rebuild("postcss-selector-parser", needs)
+
+    def test_accepts_forms_that_do_not_need_cssesc(self):
+        cases = [{field: value} for field in ("bundleDependencies", "bundledDependencies") for value in (False, True, None, [], ["other"])]
+        cases += [{"dependencies": value} for value in (None, "", ["@scope/cssesc@1", "cssesc-other@1"], "@scope/cssesc@1 cssesc-other")]
+        cases += [{"devDependencies": {"cssesc": "^3.0.0"}}]
+        for needs in cases:
+            with self.subTest(needs):
+                self.rebuild("postcss-selector-parser", needs)
+
+    def test_rejects_a_form_that_npm_does_not_allow(self):
+        for needs in ({"dependencies": True}, {"bundleDependencies": 1}, {"bundleDependencies": [{}]}):
+            with self.subTest(needs), self.assertRaisesRegex(ValueError, "^Unsupported "):
+                self.rebuild("postcss-selector-parser", needs)
 
     def test_rejects_an_original_bundled_package_that_needs_cssesc(self):
         with self.assertRaisesRegex(ValueError, "still has a consumer: node_modules/other/"):

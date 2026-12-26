@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import posixpath
+import re
 import shutil
 import tarfile
 import tempfile
@@ -74,6 +75,27 @@ def snapshot(directory):
     return result
 
 
+def declared_dependencies(manifest):
+    """Names of all packages a manifest needs once installed, in every form npm reads.
+
+    Mirrors npm's @npmcli/package-json normalizer: an object keyed by name, an
+    array of specs or a string of specs; for bundles also a boolean, under two
+    spellings. devDependencies are left out: npm ignores them once installed.
+    """
+    names = set()
+    for field in ("dependencies", "optionalDependencies", "peerDependencies", "bundleDependencies", "bundledDependencies"):
+        value = manifest.get(field)
+        if value is None or (isinstance(value, bool) and field.startswith("bundle")):
+            continue  # true bundles "dependencies", which are already included
+        if isinstance(value, str):
+            value = re.split(r"[\s,]+", value.strip())
+        if not isinstance(value, (dict, list)) or not all(isinstance(item, str) for item in value):
+            raise ValueError("Unsupported " + field + " in " + str(manifest.get("name")))
+        # Drop a version from a spec, but keep the leading @ of a scope.
+        names.update(value if isinstance(value, dict) else (re.split(r"(?<!^)[@\s><=]", item.strip())[0] for item in value))
+    return names
+
+
 packages = {}
 for source in SOURCES:
     url = source["tarball"]
@@ -109,7 +131,7 @@ for path in sorted(package.rglob("package.json")):
     relative = path.relative_to(package).as_posix()
     manifest = json.loads(path.read_text())
     # Check the replacement packages too: a later pin may need the package again.
-    if any(name in manifest.get(field, {}) for name in REMOVED for field in ("dependencies", "optionalDependencies", "peerDependencies", "bundleDependencies")):
+    if declared_dependencies(manifest).intersection(REMOVED):
         raise ValueError("Removed package still has a consumer: " + relative)
     # Keep every upstream replacement package byte-for-byte identical.
     if any(relative.startswith("node_modules/" + name + "/") for name in PATCHES):
