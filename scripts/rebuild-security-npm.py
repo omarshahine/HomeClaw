@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import posixpath
+import re
 import shutil
 import tarfile
 import tempfile
@@ -23,18 +24,21 @@ CHECK = parser.parse_args().check
 
 ROOT = Path(__file__).resolve().parent.parent
 VENDOR = ROOT / "vendor"
-VERSION = "12.2.3+security.20261206"
-ARCHIVE = "npm-12.2.3-security.20261206.tgz"
+VERSION = "12.2.3+security.20261226"
+ARCHIVE = "npm-12.2.3-security.20261226.tgz"
 SOURCES = json.loads((VENDOR / "npm-security-sources.json").read_text())
 EXPECTED = {
     "npm": "12.2.3",
     "tar": "7.5.24", "glob": "14.0.6", "minimatch": "11.0.10", "path-scurry": "3.0.0",
-    "@isaacs/nonrecursive-glob-match": "1.1.0",
+    "@isaacs/nonrecursive-glob-match": "1.1.0", "postcss-selector-parser": "7.2.1",
 }
 PATCHES = {name: version for name, version in EXPECTED.items() if name != "npm"}
 # npm bundles its dependencies, so root overrides cannot replace these files.
 # Update the bundled consumers' declared ranges as well as the package bytes.
 RANGES = {"tar": "^7.5.24", "glob": "^14.0.6", "minimatch": "^11.0.10", "path-scurry": "^3.0.0"}
+# postcss-selector-parser 7.1.8 and later no longer use cssesc. Left behind, it
+# is an extraneous package and fails `npm ls --all`.
+REMOVED = ("cssesc",)
 if len(SOURCES) != len(EXPECTED) or {s["name"]: s["version"] for s in SOURCES} != EXPECTED:
     raise ValueError("Unexpected source package set")
 WORK = Path(tempfile.mkdtemp(prefix="npm-security-bundle-"))
@@ -71,6 +75,27 @@ def snapshot(directory):
     return result
 
 
+def declared_dependencies(manifest):
+    """Names of all packages a manifest needs once installed, in every form npm reads.
+
+    Mirrors npm's @npmcli/package-json normalizer: an object keyed by name, an
+    array of specs or a string of specs; for bundles also a boolean, under two
+    spellings. devDependencies are left out: npm ignores them once installed.
+    """
+    names = set()
+    for field in ("dependencies", "optionalDependencies", "peerDependencies", "bundleDependencies", "bundledDependencies"):
+        value = manifest.get(field)
+        if value is None or (isinstance(value, bool) and field.startswith("bundle")):
+            continue  # true bundles "dependencies", which are already included
+        if isinstance(value, str):
+            value = re.split(r"[\s,]+", value.strip())
+        if not isinstance(value, (dict, list)) or not all(isinstance(item, str) for item in value):
+            raise ValueError("Unsupported " + field + " in " + str(manifest.get("name")))
+        # Drop a version from a spec, but keep the leading @ of a scope.
+        names.update(value if isinstance(value, dict) else (re.split(r"(?<!^)[@\s><=]", item.strip())[0] for item in value))
+    return names
+
+
 packages = {}
 for source in SOURCES:
     url = source["tarball"]
@@ -98,13 +123,19 @@ for name in PATCHES:
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(packages[name], target, symlinks=True)
 
+for name in REMOVED:
+    (package / "node_modules" / name).rename(WORK / ("removed-" + name))
+
 changed_manifests = {}
 for path in sorted(package.rglob("package.json")):
     relative = path.relative_to(package).as_posix()
+    manifest = json.loads(path.read_text())
+    # Check the replacement packages too: a later pin may need the package again.
+    if declared_dependencies(manifest).intersection(REMOVED):
+        raise ValueError("Removed package still has a consumer: " + relative)
     # Keep every upstream replacement package byte-for-byte identical.
     if any(relative.startswith("node_modules/" + name + "/") for name in PATCHES):
         continue
-    manifest = json.loads(path.read_text())
     updates = {}
     for name, version_range in RANGES.items():
         if name in manifest.get("dependencies", {}):
@@ -120,7 +151,7 @@ for path in sorted(package.rglob("package.json")):
 after = snapshot(package)
 changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
 allowed_manifests = {"package.json", *changed_manifests}
-if any(k not in allowed_manifests and not any(k.startswith("node_modules/" + name + "/") for name in PATCHES) for k in changed):
+if any(k not in allowed_manifests and not any(k.startswith("node_modules/" + name + "/") for name in (*PATCHES, *REMOVED)) and k not in {"node_modules/" + name for name in REMOVED} for k in changed):
     raise ValueError("Unexpected file changes outside patched bundles and dependency manifests")
 
 if CHECK:

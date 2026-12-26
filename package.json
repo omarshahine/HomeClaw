@@ -14,11 +14,15 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.0",
-    "npm": "file:vendor/npm-12.2.3-security.20261206.tgz",
+    "npm": "file:vendor/npm-12.2.3-security.20261226.tgz",
     "yaml": "2.9.1"
   },
   "overrides": {
     "undici": "8.12.3",
+    "domutils": "4.1.2",
+    "linkedom": {
+      "htmlparser2": "12.0.0"
+    },
     "openclaw": {
       "npm": "$npm",
       "semver": "7.8.6",

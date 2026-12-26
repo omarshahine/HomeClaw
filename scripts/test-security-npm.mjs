@@ -15,11 +15,11 @@ const npmRoot = dirname(npmManifest);
 const semver = npmRequire('semver');
 
 test('installed security bundle contains the pinned upstream fixes', () => {
-  assert.equal(npmRequire('./package.json').version, '12.2.3+security.20261206');
+  assert.equal(npmRequire('./package.json').version, '12.2.3+security.20261226');
   for (const [name, version] of Object.entries({
     'ip-address': '10.7.5', undici: '6.29.1', glob: '14.0.6',
     tar: '7.5.24', minimatch: '11.0.10', 'path-scurry': '3.0.0',
-    '@isaacs/nonrecursive-glob-match': '1.1.0',
+    '@isaacs/nonrecursive-glob-match': '1.1.0', 'postcss-selector-parser': '7.2.1',
   })) {
     assert.equal(npmRequire(`${name}/package.json`).version, version, name);
   }
@@ -38,7 +38,7 @@ test('bundled npm consumers resolve compatible patched dependency ranges', () =>
       if (fs.existsSync(manifestPath)) {
         const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
         const fromPackage = createRequire(manifestPath);
-        for (const name of ['tar', 'glob', 'minimatch', 'path-scurry', '@isaacs/nonrecursive-glob-match']) {
+        for (const name of ['tar', 'glob', 'minimatch', 'path-scurry', '@isaacs/nonrecursive-glob-match', 'postcss-selector-parser']) {
           const range = manifest.dependencies?.[name];
           if (!range) continue;
           const version = fromPackage(`${name}/package.json`).version;
@@ -140,6 +140,24 @@ test('installed OpenClaw expands wildcard environment-file paths with minimatch 
   const matches = await expand(join(root, '*.env'));
   assert.deepEqual(Array.from(matches).sort(), ['first.env', 'second.env'].map(name => join(root, name)));
   assert.deepEqual(Array.from(await expand(join(root, 'missing*.env'))), []);
+});
+
+test('OpenClaw linkedom parses HTML and XML with the fixed htmlparser2 and domutils', async () => {
+  const fromOpenClaw = createRequire(new URL('../node_modules/openclaw/package.json', import.meta.url));
+  const fromLinkedom = createRequire(fromOpenClaw.resolve('linkedom'));
+  const version = (from, name) => {
+    const [, root] = from.resolve(name).match(new RegExp(`^(.*node_modules[\\\\/]${name})[\\\\/]`));
+    return JSON.parse(fs.readFileSync(join(root, 'package.json'), 'utf8')).version;
+  };
+  assert.equal(version(fromLinkedom, 'htmlparser2'), '12.0.0');
+  assert.equal(version(createRequire(fromLinkedom.resolve('htmlparser2')), 'domutils'), '4.1.2');
+  assert.equal(version(createRequire(fromLinkedom.resolve('css-select')), 'domutils'), '4.1.2');
+  const { parseHTML, DOMParser } = await import(pathToFileURL(fromOpenClaw.resolve('linkedom')));
+  const { document } = parseHTML('<!doctype html><body><ul><li class="a">One &amp; two<li class="b">Three</ul><script>1 < 2</script></body>');
+  assert.deepEqual(Array.from(document.querySelectorAll('ul > li'), item => item.textContent), ['One & two', 'Three']);
+  assert.equal(document.querySelector('script').textContent, '1 < 2');
+  const xml = new DOMParser().parseFromString('<Feed><Item id="1"><![CDATA[a < b]]></Item></Feed>', 'text/xml');
+  assert.equal(xml.querySelector('Item[id="1"]').textContent, 'a < b');
 });
 
 test('OpenClaw compatibility patch is idempotent and rejects upstream drift', t => {
