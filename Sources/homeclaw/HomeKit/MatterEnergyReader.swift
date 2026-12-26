@@ -179,6 +179,7 @@ enum MatterEnergyReader {
 }
 
 extension MatterEnergyReader.Target {
+    @MainActor
     init(_ accessory: HMAccessory) {
         self.init(id: accessory.uniqueIdentifier, node: accessory.matterNodeID, isBridged: accessory.isBridged,
                   category: accessory.category.categoryType,
