@@ -41,7 +41,9 @@ jobs:
           node-version: 24
 
       - name: Verify patched npm archive against pinned official sources
-        run: python3 scripts/rebuild-security-npm.py --check
+        run: |
+          python3 -m unittest scripts.tests.test_rebuild_security_npm -v
+          python3 scripts/rebuild-security-npm.py --check
 
       - name: Install dependencies
         run: npm install
