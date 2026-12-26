@@ -9,6 +9,7 @@ struct HomeKitCLI: ParsableCommand {
             MCPCommand.self,
             List.self,
             Get.self,
+            Energy.self,
             GetLockState.self,
             Set.self,
             Scenes.self,

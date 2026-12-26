@@ -20,6 +20,7 @@ const path = mode === '--swiftpm'
   ? `/tmp/homeclaw-mcp-${process.getuid()}-${id}.sock`
   : join(homedir(), 'Library/Group Containers/group.com.shahine.homeclaw', `mcp-${id}.sock`);
 const status = { ready: true, homes: 0, accessories: 0 };
+const energy = { observed_at: '2026-10-01T12:00:00.000Z', endpoints: [{ endpoint: 1, on: true, active_power_w: 0 }] };
 const requests = [];
 const timeout = { timeout: 5000 };
 const listener = createServer(socket => {
@@ -30,7 +31,9 @@ const listener = createServer(socket => {
     if (!input.endsWith('\n')) return;
     const message = JSON.parse(input);
     requests.push(message);
-    socket.end(JSON.stringify({ success: true, data: message.command === 'mcp_tools' ? tools : status }) + '\n');
+    const data = message.command === 'mcp_tools' ? tools
+      : message.args?.arguments?.action === 'get_energy' ? energy : status;
+    socket.end(JSON.stringify({ success: true, data }) + '\n');
   });
 });
 // Before the synthetic listener exists the CLI must serve the full local schema.
@@ -57,6 +60,13 @@ try {
     { command: 'mcp_call', args: { name: 'homekit_status', arguments: {} } },
   ]);
   console.log(`Passed tools/list (${tools.length} descriptors) and tools/call (homekit_status)`);
+
+  const readEnergy = { name: 'homekit_accessories', arguments: { action: 'get_energy', accessory_id: 'Desk Plug' } };
+  const reading = await client.callTool(readEnergy, undefined, timeout);
+  assert(!reading.isError);
+  assert.deepEqual(requests.at(-1), { command: 'mcp_call', args: readEnergy });
+  assert.deepEqual(JSON.parse(reading.content[0].text), energy);
+  console.log('Passed get_energy relay with an on plug drawing zero watts');
 
   const deleteAutomation = dryRun => ({
     name: 'homekit_automations',

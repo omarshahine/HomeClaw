@@ -680,6 +680,27 @@ final class HomeKitManager: NSObject, Observable {
         return detail
     }
 
+    /// Read the requested meter independently of the HomeKit characteristic sweep.
+    func getEnergy(id: String, homeID: String?) async throws -> [String: Any] {
+        await waitForReady()
+        guard !Self.isDemoMode else {
+            throw ControlError.invalidArgument("Live energy readings are unavailable in demo mode")
+        }
+        guard let accessory = try findAccessory(id: id, homeID: homeID), isAccessoryAllowed(accessory),
+              let home = findHome(for: accessory) else { throw ControlError.accessoryNotFound(id) }
+        guard accessory.isReachable else { throw ControlError.accessoryUnreachable(id) }
+        var snapshot = try await MatterEnergyReader.read(home: home, accessory: accessory) {
+            homes.first { $0.uniqueIdentifier == home.uniqueIdentifier }
+        }
+        // Recheck visibility after the asynchronous device read.
+        guard isAccessoryAllowed(accessory), findHome(for: accessory)?.uniqueIdentifier == home.uniqueIdentifier
+        else { throw ControlError.accessoryNotFound(id) }
+        snapshot["id"] = accessory.uniqueIdentifier.uuidString
+        snapshot["name"] = accessory.name
+        snapshot["home_id"] = home.uniqueIdentifier.uuidString
+        return snapshot
+    }
+
     /// Read only the bolt state of an explicitly identified, exposed lock.
     func getLockState(id: String, homeID: String, serviceID: String) async throws -> [String: Any]? {
         await waitForReady()

@@ -200,7 +200,7 @@ The stdio MCP server in `homeclaw-cli mcp` relays requests to HomeClaw over its 
 | Tool | Description |
 |------|-------------|
 | `homekit_status` | Check bridge connectivity and accessory count |
-| `homekit_accessories` | List, get details, search, or control accessories |
+| `homekit_accessories` | List, get details, read Matter power, search, or control accessories |
 | `homekit_rooms` | List rooms and their accessories |
 | `homekit_scenes` | List, inspect, trigger, or update scenes |
 | `homekit_device_map` | LLM-optimized device map with semantic types and aliases |
@@ -269,6 +269,8 @@ homeclaw-cli set "TV" active 0 --service-type 000000D8-0000-1000-8000-0026BB7652
 # Get detailed device info
 homeclaw-cli get "Kitchen Light" --json
 homeclaw-cli get "Kitchen Light" --home "Cabin"
+homeclaw-cli energy "Desk Plug" --watch 5
+homeclaw-cli energy "Desk Plug" --home "Cabin" --json
 
 # Search (optionally scoped to one home)
 homeclaw-cli search "bedroom" --category lightbulb
@@ -522,6 +524,33 @@ live-read: their rows and existing values remain, labeled
 for static and last-known values only, including on vendor-only devices.
 Write verification timing is unchanged.
 Single-channel accessory summaries retain their existing compact shape.
+
+### Live Matter power
+
+Use `homeclaw-cli energy "Desk Plug"` to read a standalone Matter meter through
+Apple Home. A plug can stay on while a heater's thermostat switches the heating
+element off. Compare `on` with `active_power_w` to see the difference.
+
+`--watch 5` waits five seconds after each reading. Use `--json` for one JSON
+object per line. Stop with Ctrl-C. A failed power read ends the command with a
+nonzero exit status. Polling faster than the meter updates can repeat a value.
+
+The socket command is `get_energy` with `id` and optional `home_id`. For stdio
+and HTTP MCP, call `homekit_accessories` with
+`{"action":"get_energy","accessory_id":"Desk Plug"}` and optional `home_id`.
+Use an accessory UUID if the name is ambiguous.
+
+`observed_at` records when HomeClaw received the power report. Each row in
+`endpoints` identifies a Matter `endpoint`. The plug's switch and meter may
+use different endpoints. Optional fields include `on`, `voltage_v`,
+`active_current_a` and `cumulative_energy_kwh` (imported energy). HomeClaw
+omits unavailable fields and reports read errors in `warnings`. At least one
+endpoint must supply active power. A measured zero is valid.
+
+The read has a six-second timeout after HomeKit is ready. It uses the existing
+Apple Home pairing and accessory filter. It skips bridges and shared nodes to
+avoid including readings from other accessories. It runs independently of
+`get` and has no last-known mode.
 
 ### Targeted lock-state observation
 

@@ -101,6 +101,7 @@ targets:
       - target: homeclaw-cli
         embed: false
       - sdk: HomeKit.framework
+      - sdk: Matter.framework
       - package: swift-nio
         product: NIOCore
       - package: swift-nio

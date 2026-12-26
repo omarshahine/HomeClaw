@@ -1,4 +1,5 @@
 import ArgumentParser
+import Foundation
 import Testing
 @testable import homeclaw_cli
 
@@ -18,6 +19,95 @@ import Testing
 
 @Suite("list / get / search / status parsing")
 struct ReadCommandParsingTests {
+    @Test func energy() throws {
+        let cmd = try Energy.parse(["Desk Plug", "--home", "Cabin", "--watch", "5", "--json"])
+        #expect(cmd.accessory == "Desk Plug")
+        #expect(cmd.home == "Cabin")
+        #expect(cmd.watch == 5)
+        #expect(cmd.json)
+        #expect(try Energy.parse(["Plug"]).watch == nil)
+        #expect(throws: Error.self) { try Energy.parse(["Plug", "--watch", "0"]) }
+        #expect(throws: Error.self) { try Energy.parse([" "]) }
+        #expect(throws: Error.self) { try Energy.parse([]) }
+    }
+
+    @Test func energyShowsRelayAndWattsSeparately() throws {
+        var snapshot: [String: Any] = ["name": "Plug", "observed_at": "2026-10-01T12:00:00.000Z"]
+        snapshot["endpoints"] = [["endpoint": 1, "on": true, "active_power_w": 0, "voltage_v": 119.5]]
+        let text = try Energy.format(snapshot)
+        #expect(text.contains("Endpoint 1: On  0 W  119.5 V"))
+        #expect(!text.contains("kWh"))
+        let line = try Energy.format(snapshot, json: true)
+        #expect(!line.contains("\n"))
+        #expect(line.contains(#""active_power_w":0"#))
+        #expect(line.contains(#""on":true"#))
+        snapshot["endpoints"] = [["endpoint": 1, "on": true]]
+        #expect(throws: CommandFailure.self) { try Energy.format(snapshot) }
+        #expect(throws: CommandFailure.self) { try Energy.format(snapshot, json: true) }
+    }
+
+    @Test func energyWatchStaysOnTheFirstMeterAndStopsOnFailure() throws {
+        func response(_ json: String) throws -> SocketClient.CLIResponse {
+            try JSONDecoder().decode(SocketClient.CLIResponse.self, from: Data(json.utf8))
+        }
+        let meter = "11111111-1111-1111-1111-111111111111"
+        let home = "22222222-2222-2222-2222-222222222222"
+        var responses = try [
+            response(#"{"success":true,"data":{"id":"\#(meter)","home_id":"\#(home)","name":"Desk Plug","#
+                + #""observed_at":"2026-10-01T12:00:00.000Z","endpoints":[{"endpoint":1,"active_power_w":5}]}}"#),
+            response(#"{"success":false,"error":"Meter offline"}"#),
+        ]
+        var requests: [[String: String]] = []
+        var lines: [String] = []
+        var sleeps: [TimeInterval] = []
+        let cmd = try Energy.parse(["Desk Plug", "--home", "Cabin", "--watch", "5", "--json"])
+        do {
+            try cmd.run(
+                send: { args in
+                    requests.append(args)
+                    guard !responses.isEmpty else { throw CommandFailure("Polled after a failure") }
+                    return responses.removeFirst()
+                },
+                emit: { lines.append($0) },
+                sleep: { sleeps.append($0) })
+            Issue.record("A failed read must end the watch")
+        } catch let error as CommandFailure {
+            #expect(error.message == "Meter offline")
+        }
+        #expect(requests == [["id": "Desk Plug", "home_id": "Cabin"], ["id": meter, "home_id": home]])
+        #expect(lines.count == 1)
+        #expect(sleeps == [5])
+    }
+
+    @Test func energyWatchStopsBeforeItShowsAnotherMeter() throws {
+        func response(_ ids: String) throws -> SocketClient.CLIResponse {
+            try JSONDecoder().decode(SocketClient.CLIResponse.self, from: Data((#"{"success":true,"data":{\#(ids)"#
+                + #""name":"Desk Plug","observed_at":"2026-10-01T12:00:00.000Z","#
+                + #""endpoints":[{"endpoint":1,"active_power_w":5}]}}"#).utf8))
+        }
+        let first = #""id":"METER-1","home_id":"HOME-1","#
+        for (other, message) in [
+            (#""id":"METER-2","home_id":"HOME-1","#, "A different meter answered"),
+            (#""id":"METER-1","home_id":"HOME-2","#, "A different meter answered"),
+            (#""home_id":"HOME-1","#, "Missing meter identity"),
+        ] {
+            var responses = try [response(first), response(first), response(other)]
+            var lines = 0
+            do {
+                try Energy.parse(["Desk Plug", "--watch", "5"]).run(
+                    send: { _ in
+                        guard !responses.isEmpty else { throw CommandFailure("Polled after a change") }
+                        return responses.removeFirst()
+                    },
+                    emit: { _ in lines += 1 }, sleep: { _ in })
+                Issue.record("Another meter must end the watch")
+            } catch let error as CommandFailure {
+                #expect(error.message == message)
+            }
+            #expect(lines == 2)
+        }
+    }
+
     @Test("list takes optional --room and --category filters")
     func list() throws {
         let cmd = try List.parse(["--room", "Kitchen", "--category", "lightbulb", "--json"])
