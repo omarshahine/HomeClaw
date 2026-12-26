@@ -35,7 +35,7 @@ final class SocketServer: @unchecked Sendable {
     private static let dryRunSafeCommands: Set<String> = [
         // Reads retain their existing behavior when sent a dry_run flag.
         "mcp_tools", "status", "list_homes", "list_accessories", "list_all_accessories",
-        "get_lock_state", "get_accessory", "list_rooms", "list_scenes", "get_scene",
+        "get_energy", "get_lock_state", "get_accessory", "list_rooms", "list_scenes", "get_scene",
         "device_map", "search", "get_config", "events", "event_log_stats",
         "list_triggers", "list_groups", "list_automations", "get_automation", "webhook_log",
         "webhook_log_stats",
@@ -897,6 +897,12 @@ final class SocketServer: @unchecked Sendable {
 
             case "list_all_accessories":
                 result = await hk.listAllAccessories()
+
+            case "get_energy":
+                guard let id = args["id"] as? String, !id.isEmpty else {
+                    return encodeResponse(success: false, error: "Missing 'id' argument")
+                }
+                result = try await hk.getEnergy(id: id, homeID: args["home_id"] as? String)
 
             case "get_lock_state":
                 guard let id = args["id"] as? String,

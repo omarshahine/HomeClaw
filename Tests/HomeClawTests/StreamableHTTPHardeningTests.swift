@@ -172,12 +172,15 @@ final class StreamableHTTPHardeningTests: XCTestCase {
             XCTAssertEqual((response["error"] as? [String: Any])?["code"] as? Int, -32602, "\(arguments)")
         }
         // Allowed actions, and the default (no action) still work.
-        for arguments: [String: Any] in [[:], ["action": "list"], ["action": "search", "query": "lamp"], ["action": "get", "accessory_id": "x"]] {
+        for arguments: [String: Any] in [
+            [:], ["action": "list"], ["action": "search", "query": "lamp"],
+            ["action": "get", "accessory_id": "x"], ["action": "get_energy", "accessory_id": "x"],
+        ] {
             let response = try await Self.call(server, headers: headers, "homekit_accessories", arguments)
             XCTAssertNil(response["error"], "\(arguments)")
         }
         let names = await registry.callNames
-        XCTAssertEqual(names, Array(repeating: "homekit_accessories", count: 4))
+        XCTAssertEqual(names, Array(repeating: "homekit_accessories", count: 5))
     }
 
     func testToolWithoutActionRuleRejectsActionArgument() async throws {

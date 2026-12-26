@@ -9,7 +9,7 @@ enum MCPToolDescriptors {
         case "homekit_status", "homekit_rooms", "homekit_device_map", "homekit_events":
             return true
         case "homekit_accessories":
-            return ["list", "get", "get_lock_state", "search", "control"].contains(action ?? "list")
+            return ["list", "get", "get_energy", "get_lock_state", "search", "control"].contains(action ?? "list")
         case "homekit_scenes":
             return ["list", "get", "update"].contains(action ?? "list")
         case "homekit_manage":
@@ -54,7 +54,7 @@ enum MCPToolDescriptors {
       },
       {
         "name": "homekit_accessories",
-        "description": "Manage HomeKit accessories: list all, get details, get_lock_state (read-only current bolt read, six-second read timeout; requires exact home_id, accessory_id and service_id UUIDs; inspect read.succeeded and observed_at, other values are last_known), search by name/room/category, or control (set characteristic values). Returns only accessories visible under the current filter configuration. Defaults to configured home if home_id not specified.",
+        "description": "Manage HomeKit accessories: list all, get details, get_energy (live Matter watts by endpoint, with voltage, current and imported kWh when available), get_lock_state (read-only current bolt read, six-second read timeout; requires exact home_id, accessory_id and service_id UUIDs; inspect read.succeeded and observed_at, other values are last_known), search by name/room/category, or control (set characteristic values). Returns only accessories visible under the current filter configuration. Defaults to configured home if home_id not specified.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -63,6 +63,7 @@ enum MCPToolDescriptors {
               "enum": [
                 "list",
                 "get",
+                "get_energy",
                 "get_lock_state",
                 "search",
                 "control"
@@ -79,7 +80,7 @@ enum MCPToolDescriptors {
             },
             "accessory_id": {
               "type": "string",
-              "description": "Accessory UUID or name (get/control); exact UUID required for get_lock_state"
+              "description": "Accessory UUID or name (get/get_energy/control); exact UUID required for get_lock_state"
             },
             "query": {
               "type": "string",

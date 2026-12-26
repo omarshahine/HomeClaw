@@ -1,4 +1,5 @@
 import ArgumentParser
+import Foundation
 import Testing
 @testable import homeclaw_cli
 
@@ -18,6 +19,33 @@ import Testing
 
 @Suite("list / get / search / status parsing")
 struct ReadCommandParsingTests {
+    @Test func energy() throws {
+        let cmd = try Energy.parse(["Desk Plug", "--home", "Cabin", "--watch", "5", "--json"])
+        #expect(cmd.accessory == "Desk Plug")
+        #expect(cmd.home == "Cabin")
+        #expect(cmd.watch == 5)
+        #expect(cmd.json)
+        #expect(try Energy.parse(["Plug"]).watch == nil)
+        #expect(throws: Error.self) { try Energy.parse(["Plug", "--watch", "0"]) }
+        #expect(throws: Error.self) { try Energy.parse([" "]) }
+        #expect(throws: Error.self) { try Energy.parse([]) }
+    }
+
+    @Test func energyShowsRelayAndWattsSeparately() throws {
+        var snapshot: [String: Any] = ["name": "Plug", "observed_at": "2026-10-01T12:00:00.000Z"]
+        snapshot["endpoints"] = [["endpoint": 1, "on": true, "active_power_w": 0, "voltage_v": 119.5]]
+        let text = try Energy.format(snapshot)
+        #expect(text.contains("Endpoint 1: On  0 W  119.5 V"))
+        #expect(!text.contains("kWh"))
+        let line = try Energy.format(snapshot, json: true)
+        #expect(!line.contains("\n"))
+        #expect(line.contains(#""active_power_w":0"#))
+        #expect(line.contains(#""on":true"#))
+        snapshot["endpoints"] = [["endpoint": 1, "on": true]]
+        #expect(throws: CommandFailure.self) { try Energy.format(snapshot) }
+        #expect(throws: CommandFailure.self) { try Energy.format(snapshot, json: true) }
+    }
+
     @Test("list takes optional --room and --category filters")
     func list() throws {
         let cmd = try List.parse(["--room", "Kitchen", "--category", "lightbulb", "--json"])

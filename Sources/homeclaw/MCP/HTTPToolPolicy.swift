@@ -41,12 +41,12 @@ struct HTTPToolPolicy: Sendable {
     static let readOnly = HTTPToolPolicy(rules: [
         "homekit_status": Rule(actions: .none, requiresHomeKit: false),
         "homekit_accessories": Rule(
-            actions: .allowlist(["list", "get", "get_lock_state", "search"], defaultAction: "list"),
+            actions: .allowlist(["list", "get", "get_energy", "get_lock_state", "search"], defaultAction: "list"),
             requiresHomeKit: true,
             descriptor: DescriptorOverride(
-                description: "Read HomeKit accessories: list all, get details, get_lock_state (exact home_id, accessory_id and service_id UUIDs required; six-second current bolt read; inspect read.succeeded and observed_at, other values are last_known), or search by name/room/category. Read-only over this transport; control is not available. Returns only accessories visible under the current filter configuration. Defaults to configured home if home_id not specified.",
+                description: "Read HomeKit accessories: list all, get details, get_energy (live Matter watts by endpoint, with voltage, current and imported kWh when available), get_lock_state (exact home_id, accessory_id and service_id UUIDs required; six-second current bolt read; inspect read.succeeded and observed_at, other values are last_known), or search by name/room/category. Read-only over this transport; control is not available. Returns only accessories visible under the current filter configuration. Defaults to configured home if home_id not specified.",
                 removedProperties: ["characteristic", "value", "service_type", "service_name", "service_index", "verify", "dry_run"],
-                propertyDescriptions: ["accessory_id": "Accessory UUID or name (get); exact UUID required for get_lock_state"])),
+                propertyDescriptions: ["accessory_id": "Accessory UUID or name (get/get_energy); exact UUID required for get_lock_state"])),
         "homekit_rooms": Rule(actions: .none, requiresHomeKit: true),
         "homekit_device_map": Rule(actions: .none, requiresHomeKit: true),
         "homekit_events": Rule(actions: .none, requiresHomeKit: false),

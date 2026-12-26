@@ -54,6 +54,14 @@ enum ToolHandlers {
                         let noRefresh = bool(args, "no_refresh")
                         guard let value = try await hk.getAccessory(id: id, homeID: string(args, "home_id"), refresh: !noRefresh) else { throw HomeKitManager.ControlError.accessoryNotFound(id) }
                         return try freshAccessory(value, noRefresh: noRefresh)
+                    case "get_energy":
+                        guard let id = nonEmptyString(args, "accessory_id") else {
+                            throw HomeKitManager.ControlError.invalidArgument("accessory_id is required")
+                        }
+                        guard !bool(args, "no_refresh") else {
+                            throw HomeKitManager.ControlError.invalidArgument("get_energy requires a live read")
+                        }
+                        return try await hk.getEnergy(id: id, homeID: string(args, "home_id"))
                     case "get_lock_state":
                         guard let id = string(args, "accessory_id"), let home = string(args, "home_id"), let service = string(args, "service_id") else {
                             throw HomeKitManager.ControlError.invalidArgument("accessory_id, home_id and service_id are required")
