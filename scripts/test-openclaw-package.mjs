@@ -35,14 +35,16 @@ function copyApp(script, products, projectDir) {
 }
 
 function installRuntimeDependencies(directory) {
-  // Revalidate cached metadata: npm still resolves omitted dev dependencies, and
-  // a stale @openclaw/ai entry beside a fresh openclaw one fails with ETARGET.
-  // Tarballs still come from the cache. Use the repository's pinned npm and
+  // A cold cache needs registry access. Use the repository's pinned npm and
   // allow time for a registry retry without unbounding the packaging test.
-  const result = spawnSync(process.execPath, [npm, 'install', '--prefer-online', '--omit=dev',
+  const install = preference => spawnSync(process.execPath, [npm, 'install', preference, '--omit=dev',
     '--legacy-peer-deps', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock'], {
     cwd: directory, encoding: 'utf8', timeout: 120000,
   });
+  let result = install('--prefer-offline');
+  // npm still resolves omitted dev dependencies, so a stale @openclaw/ai cache
+  // entry beside a fresh openclaw one fails. Refresh the metadata once.
+  if (/^npm error code ETARGET$/m.test(result.stderr)) result = install('--prefer-online');
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   // Only the host SDK is supplied by the host. Plugin dependencies must
