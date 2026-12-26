@@ -107,12 +107,13 @@ for name in REMOVED:
 changed_manifests = {}
 for path in sorted(package.rglob("package.json")):
     relative = path.relative_to(package).as_posix()
+    manifest = json.loads(path.read_text())
+    # Check the replacement packages too: a later pin may need the package again.
+    if any(name in manifest.get(field, {}) for name in REMOVED for field in ("dependencies", "optionalDependencies", "peerDependencies", "bundleDependencies")):
+        raise ValueError("Removed package still has a consumer: " + relative)
     # Keep every upstream replacement package byte-for-byte identical.
     if any(relative.startswith("node_modules/" + name + "/") for name in PATCHES):
         continue
-    manifest = json.loads(path.read_text())
-    if any(name in manifest.get(field, {}) for name in REMOVED for field in ("dependencies", "optionalDependencies", "peerDependencies", "bundleDependencies")):
-        raise ValueError("Removed package still has a consumer: " + relative)
     updates = {}
     for name, version_range in RANGES.items():
         if name in manifest.get("dependencies", {}):
