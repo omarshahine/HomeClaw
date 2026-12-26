@@ -13,6 +13,15 @@ protocol MCPAccessoryControl: Sendable {
 
 extension HomeKitManager: MCPAccessoryControl {}
 
+/// Inject only home selection and the meter read so requests can be exercised without live devices.
+@MainActor
+protocol MCPEnergyReading: Sendable {
+    func resolveSocketHome(_ selector: String) async throws -> String
+    func getEnergy(id: String, homeID: String?) async throws -> [String: Any]
+}
+
+extension HomeKitManager: MCPEnergyReading {}
+
 /// Shared by the local socket relay and the read-only HTTP transport.
 enum ToolHandlers {
     static let allToolsJSON = MCPToolDescriptors.allToolsJSON
@@ -23,7 +32,7 @@ enum ToolHandlers {
 
     @MainActor static func call(
         name: String, arguments: Data, control: any MCPAccessoryControl = HomeKitManager.shared,
-        isHTTP: Bool = false
+        energy: any MCPEnergyReading = HomeKitManager.shared, isHTTP: Bool = false
     ) async -> Data {
         guard allToolNames.contains(name) else { return error("Unknown tool: \(name)") }
         guard let args = (try? JSONSerialization.jsonObject(with: arguments)) as? [String: Any] else {
@@ -61,7 +70,10 @@ enum ToolHandlers {
                         guard !bool(args, "no_refresh") else {
                             throw HomeKitManager.ControlError.invalidArgument("get_energy requires a live read")
                         }
-                        return try await hk.getEnergy(id: id, homeID: string(args, "home_id"))
+                        // The socket resolves the home before dispatch. HTTP reaches this handler directly.
+                        var homeID = string(args, "home_id")
+                        if let selector = homeID { homeID = try await energy.resolveSocketHome(selector) }
+                        return try await energy.getEnergy(id: id, homeID: homeID)
                     case "get_lock_state":
                         guard let id = string(args, "accessory_id"), let home = string(args, "home_id"), let service = string(args, "service_id") else {
                             throw HomeKitManager.ControlError.invalidArgument("accessory_id, home_id and service_id are required")

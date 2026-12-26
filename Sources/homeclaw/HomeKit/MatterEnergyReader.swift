@@ -44,8 +44,10 @@ enum MatterEnergyReader {
     }
 
     @MainActor
-    static func read(home: HMHome, accessory: HMAccessory) async throws -> [String: Any] {
-        try await read(Target(accessory), among: home.accessories.map(Target.init)) { node in
+    static func read(
+        home: HMHome, accessory: HMAccessory, currentHome: @MainActor () -> HMHome?
+    ) async throws -> [String: Any] {
+        try await read(accessory.uniqueIdentifier, among: { currentHome()?.accessories.map(Target.init) ?? [] }) { node in
             let controller = MTRDeviceController.sharedController(
                 withID: home.matterControllerID as NSString, xpcConnect: home.matterControllerXPCConnectBlock)
             let device = MTRBaseDevice(nodeID: NSNumber(value: node), controller: controller)
@@ -59,20 +61,32 @@ enum MatterEnergyReader {
         }
     }
 
-    /// Only query standalone nodes. A wildcard endpoint read on a bridge could
-    /// include a different, filter-hidden accessory's consumption.
+    /// Check the node against the current accessories before and after the read.
+    /// HomeKit can add an accessory to the node while the read is in progress.
     @MainActor
     static func read(
-        _ target: Target, among accessories: [Target], start: @MainActor (UInt64) async throws -> [String: Any]
+        _ id: UUID, among accessories: @MainActor () -> [Target],
+        start: @MainActor (UInt64) async throws -> [String: Any]
     ) async throws -> [String: Any] {
-        guard let node = target.node, node != 0 else {
+        let node = try standaloneNode(of: id, among: accessories())
+        let snapshot = try await start(node)
+        guard try standaloneNode(of: id, among: accessories()) == node else {
+            throw ReadError(message: "The accessory changed during the energy reading. Try again.")
+        }
+        return snapshot
+    }
+
+    /// Only query standalone nodes. A wildcard endpoint read on a bridge could
+    /// include a different, filter-hidden accessory's consumption.
+    private static func standaloneNode(of id: UUID, among accessories: [Target]) throws -> UInt64 {
+        guard let target = accessories.first(where: { $0.id == id }), let node = target.node, node != 0 else {
             throw ReadError(message: "Energy readings require a Matter accessory.")
         }
         guard !target.isBridged, target.category != HMAccessoryCategoryTypeBridge,
               target.bridgedIDs?.isEmpty != false,
               !accessories.contains(where: { $0.id != target.id && $0.node == node })
         else { throw ReadError(message: "Energy readings require a standalone Matter node.") }
-        return try await start(node)
+        return node
     }
 
     /// Keep only the metering attributes. Matter decodes scalar values in mW,

@@ -689,7 +689,9 @@ final class HomeKitManager: NSObject, Observable {
         guard let accessory = try findAccessory(id: id, homeID: homeID), isAccessoryAllowed(accessory),
               let home = findHome(for: accessory) else { throw ControlError.accessoryNotFound(id) }
         guard accessory.isReachable else { throw ControlError.accessoryUnreachable(id) }
-        var snapshot = try await MatterEnergyReader.read(home: home, accessory: accessory)
+        var snapshot = try await MatterEnergyReader.read(home: home, accessory: accessory) {
+            homes.first { $0.uniqueIdentifier == home.uniqueIdentifier }
+        }
         // Recheck visibility after the asynchronous device read.
         guard isAccessoryAllowed(accessory), findHome(for: accessory)?.uniqueIdentifier == home.uniqueIdentifier
         else { throw ControlError.accessoryNotFound(id) }

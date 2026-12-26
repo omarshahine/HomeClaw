@@ -131,7 +131,7 @@ final class MatterEnergyReaderTests: XCTestCase {
         let home = [standalone, sharedA, sharedB, bridged, bridge, bridgeWithChildren, notMatter, zeroNode]
 
         var started: [UInt64] = []
-        let snapshot = try await Reader.read(standalone, among: home) { started.append($0); return ["node": $0] }
+        let snapshot = try await Reader.read(standalone.id, among: { home }) { started.append($0); return ["node": $0] }
         XCTAssertEqual(started, [1])
         XCTAssertEqual(snapshot["node"] as? UInt64, 1)
 
@@ -145,12 +145,68 @@ final class MatterEnergyReaderTests: XCTestCase {
         ] {
             started = []
             do {
-                _ = try await Reader.read(target, among: home) { started.append($0); return [:] }
+                _ = try await Reader.read(target.id, among: { home }) { started.append($0); return [:] }
                 XCTFail("\(label) must be rejected")
             } catch {
                 XCTAssertEqual(error.localizedDescription, message, label)
             }
             XCTAssertEqual(started, [], "\(label) must not start a read")
+        }
+    }
+
+    func testNodeThatStopsBeingStandaloneDuringTheReadReturnsNothing() async throws {
+        let plug = Reader.Target(id: UUID(), node: 1)
+        let other = Reader.Target(id: UUID(), node: 2)
+        var bridged = plug
+        bridged.isBridged = true
+        var bridge = plug
+        bridge.bridgedIDs = [other.id]
+        for (label, after) in [
+            ("second accessory on the node", [plug, Reader.Target(id: UUID(), node: 1)]),
+            ("now bridged", [bridged]), ("now a bridge", [bridge]),
+            ("other node", [Reader.Target(id: plug.id, node: 3)]), ("removed", [other]), ("home removed", []),
+        ] {
+            var accessories = [plug, other]
+            var reads = 0
+            do {
+                _ = try await Reader.read(plug.id, among: { accessories }) { _ in
+                    reads += 1
+                    accessories = after
+                    return [:]
+                }
+                XCTFail("\(label) must return no reading")
+            } catch {
+                XCTAssertTrue(error is Reader.ReadError, label)
+            }
+            XCTAssertEqual(reads, 1, label)
+        }
+
+        // An unrelated change does not lose the reading.
+        var accessories = [plug]
+        let snapshot = try await Reader.read(plug.id, among: { accessories }) { _ in
+            accessories.append(other)
+            return ["ok": true]
+        }
+        XCTAssertEqual(snapshot["ok"] as? Bool, true)
+    }
+
+    func testEnergyHomeSelectorMustMatchOneHomeInBothTransports() async throws {
+        for http in [false, true] {
+            func call(_ args: String, _ meter: FakeMeter) async throws -> [String: Any] {
+                let data = await ToolHandlers.call(
+                    name: "homekit_accessories", arguments: Data(args.utf8), energy: meter, isHTTP: http)
+                return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            }
+            let meter = FakeMeter()
+            let ambiguous = try await call(
+                #"{"action":"get_energy","accessory_id":"Desk Plug","home_id":"Cabin"}"#, meter)
+            XCTAssertEqual(ambiguous["error"] as? String, "Invalid argument: Home 'Cabin' matches multiple homes. Use a home UUID.")
+            XCTAssertEqual(meter.homes, [], "An ambiguous home must not start a read")
+
+            let unique = try await call(#"{"action":"get_energy","accessory_id":"Desk Plug","home_id":"Main"}"#, meter)
+            XCTAssertNil(unique["error"])
+            _ = try await call(#"{"action":"get_energy","accessory_id":"Desk Plug"}"#, meter)
+            XCTAssertEqual(meter.homes, ["MAIN-ID", nil])
         }
     }
 
@@ -165,5 +221,20 @@ final class MatterEnergyReaderTests: XCTestCase {
                 XCTAssertTrue(try XCTUnwrap(result["error"] as? String).contains(message))
             }
         }
+    }
+}
+
+@MainActor
+private final class FakeMeter: MCPEnergyReading {
+    private(set) var homes: [String?] = []
+
+    func resolveSocketHome(_ selector: String) async throws -> String {
+        try HomeKitManager.requireUniqueSocketHome(
+            selector, matchingIDs: selector == "Cabin" ? ["CABIN-1", "CABIN-2"] : ["MAIN-ID"])
+    }
+
+    func getEnergy(id: String, homeID: String?) async throws -> [String: Any] {
+        homes.append(homeID)
+        return ["id": id]
     }
 }
