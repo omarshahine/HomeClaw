@@ -23,18 +23,21 @@ CHECK = parser.parse_args().check
 
 ROOT = Path(__file__).resolve().parent.parent
 VENDOR = ROOT / "vendor"
-VERSION = "12.2.3+security.20261206"
-ARCHIVE = "npm-12.2.3-security.20261206.tgz"
+VERSION = "12.2.3+security.20261226"
+ARCHIVE = "npm-12.2.3-security.20261226.tgz"
 SOURCES = json.loads((VENDOR / "npm-security-sources.json").read_text())
 EXPECTED = {
     "npm": "12.2.3",
     "tar": "7.5.24", "glob": "14.0.6", "minimatch": "11.0.10", "path-scurry": "3.0.0",
-    "@isaacs/nonrecursive-glob-match": "1.1.0",
+    "@isaacs/nonrecursive-glob-match": "1.1.0", "postcss-selector-parser": "7.2.1",
 }
 PATCHES = {name: version for name, version in EXPECTED.items() if name != "npm"}
 # npm bundles its dependencies, so root overrides cannot replace these files.
 # Update the bundled consumers' declared ranges as well as the package bytes.
 RANGES = {"tar": "^7.5.24", "glob": "^14.0.6", "minimatch": "^11.0.10", "path-scurry": "^3.0.0"}
+# postcss-selector-parser 7.1.8 and later no longer use cssesc. Left behind, it
+# is an extraneous package and fails `npm ls --all`.
+REMOVED = ("cssesc",)
 if len(SOURCES) != len(EXPECTED) or {s["name"]: s["version"] for s in SOURCES} != EXPECTED:
     raise ValueError("Unexpected source package set")
 WORK = Path(tempfile.mkdtemp(prefix="npm-security-bundle-"))
@@ -98,6 +101,9 @@ for name in PATCHES:
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(packages[name], target, symlinks=True)
 
+for name in REMOVED:
+    (package / "node_modules" / name).rename(WORK / ("removed-" + name))
+
 changed_manifests = {}
 for path in sorted(package.rglob("package.json")):
     relative = path.relative_to(package).as_posix()
@@ -105,6 +111,8 @@ for path in sorted(package.rglob("package.json")):
     if any(relative.startswith("node_modules/" + name + "/") for name in PATCHES):
         continue
     manifest = json.loads(path.read_text())
+    if any(name in manifest.get(field, {}) for name in REMOVED for field in ("dependencies", "optionalDependencies", "peerDependencies", "bundleDependencies")):
+        raise ValueError("Removed package still has a consumer: " + relative)
     updates = {}
     for name, version_range in RANGES.items():
         if name in manifest.get("dependencies", {}):
@@ -120,7 +128,7 @@ for path in sorted(package.rglob("package.json")):
 after = snapshot(package)
 changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
 allowed_manifests = {"package.json", *changed_manifests}
-if any(k not in allowed_manifests and not any(k.startswith("node_modules/" + name + "/") for name in PATCHES) for k in changed):
+if any(k not in allowed_manifests and not any(k.startswith("node_modules/" + name + "/") for name in (*PATCHES, *REMOVED)) and k not in {"node_modules/" + name for name in REMOVED} for k in changed):
     raise ValueError("Unexpected file changes outside patched bundles and dependency manifests")
 
 if CHECK:

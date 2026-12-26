@@ -1,8 +1,8 @@
 {
-  "archive": "npm-12.2.3-security.20261206.tgz",
-  "packageVersion": "12.2.3+security.20261206",
-  "sha256": "172cd5699d02bebf7e67b31012ee1072e970fdb6ee4012146a2ad9835bbbce78",
-  "integrity": "sha512-/MdAszrbd8pb681am5TWJELYhbuPkXMAr4mzLNl/qJ0yV9aYS07Qr7aBYeYANGl3Gg25/NxJ0pZ6bJA0eYU1lg==",
+  "archive": "npm-12.2.3-security.20261226.tgz",
+  "packageVersion": "12.2.3+security.20261226",
+  "sha256": "75dae6ba3d214f2b6e016e9b60283d1fdbf6b339fbb45fbc71bdfb77a48f4d28",
+  "integrity": "sha512-Bx6VEuEY8M7xsDKLWZJaVXmdlYJn/g/QFZHf0fqadJ/ReiU+f52KZQD1eSticoH9059eKtvseFk01xrA2RvHBg==",
   "sources": [
     {
       "name": "npm",
@@ -39,6 +39,12 @@
       "version": "7.5.24",
       "tarball": "https://registry.npmjs.org/tar/-/tar-7.5.24.tgz",
       "integrity": "sha512-to/OxuCk5DeVONcjjODT7aeoRq5NIPPlfPc0tNML+wLlnf6u5BcJz97Uukv3pT3jzorkFhUevylkAiBr+ZmV2w=="
+    },
+    {
+      "name": "postcss-selector-parser",
+      "version": "7.2.1",
+      "tarball": "https://registry.npmjs.org/postcss-selector-parser/-/postcss-selector-parser-7.2.1.tgz",
+      "integrity": "sha512-GwxlMgTTXwIom+ebC7an3k6RaJDwklRQQnfiXsLPGicu8FYV/k/+1/9YY2OU2+r938H2t4X0TDxoif+HP2rjzQ=="
     }
   ],
   "changedFiles": [
@@ -83,6 +89,12 @@
     "node_modules/@npmcli/package-json/package.json",
     "node_modules/@tufjs/models/package.json",
     "node_modules/cacache/package.json",
+    "node_modules/cssesc/LICENSE-MIT.txt",
+    "node_modules/cssesc/README.md",
+    "node_modules/cssesc/bin/cssesc",
+    "node_modules/cssesc/cssesc.js",
+    "node_modules/cssesc/man/cssesc.1",
+    "node_modules/cssesc/package.json",
     "node_modules/glob/README.md",
     "node_modules/glob/dist/commonjs/glob.d.ts",
     "node_modules/glob/dist/commonjs/glob.d.ts.map",
@@ -201,6 +213,24 @@
     "node_modules/path-scurry/dist/esm/index.js",
     "node_modules/path-scurry/dist/esm/index.js.map",
     "node_modules/path-scurry/package.json",
+    "node_modules/postcss-selector-parser/API.md",
+    "node_modules/postcss-selector-parser/CHANGELOG.md",
+    "node_modules/postcss-selector-parser/README.md",
+    "node_modules/postcss-selector-parser/dist/index.js",
+    "node_modules/postcss-selector-parser/dist/parser.js",
+    "node_modules/postcss-selector-parser/dist/processor.js",
+    "node_modules/postcss-selector-parser/dist/selectors/attribute.js",
+    "node_modules/postcss-selector-parser/dist/selectors/className.js",
+    "node_modules/postcss-selector-parser/dist/selectors/combinator.js",
+    "node_modules/postcss-selector-parser/dist/selectors/container.js",
+    "node_modules/postcss-selector-parser/dist/selectors/namespace.js",
+    "node_modules/postcss-selector-parser/dist/selectors/root.js",
+    "node_modules/postcss-selector-parser/dist/util/cssesc.js",
+    "node_modules/postcss-selector-parser/dist/util/index.js",
+    "node_modules/postcss-selector-parser/dist/util/maxInputLength.js",
+    "node_modules/postcss-selector-parser/dist/util/unesc.js",
+    "node_modules/postcss-selector-parser/package.json",
+    "node_modules/postcss-selector-parser/postcss-selector-parser.d.ts",
     "node_modules/tar/README.md",
     "node_modules/tar/dist/commonjs/create.d.ts",
     "node_modules/tar/dist/commonjs/create.d.ts.map",

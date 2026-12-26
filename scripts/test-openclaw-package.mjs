@@ -35,9 +35,11 @@ function copyApp(script, products, projectDir) {
 }
 
 function installRuntimeDependencies(directory) {
-  // A cold cache needs registry access. Use the repository's pinned npm and
+  // Revalidate cached metadata: npm still resolves omitted dev dependencies, and
+  // a stale @openclaw/ai entry beside a fresh openclaw one fails with ETARGET.
+  // Tarballs still come from the cache. Use the repository's pinned npm and
   // allow time for a registry retry without unbounding the packaging test.
-  const result = spawnSync(process.execPath, [npm, 'install', '--prefer-offline', '--omit=dev',
+  const result = spawnSync(process.execPath, [npm, 'install', '--prefer-online', '--omit=dev',
     '--legacy-peer-deps', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock'], {
     cwd: directory, encoding: 'utf8', timeout: 120000,
   });
