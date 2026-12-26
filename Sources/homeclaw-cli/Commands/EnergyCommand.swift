@@ -20,24 +20,30 @@ struct Energy: ParsableCommand {
     }
 
     func run() throws {
+        try run(send: { try SocketClient.send(command: "get_energy", args: $0) },
+                emit: { try FileHandle.standardOutput.write(contentsOf: Data(($0 + "\n").utf8)) },
+                sleep: { Thread.sleep(forTimeInterval: $0) })
+    }
+
+    func run(send: ([String: String]) throws -> SocketClient.CLIResponse, emit: (String) throws -> Void,
+             sleep: (TimeInterval) -> Void) throws {
         var args = ["id": accessory]
         args["home_id"] = home
         let outputJSON = shouldOutputJSON(json)
         while true {
-            let response = try SocketClient.send(command: "get_energy", args: args)
+            let response = try send(args)
             guard response.success else { throw CommandFailure(response.error ?? "Energy read failed") }
             guard let snapshot = response.data?.value as? [String: Any] else {
                 throw CommandFailure("Invalid energy response")
             }
-            let line = try Self.format(snapshot, json: outputJSON)
-            try FileHandle.standardOutput.write(contentsOf: Data((line + "\n").utf8))
+            try emit(Self.format(snapshot, json: outputJSON))
             guard let watch else { return }
             // A rename or change of default home must not switch meters mid-stream.
             guard let id = snapshot["id"] as? String, let homeID = snapshot["home_id"] as? String else {
                 throw CommandFailure("Missing meter identity")
             }
             args = ["id": id, "home_id": homeID]
-            Thread.sleep(forTimeInterval: TimeInterval(watch))
+            sleep(TimeInterval(watch))
         }
     }
 

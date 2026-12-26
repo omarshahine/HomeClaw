@@ -1,3 +1,4 @@
+import HomeKit
 import Matter
 import XCTest
 @testable import HomeClaw
@@ -111,6 +112,45 @@ final class MatterEnergyReaderTests: XCTestCase {
             XCTFail("No live power response")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("electricalPower: timed out"))
+        }
+    }
+
+    func testOnlyStandaloneNodesStartARead() async throws {
+        func plug(_ node: UInt64?) -> Reader.Target { Reader.Target(id: UUID(), node: node) }
+        let standalone = plug(1)
+        let sharedA = plug(2)
+        let sharedB = plug(2)
+        var bridged = plug(3)
+        bridged.isBridged = true
+        var bridge = plug(4)
+        bridge.category = HMAccessoryCategoryTypeBridge
+        var bridgeWithChildren = plug(5)
+        bridgeWithChildren.bridgedIDs = [bridged.id]
+        let notMatter = plug(nil)
+        let zeroNode = plug(0)
+        let home = [standalone, sharedA, sharedB, bridged, bridge, bridgeWithChildren, notMatter, zeroNode]
+
+        var started: [UInt64] = []
+        let snapshot = try await Reader.read(standalone, among: home) { started.append($0); return ["node": $0] }
+        XCTAssertEqual(started, [1])
+        XCTAssertEqual(snapshot["node"] as? UInt64, 1)
+
+        let standaloneOnly = "Energy readings require a standalone Matter node."
+        let matterOnly = "Energy readings require a Matter accessory."
+        for (label, target, message) in [
+            ("shared node, first", sharedA, standaloneOnly), ("shared node, second", sharedB, standaloneOnly),
+            ("bridged accessory", bridged, standaloneOnly), ("bridge category", bridge, standaloneOnly),
+            ("bridge with children", bridgeWithChildren, standaloneOnly),
+            ("not Matter", notMatter, matterOnly), ("zero node", zeroNode, matterOnly),
+        ] {
+            started = []
+            do {
+                _ = try await Reader.read(target, among: home) { started.append($0); return [:] }
+                XCTFail("\(label) must be rejected")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, message, label)
+            }
+            XCTAssertEqual(started, [], "\(label) must not start a read")
         }
     }
 

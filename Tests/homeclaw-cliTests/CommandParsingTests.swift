@@ -46,6 +46,39 @@ struct ReadCommandParsingTests {
         #expect(throws: CommandFailure.self) { try Energy.format(snapshot, json: true) }
     }
 
+    @Test func energyWatchStaysOnTheFirstMeterAndStopsOnFailure() throws {
+        func response(_ json: String) throws -> SocketClient.CLIResponse {
+            try JSONDecoder().decode(SocketClient.CLIResponse.self, from: Data(json.utf8))
+        }
+        let meter = "11111111-1111-1111-1111-111111111111"
+        let home = "22222222-2222-2222-2222-222222222222"
+        var responses = try [
+            response(#"{"success":true,"data":{"id":"\#(meter)","home_id":"\#(home)","name":"Desk Plug","#
+                + #""observed_at":"2026-10-01T12:00:00.000Z","endpoints":[{"endpoint":1,"active_power_w":5}]}}"#),
+            response(#"{"success":false,"error":"Meter offline"}"#),
+        ]
+        var requests: [[String: String]] = []
+        var lines: [String] = []
+        var sleeps: [TimeInterval] = []
+        let cmd = try Energy.parse(["Desk Plug", "--home", "Cabin", "--watch", "5", "--json"])
+        do {
+            try cmd.run(
+                send: { args in
+                    requests.append(args)
+                    guard !responses.isEmpty else { throw CommandFailure("Polled after a failure") }
+                    return responses.removeFirst()
+                },
+                emit: { lines.append($0) },
+                sleep: { sleeps.append($0) })
+            Issue.record("A failed read must end the watch")
+        } catch let error as CommandFailure {
+            #expect(error.message == "Meter offline")
+        }
+        #expect(requests == [["id": "Desk Plug", "home_id": "Cabin"], ["id": meter, "home_id": home]])
+        #expect(lines.count == 1)
+        #expect(sleeps == [5])
+    }
+
     @Test("list takes optional --room and --category filters")
     func list() throws {
         let cmd = try List.parse(["--room", "Kitchen", "--category", "lightbulb", "--json"])

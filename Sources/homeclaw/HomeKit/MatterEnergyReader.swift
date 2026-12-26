@@ -34,28 +34,45 @@ enum MatterEnergyReader {
         var warnings: [String] = []
     }
 
+    /// The HomeKit facts that decide whether a node may be read.
+    struct Target: Sendable {
+        let id: UUID
+        let node: UInt64?
+        var isBridged = false
+        var category = HMAccessoryCategoryTypeOutlet
+        var bridgedIDs: [UUID]?
+    }
+
+    @MainActor
+    static func read(home: HMHome, accessory: HMAccessory) async throws -> [String: Any] {
+        try await read(Target(accessory), among: home.accessories.map(Target.init)) { node in
+            let controller = MTRDeviceController.sharedController(
+                withID: home.matterControllerID as NSString, xpcConnect: home.matterControllerXPCConnectBlock)
+            let device = MTRBaseDevice(nodeID: NSNumber(value: node), controller: controller)
+            defer { withExtendedLifetime(device) {} }
+            return try await collect { cluster, complete in
+                device.readAttributes(withEndpointID: nil, clusterID: NSNumber(value: cluster.rawValue),
+                                      attributeID: cluster.attribute, params: nil, queue: .main) { values, error in
+                    complete(decode(cluster, values: values ?? [], error: error))
+                }
+            }
+        }
+    }
+
     /// Only query standalone nodes. A wildcard endpoint read on a bridge could
     /// include a different, filter-hidden accessory's consumption.
     @MainActor
-    static func read(home: HMHome, accessory: HMAccessory) async throws -> [String: Any] {
-        guard let node = accessory.matterNodeID, node != 0 else {
+    static func read(
+        _ target: Target, among accessories: [Target], start: @MainActor (UInt64) async throws -> [String: Any]
+    ) async throws -> [String: Any] {
+        guard let node = target.node, node != 0 else {
             throw ReadError(message: "Energy readings require a Matter accessory.")
         }
-        guard !accessory.isBridged, accessory.category.categoryType != HMAccessoryCategoryTypeBridge,
-              accessory.uniqueIdentifiersForBridgedAccessories?.isEmpty != false,
-              !home.accessories.contains(where: { $0.uniqueIdentifier != accessory.uniqueIdentifier && $0.matterNodeID == node })
+        guard !target.isBridged, target.category != HMAccessoryCategoryTypeBridge,
+              target.bridgedIDs?.isEmpty != false,
+              !accessories.contains(where: { $0.id != target.id && $0.node == node })
         else { throw ReadError(message: "Energy readings require a standalone Matter node.") }
-
-        let controller = MTRDeviceController.sharedController(
-            withID: home.matterControllerID as NSString, xpcConnect: home.matterControllerXPCConnectBlock)
-        let device = MTRBaseDevice(nodeID: NSNumber(value: node), controller: controller)
-        defer { withExtendedLifetime(device) {} }
-        return try await collect { cluster, complete in
-            device.readAttributes(withEndpointID: nil, clusterID: NSNumber(value: cluster.rawValue),
-                                  attributeID: cluster.attribute, params: nil, queue: .main) { values, error in
-                complete(decode(cluster, values: values ?? [], error: error))
-            }
-        }
+        return try await start(node)
     }
 
     /// Keep only the metering attributes. Matter decodes scalar values in mW,
@@ -144,5 +161,13 @@ enum MatterEnergyReader {
         ]
         if !warnings.isEmpty { result["warnings"] = warnings.sorted() }
         return result
+    }
+}
+
+extension MatterEnergyReader.Target {
+    init(_ accessory: HMAccessory) {
+        self.init(id: accessory.uniqueIdentifier, node: accessory.matterNodeID, isBridged: accessory.isBridged,
+                  category: accessory.category.categoryType,
+                  bridgedIDs: accessory.uniqueIdentifiersForBridgedAccessories)
     }
 }
