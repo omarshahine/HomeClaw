@@ -27,7 +27,7 @@ manager = [extract(sources['manager'], signature) for signature in [
     'func listAccessories(homeID:', 'func listRooms(homeID:', 'func searchAccessories(query:',
     'func deviceMap(homeID:', 'private func filteredHomes(homeID:', 'static func selectHomes<',
     'private func filterAccessories(_ accessories:', 'private func isAccessoryAllowed(_ accessory:',
-    'private func buildRoomZoneLookup(for targetHomes:',
+    'private func buildRoomZoneLookup(for targetHomes:', 'private func reportedReachability(of accessory:',
 ]]
 model = [extract(sources['model'], signature) for signature in [
     'static func accessorySummary(', 'static func discoveryServices(of accessory:',
@@ -56,6 +56,7 @@ constant_source+='\n'+'\n'.join('enum '+name+': Int { case '+', '.join(cases)+' 
 (out/'DeviceMap.swift').write_text(map_source)
 (out/'Extracted.swift').write_text('import Foundation\n@MainActor final class FixtureManager {\n'
     +'let homes: [HMHome]; let cache = CharacteristicCache(); static let isDemoMode = false\n'
+    +'private let reachability = ReachabilityTracker()\n'
     +'init(_ homes: [HMHome]) { self.homes = homes }\n'
     +'func waitForReady() async {}\nfunc warmCache() async { fatalError("fixture must never refresh") }\n'
     +'\n'.join(manager)+'\n}\nenum AccessoryModel {\n'+preferred+'\n'+'\n'.join(model)+'\n}\n')

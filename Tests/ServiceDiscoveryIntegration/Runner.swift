@@ -48,7 +48,11 @@ import Foundation
                 .flatMap { $0["rooms"] as? [[String: Any]] ?? [] }
                 .flatMap { $0["devices"] as? [[String: Any]] ?? [] }
         }
+        single.isReachable = false
         let list = await manager.listAccessories()
+        try check("list reports unreachable accessory with no live read API", row(list, single)["reachable"] as? Bool == false)
+        let offline = await manager.searchAccessories(query: "Single switch")
+        try check("search reports unreachable accessory with no live read API", row(offline, single)["reachable"] as? Bool == false)
         try check("list exposes distinct Chinese channels and per-service state, skipping OTA", channelsCorrect(row(list, a)))
         try check("collapsed accessory cache is not copied into both gangs", (row(list, a)["state"] as? [String: String])?["power"] == "true" && channelsCorrect(row(list, a)))
         try check("single, read-only and identify-only services keep compact summary", [single, readOnly, identifyOnly].allSatisfy { row(list, $0)["services"] == nil })

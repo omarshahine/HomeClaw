@@ -319,7 +319,7 @@ final class HomeKitManager: NSObject, Observable {
     private let cache = CharacteristicCache.shared
     private var isWarmingCache = false
     /// Last-known reachability per accessory, used to drop no-op delegate callbacks.
-    private var reachability = ReachabilityTracker()
+    private let reachability = ReachabilityTracker()
     private var menuPushTask: Task<Void, Never>?
     private var hydrationRetryTask: Task<Void, Never>?
     private var savedReferenceTask: Task<Void, Never>?
@@ -630,7 +630,8 @@ final class HomeKitManager: NSObject, Observable {
                 displayName: displayNames[id],
                 semanticType: semanticType.rawValue,
                 bridge: bridgeMetadata.bridgeSummary(for: accessory),
-                bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory)
+                bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory),
+                reachable: reportedReachability(of: accessory)
             )
         }
         if cache.isStale { Task { await warmCache() } }
@@ -665,7 +666,8 @@ final class HomeKitManager: NSObject, Observable {
             accessory,
             bridge: bridgeMetadata.bridgeSummary(for: accessory),
             bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory),
-            readReport: readReport
+            readReport: readReport,
+            reachable: reportedReachability(of: accessory)
         )
         if let readReport {
             detail = readReport.applyingFreshness(to: detail)
@@ -723,15 +725,17 @@ final class HomeKitManager: NSObject, Observable {
             $0.characteristicType == HMCharacteristicTypeCurrentLockMechanismState
                 && $0.properties.contains(HMCharacteristicPropertyReadable)
         }, kind: "current lock state")
-        let attestation = !Task.isCancelled && accessory.isReachable
-            ? await readValueWithTimeout(current, timeout: LockStateRead.timeout)
-            : .completed(succeeded: false)
+        let attestation = await readDirectValue(
+            current, accessory: accessory, allowRecovery: true, timeout: LockStateRead.timeout
+        )
         var report = AccessoryReadReport()
         report.record(characteristicID: current.uniqueIdentifier, attestation: attestation)
         // Permission can change while the HomeKit read is suspended.
         guard isAccessoryAllowed(accessory), homes.contains(where: { $0.uniqueIdentifier == homeUUID }) else { return nil }
         if attestation.succeeded { updateCacheFromAccessory(accessory, readReport: report) }
-        let detail = AccessoryModel.accessoryDetail(accessory, readReport: report)
+        let detail = AccessoryModel.accessoryDetail(
+            accessory, readReport: report, reachable: reportedReachability(of: accessory)
+        )
         var payload = try LockStateRead.payload(detail: detail, serviceID: service.uniqueIdentifier.uuidString, report: report)
         payload["home_id"] = home.uniqueIdentifier.uuidString
         return payload
@@ -5818,7 +5822,8 @@ final class HomeKitManager: NSObject, Observable {
                 displayName: displayNames[id],
                 semanticType: semanticType.rawValue,
                 bridge: bridgeMetadata.bridgeSummary(for: accessory),
-                bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory)
+                bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory),
+                reachable: reportedReachability(of: accessory)
             )
         }
         if cache.isStale { Task { await warmCache() } }
@@ -6144,6 +6149,8 @@ final class HomeKitManager: NSObject, Observable {
     /// the sweep. Their rows are kept, without a live-read attestation.
     private func readSupportedValues(for accessory: HMAccessory) async -> AccessoryReadReport {
         var report = AccessoryReadReport()
+        var triedRecovery = false
+        var recovered = false
         for service in accessory.services {
             for characteristic in service.characteristics {
                 guard characteristic.properties.contains(HMCharacteristicPropertyReadable) else { continue }
@@ -6154,15 +6161,45 @@ final class HomeKitManager: NSObject, Observable {
                     report.skipUnmapped(characteristicID: id)
                     continue
                 }
-                // Don't start additional reads after cancellation. Still record
-                // every required row so a partial sweep can't appear complete.
-                let attestation = !Task.isCancelled && accessory.isReachable
-                    ? await readValueWithTimeout(characteristic)
-                    : .completed(succeeded: false)
+                // A failed probe leaves the remaining rows unrefreshed. After a
+                // successful probe, finish the normal refresh with the same values
+                // and freshness contract as for an accessory HomeKit says is online.
+                let reachable = accessory.isReachable
+                let canContinue = recovered && reportedReachability(of: accessory)
+                let attestation: CharacteristicReadAttestation
+                if !reachable && !triedRecovery {
+                    triedRecovery = true
+                    attestation = await readDirectValue(characteristic, accessory: accessory, allowRecovery: true)
+                    recovered = attestation.succeeded
+                } else if !Task.isCancelled && (reachable || canContinue) {
+                    attestation = await readValueWithTimeout(characteristic)
+                } else {
+                    attestation = .completed(succeeded: false)
+                }
                 report.record(characteristicID: id, attestation: attestation)
             }
         }
         return report
+    }
+
+    private func reportedReachability(of accessory: HMAccessory) -> Bool {
+        reachability.reportedReachability(
+            accessoryID: accessory.uniqueIdentifier.uuidString, homeKitReachable: accessory.isReachable
+        )
+    }
+
+    private func readDirectValue(
+        _ characteristic: HMCharacteristic, accessory: HMAccessory,
+        allowRecovery: Bool, timeout: TimeInterval = HomeKitManager.readTimeout
+    ) async -> CharacteristicReadAttestation {
+        let reachable = accessory.isReachable
+        let timeout = reachable ? timeout : 2
+        return await reachability.read(
+            accessoryID: accessory.uniqueIdentifier.uuidString, homeKitReachable: reachable,
+            allowRecovery: allowRecovery, timeout: timeout, onTimeout: { Self.logReadTimeout(timeout) }
+        ) { completion in
+            Self.startRead(characteristic, completion: completion)
+        }
     }
 
     /// Hard ceiling for a single HomeKit characteristic read.
@@ -6187,15 +6224,21 @@ final class HomeKitManager: NSObject, Observable {
     private func readValueWithTimeout(
         _ characteristic: HMCharacteristic, timeout: TimeInterval = HomeKitManager.readTimeout
     ) async -> CharacteristicReadAttestation {
-        await BoundedCharacteristicRead.run(timeout: timeout, onTimeout: {
-            AppLogger.homekit.warning("readValue timed out after \(timeout, format: .fixed(precision: 0))s; serving last-known value")
-        }) { completion in
-            characteristic.readValue { error in
-                if let error {
-                    AppLogger.homekit.debug("readValue failed: \(error.localizedDescription, privacy: .public)")
-                }
-                completion(error == nil)
+        await BoundedCharacteristicRead.run(timeout: timeout, onTimeout: { Self.logReadTimeout(timeout) }) {
+            Self.startRead(characteristic, completion: $0)
+        }
+    }
+
+    private nonisolated static func logReadTimeout(_ timeout: TimeInterval) {
+        AppLogger.homekit.warning("readValue timed out after \(timeout, format: .fixed(precision: 0))s; serving last-known value")
+    }
+
+    private static func startRead(_ characteristic: HMCharacteristic, completion: @escaping @Sendable (Bool) -> Void) {
+        characteristic.readValue { error in
+            if let error {
+                AppLogger.homekit.debug("readValue failed: \(error.localizedDescription, privacy: .public)")
             }
+            completion(error == nil)
         }
     }
 

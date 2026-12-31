@@ -10,6 +10,8 @@ xcrun swiftc -swift-version 6 -strict-concurrency=complete -parse-as-library \
   -module-cache-path "$evidence/ModuleCache" \
   "$evidence/Constants.swift" "$evidence/CharacteristicMapper.swift" "$evidence/DeviceMap.swift" \
   "$evidence/Extracted.swift" Sources/homeclaw/Shared/ServiceDiscovery.swift \
+  Sources/homeclaw/HomeKit/ReachabilityTracker.swift \
+  Sources/HomeClawFreshness/{BoundedCharacteristicRead,CharacteristicReadAttestation}.swift \
   Tests/ServiceDiscoveryIntegration/Stubs.swift Tests/ServiceDiscoveryIntegration/Runner.swift \
   -o "$evidence/ServiceDiscoveryTests"
 "$evidence/ServiceDiscoveryTests" "$evidence" | tee "$evidence/results.txt"

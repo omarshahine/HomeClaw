@@ -22,7 +22,7 @@ final class HMService {
 final class HMAccessory {
     let uniqueIdentifier: UUID; let name: String; let services: [HMService]
     let category: HMCategory; weak var room: HMRoom?
-    let manufacturer: String? = nil; let isReachable = true; let matterNodeID: UInt64? = nil
+    let manufacturer: String? = nil; var isReachable = true; let matterNodeID: UInt64? = nil
     init(_ n: Int, _ name: String, services: [HMService]) {
         uniqueIdentifier = fixtureID(n); self.name = name; self.services = services
         category = HMCategory(categoryType: HMAccessoryCategoryTypeSwitch)

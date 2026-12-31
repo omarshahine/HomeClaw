@@ -1,19 +1,21 @@
 import Foundation
 
-/// Remembers the last-known reachability of each accessory so a
-/// `reachability_change` event is logged only when the value actually changes.
+/// Tracks HomeKit reachability events and successful direct reads.
 ///
 /// HomeKit can call `accessoryDidUpdateReachability(_:)` again without the
 /// value flipping (for example after a hub reconnects), and a flapping Thread
-/// node would otherwise flood the event log. Plain value type so it is
+/// node would otherwise flood the event log. Used on the main actor and
 /// testable without `HMAccessory`, which has no public initializer.
-struct ReachabilityTracker {
+@MainActor
+final class ReachabilityTracker {
     private var lastKnown: [String: Bool] = [:]
+    private var recovered: Set<String> = []
+    private var pendingProbes: [String: UUID] = [:]
 
     /// Records the current reachability without reporting a change. Only fills
     /// in accessories that have no known value yet, so a delegate callback that
     /// is still queued behind a homes refresh is not swallowed by the refresh.
-    mutating func seed(accessoryID: String, reachable: Bool) {
+    func seed(accessoryID: String, reachable: Bool) {
         if lastKnown[accessoryID] == nil {
             lastKnown[accessoryID] = reachable
         }
@@ -23,7 +25,10 @@ struct ReachabilityTracker {
     /// Returns true when it differs from the last-known value, or when the
     /// accessory has never been seen (HomeKit only calls the delegate when it
     /// believes the value changed, so the first report is treated as real).
-    mutating func update(accessoryID: String, reachable: Bool) -> Bool {
+    func update(accessoryID: String, reachable: Bool) -> Bool {
+        // Even a duplicate HomeKit callback supersedes a read-based correction.
+        recovered.remove(accessoryID)
+        pendingProbes.removeValue(forKey: accessoryID)
         let previous = lastKnown.updateValue(reachable, forKey: accessoryID)
         return previous != reachable
     }
@@ -33,8 +38,43 @@ struct ReachabilityTracker {
         lastKnown[accessoryID]
     }
 
+    func reportedReachability(accessoryID: String, homeKitReachable: Bool) -> Bool {
+        homeKitReachable || recovered.contains(accessoryID)
+    }
+
+    func read(
+        accessoryID: String,
+        homeKitReachable: Bool,
+        allowRecovery: Bool,
+        timeout: TimeInterval,
+        onTimeout: @escaping @Sendable () -> Void = {},
+        start: (@escaping @Sendable (Bool) -> Void) -> Void
+    ) async -> CharacteristicReadAttestation {
+        guard !Task.isCancelled, homeKitReachable || allowRecovery else {
+            return .completed(succeeded: false)
+        }
+        if homeKitReachable {
+            return await BoundedCharacteristicRead.run(timeout: timeout, onTimeout: onTimeout, start: start)
+        }
+
+        let probe = UUID()
+        pendingProbes[accessoryID] = probe
+        let result = await BoundedCharacteristicRead.run(timeout: timeout, onTimeout: onTimeout, start: start)
+        if pendingProbes[accessoryID] == probe {
+            pendingProbes.removeValue(forKey: accessoryID)
+            if result.succeeded {
+                recovered.insert(accessoryID)
+            } else {
+                recovered.remove(accessoryID)
+            }
+        }
+        return result
+    }
+
     /// Drops accessories that are no longer in any home.
-    mutating func retain(accessoryIDs: Set<String>) {
+    func retain(accessoryIDs: Set<String>) {
         lastKnown = lastKnown.filter { accessoryIDs.contains($0.key) }
+        recovered.formIntersection(accessoryIDs)
+        pendingProbes = pendingProbes.filter { accessoryIDs.contains($0.key) }
     }
 }
