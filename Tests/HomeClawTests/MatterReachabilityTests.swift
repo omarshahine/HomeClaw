@@ -162,6 +162,31 @@ final class ReachabilityRecoveryTests: XCTestCase {
         XCTAssertEqual(accessories.map(\.reads), [0])
     }
 
+    func testOverlappingProbePreservesSuccessfulRecovery() async {
+        let tracker = ReachabilityTracker()
+        var secondProbe: Task<CharacteristicReadAttestation, Never>?
+        var finishSecond: (@Sendable (Bool) -> Void)?
+        let first = await tracker.read(
+            accessoryID: "fixture", homeKitReachable: false, allowRecovery: true, timeout: 1
+        ) { finishFirst in
+            secondProbe = Task {
+                await tracker.read(
+                    accessoryID: "fixture", homeKitReachable: false, allowRecovery: true, timeout: 1
+                ) { completion in
+                    finishSecond = completion
+                    finishFirst(true)
+                }
+            }
+        }
+        XCTAssertTrue(first.succeeded)
+        XCTAssertTrue(tracker.reportedReachability(accessoryID: "fixture", homeKitReachable: false))
+
+        finishSecond?(false)
+        let second = await secondProbe?.value
+        XCTAssertEqual(second?.succeeded, false)
+        XCTAssertTrue(tracker.reportedReachability(accessoryID: "fixture", homeKitReachable: false))
+    }
+
     func testDelegateEventDuringProbeSupersedesRecovery() async {
         let tracker = ReachabilityTracker()
         let result = await tracker.read(

@@ -9,8 +9,8 @@ import Foundation
 @MainActor
 final class ReachabilityTracker {
     private var lastKnown: [String: Bool] = [:]
-    private var recovered: Set<String> = []
-    private var pendingProbes: [String: UUID] = [:]
+    private var recovered: [String: UUID] = [:]
+    private var pendingProbes: [String: Set<UUID>] = [:]
 
     /// Records the current reachability without reporting a change. Only fills
     /// in accessories that have no known value yet, so a delegate callback that
@@ -27,7 +27,7 @@ final class ReachabilityTracker {
     /// believes the value changed, so the first report is treated as real).
     func update(accessoryID: String, reachable: Bool) -> Bool {
         // Even a duplicate HomeKit callback supersedes a read-based correction.
-        recovered.remove(accessoryID)
+        recovered.removeValue(forKey: accessoryID)
         pendingProbes.removeValue(forKey: accessoryID)
         let previous = lastKnown.updateValue(reachable, forKey: accessoryID)
         return previous != reachable
@@ -39,7 +39,7 @@ final class ReachabilityTracker {
     }
 
     func reportedReachability(accessoryID: String, homeKitReachable: Bool) -> Bool {
-        homeKitReachable || recovered.contains(accessoryID)
+        homeKitReachable || recovered[accessoryID] != nil
     }
 
     func read(
@@ -58,15 +58,20 @@ final class ReachabilityTracker {
         }
 
         let probe = UUID()
-        pendingProbes[accessoryID] = probe
+        let previousRecovery = recovered[accessoryID]
+        pendingProbes[accessoryID, default: []].insert(probe)
         let result = await BoundedCharacteristicRead.run(timeout: timeout, onTimeout: onTimeout, start: start)
-        if pendingProbes[accessoryID] == probe {
+
+        // A delegate event or removal invalidates all probes it supersedes.
+        guard pendingProbes[accessoryID]?.remove(probe) != nil else { return result }
+        if pendingProbes[accessoryID]?.isEmpty == true {
             pendingProbes.removeValue(forKey: accessoryID)
-            if result.succeeded {
-                recovered.insert(accessoryID)
-            } else {
-                recovered.remove(accessoryID)
-            }
+        }
+        if result.succeeded {
+            recovered[accessoryID] = probe
+        } else if recovered[accessoryID] == previousRecovery {
+            // A failed probe cannot erase a concurrent probe's successful read.
+            recovered.removeValue(forKey: accessoryID)
         }
         return result
     }
@@ -74,7 +79,7 @@ final class ReachabilityTracker {
     /// Drops accessories that are no longer in any home.
     func retain(accessoryIDs: Set<String>) {
         lastKnown = lastKnown.filter { accessoryIDs.contains($0.key) }
-        recovered.formIntersection(accessoryIDs)
+        recovered = recovered.filter { accessoryIDs.contains($0.key) }
         pendingProbes = pendingProbes.filter { accessoryIDs.contains($0.key) }
     }
 }
