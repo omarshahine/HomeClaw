@@ -11,6 +11,7 @@ import sys
 root, out = map(Path, sys.argv[1:])
 out.mkdir(parents=True, exist_ok=True)
 paths = {key: root / path for key, path in {
+    'bridge': 'Sources/homeclaw/HomeKit/BridgeMetadata.swift',
     'manager': 'Sources/homeclaw/HomeKit/HomeKitManager.swift',
     'model': 'Sources/homeclaw/HomeKit/AccessoryModel.swift',
     'mapper': 'Sources/homeclaw/HomeKit/CharacteristicMapper.swift',
@@ -54,9 +55,12 @@ constant_source+='\n'+'\n'.join('enum '+name+': Int { case '+', '.join(cases)+' 
 (out/'Constants.swift').write_text(constant_source+'\n')
 (out/'CharacteristicMapper.swift').write_text(mapper)
 (out/'DeviceMap.swift').write_text(map_source)
+(out/'BridgeMetadata.swift').write_text(sources['bridge'].replace('import HomeKit', 'import Foundation'))
 (out/'Extracted.swift').write_text('import Foundation\n@MainActor final class FixtureManager {\n'
     +'let homes: [HMHome]; let cache = CharacteristicCache(); static let isDemoMode = false\n'
-    +'private let reachability = ReachabilityTracker()\n'
+    +'var clockOffset: TimeInterval = 0\n'
+    +'private lazy var reachability = ReachabilityTracker(now: { [unowned self] in Date().addingTimeInterval(self.clockOffset) })\n'
+    +'func recover(_ id: String) async { _ = await reachability.read(accessoryID: id, homeKitReachable: false, allowRecovery: true, timeout: 1) { $0(true) } }\n'
     +'init(_ homes: [HMHome]) { self.homes = homes }\n'
     +'func waitForReady() async {}\nfunc warmCache() async { fatalError("fixture must never refresh") }\n'
     +'\n'.join(manager)+'\n}\nenum AccessoryModel {\n'+preferred+'\n'+'\n'.join(model)+'\n}\n')

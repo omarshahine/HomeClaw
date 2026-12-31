@@ -96,6 +96,15 @@ import Foundation
         controller.iOSBridge = bridge
         let wantedIDs = Set(wanted.map { $0.uniqueIdentifier.uuidString })
         let selectedAll = Set(home.accessories.map { $0.uniqueIdentifier.uuidString })
+        targetLamp.isReachable = false
+        manager.recoveredAccessory = targetLamp.uniqueIdentifier
+        let recovered = (manager.buildMenuData()["rooms"] as? [[String: Any]] ?? [])
+            .flatMap { $0["accessories"] as? [[String: Any]] ?? [] }
+            .first { $0["id"] as? String == targetLamp.uniqueIdentifier.uuidString }
+        try require(recovered?["reachable"] as? Bool == true && recovered?["homekit_reachable"] as? Bool == false,
+                    "Menu reports recovery and retains HomeKit's write eligibility")
+        targetLamp.isReachable = true
+        manager.recoveredAccessory = nil
         let base = manager.buildMenuData()
         for menu in [controller.fixtureMenu(base), controller.fixtureMenu(nil, ready: true), controller.fixtureMenu(nil)] {
             for title in ["Launch at Login", "Settings…", "Star HomeClaw on GitHub"] {

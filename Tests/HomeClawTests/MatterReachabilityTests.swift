@@ -162,6 +162,23 @@ final class ReachabilityRecoveryTests: XCTestCase {
         XCTAssertEqual(accessories.map(\.reads), [0])
     }
 
+    func testRecoveryExpiresAndFallsBackToHomeKit() async {
+        let accessory = FakeAccessory()
+        var now = Date()
+        let tracker = ReachabilityTracker(now: { now })
+        let result = await tracker.read(
+            accessoryID: accessory.id, homeKitReachable: false, allowRecovery: true,
+            timeout: 1, start: accessory.read
+        )
+        guard let observedAt = result.observedAt else { return XCTFail("Missing successful read time") }
+        now = observedAt.addingTimeInterval(59)
+        XCTAssertTrue(tracker.reportedReachability(accessoryID: accessory.id, homeKitReachable: false))
+        now = observedAt.addingTimeInterval(60)
+        XCTAssertFalse(tracker.reportedReachability(accessoryID: accessory.id, homeKitReachable: false))
+        XCTAssertTrue(tracker.reportedReachability(accessoryID: accessory.id, homeKitReachable: true))
+        XCTAssertEqual(accessory.reads, 1)
+    }
+
     func testOverlappingProbePreservesSuccessfulRecovery() async {
         let tracker = ReachabilityTracker()
         var secondProbe: Task<CharacteristicReadAttestation, Never>?

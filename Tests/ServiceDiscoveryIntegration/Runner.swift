@@ -68,6 +68,25 @@ import Foundation
         let map = await manager.deviceMap()
         try check("device map exposes the same distinct services", channelsCorrect(row(devices(map), a)))
         try check("device map aliases include both service names", Set(row(devices(map), a)["aliases"] as? [String] ?? []).isSuperset(of: ["餐厅灯", "厨房灯"]))
+        single.bridgedAccessories = [readOnly]
+        await manager.recover(single.uniqueIdentifier.uuidString)
+        let recoveredList = await manager.listAccessories()
+        let recoveredSearch = await manager.searchAccessories(query: "Single switch")
+        let recoveredMap = await manager.deviceMap()
+        let recoveredDevices = devices(recoveredMap)
+        try check("list, search and map agree on recovered reachability",
+                  [row(recoveredList, single), row(recoveredSearch, single), row(recoveredDevices, single)]
+                    .allSatisfy { $0["reachable"] as? Bool == true })
+        try check("bridge summary and map counts use recovered reachability",
+                  [row(recoveredList, readOnly), row(recoveredDevices, readOnly)].allSatisfy {
+                      ($0["bridge"] as? [String: Any])?["reachable"] as? Bool == true
+                  } && (recoveredMap["stats"] as? [String: Any])?["reachable"] as? Int == 5)
+        manager.clockOffset = 60
+        let expiredList = await manager.listAccessories()
+        let expiredSearch = await manager.searchAccessories(query: "Single switch")
+        try check("list and search use the HomeKit flag after recovery expires",
+                  [row(expiredList, single), row(expiredSearch, single)]
+                    .allSatisfy { $0["reachable"] as? Bool == false })
         HomeClawConfig.shared.filterMode = "allowlist"
         HomeClawConfig.shared.allowedIDs = [a.uniqueIdentifier.uuidString]
         let selected = await manager.searchAccessories(query: "厨房灯", category: "lightbulb")

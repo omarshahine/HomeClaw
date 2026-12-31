@@ -271,7 +271,8 @@ enum DeviceMap {
     static func buildMap(
         homes: [HMHome],
         filter: ([HMAccessory]) -> [HMAccessory],
-        cache: CharacteristicCache
+        cache: CharacteristicCache,
+        isReachable: (HMAccessory) -> Bool
     ) -> [String: Any] {
         let timestamp = ISO8601DateFormatter().string(from: Date())
 
@@ -284,7 +285,8 @@ enum DeviceMap {
         let allowedAccessoryIDs = Set(allFiltered.map(\.uniqueIdentifier))
         let bridgeMetadata = BridgeMetadata(
             homes: homes,
-            isAccessoryVisible: { allowedAccessoryIDs.contains($0.uniqueIdentifier) }
+            isAccessoryVisible: { allowedAccessoryIDs.contains($0.uniqueIdentifier) },
+            isReachable: isReachable
         )
 
         // Stats
@@ -317,8 +319,9 @@ enum DeviceMap {
                         let semanticType = inferSemanticType(for: accessory)
                         let controllable = controllableCharacteristics(for: accessory)
                         let cachedState = cache.cachedState(for: id.uuidString)
+                        let reachable = isReachable(accessory)
                         let summary = stateSummary(
-                            from: cachedState, category: category, reachable: accessory.isReachable
+                            from: cachedState, category: category, reachable: reachable
                         )
                         let aliases = generateAliases(
                             accessory: accessory, semanticType: semanticType,
@@ -332,7 +335,7 @@ enum DeviceMap {
 
                         // Stats
                         semanticTypeCounts[semanticType.rawValue, default: 0] += 1
-                        if accessory.isReachable { reachableCount += 1 }
+                        if reachable { reachableCount += 1 }
 
                         var device: [String: Any] = [
                             "id": id.uuidString,
@@ -343,7 +346,7 @@ enum DeviceMap {
                             "aliases": aliases,
                             "controllable": controllable,
                             "state_summary": summary,
-                            "reachable": accessory.isReachable,
+                            "reachable": reachable,
                         ]
 
                         let channels = ServiceDiscovery.summaries(AccessoryModel.discoveryServices(of: accessory))

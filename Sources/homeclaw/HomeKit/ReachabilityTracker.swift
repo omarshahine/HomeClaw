@@ -9,8 +9,17 @@ import Foundation
 @MainActor
 final class ReachabilityTracker {
     private var lastKnown: [String: Bool] = [:]
-    private var recovered: [String: UUID] = [:]
+    private struct Recovery: Equatable {
+        let probe: UUID
+        let observedAt: Date
+    }
+
+    private static let recoveryMaxAge: TimeInterval = 60
+    private let now: () -> Date
+    private var recovered: [String: Recovery] = [:]
     private var pendingProbes: [String: Set<UUID>] = [:]
+
+    init(now: @escaping () -> Date = Date.init) { self.now = now }
 
     /// Records the current reachability without reporting a change. Only fills
     /// in accessories that have no known value yet, so a delegate callback that
@@ -39,7 +48,10 @@ final class ReachabilityTracker {
     }
 
     func reportedReachability(accessoryID: String, homeKitReachable: Bool) -> Bool {
-        homeKitReachable || recovered[accessoryID] != nil
+        if homeKitReachable { return true }
+        guard let recovery = recovered[accessoryID] else { return false }
+        let age = now().timeIntervalSince(recovery.observedAt)
+        return age >= 0 && age < Self.recoveryMaxAge
     }
 
     func read(
@@ -67,8 +79,8 @@ final class ReachabilityTracker {
         if pendingProbes[accessoryID]?.isEmpty == true {
             pendingProbes.removeValue(forKey: accessoryID)
         }
-        if result.succeeded {
-            recovered[accessoryID] = probe
+        if let observedAt = result.observedAt {
+            recovered[accessoryID] = Recovery(probe: probe, observedAt: observedAt)
         } else if recovered[accessoryID] == previousRecovery {
             // A failed probe cannot erase a concurrent probe's successful read.
             recovered.removeValue(forKey: accessoryID)

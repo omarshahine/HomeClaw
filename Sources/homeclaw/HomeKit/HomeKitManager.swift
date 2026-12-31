@@ -565,7 +565,7 @@ final class HomeKitManager: NSObject, Observable {
         await waitForReady()
         if Self.isDemoMode { return DemoFixtures.roomSummaries() }
         let targetHomes = filteredHomes(homeID: homeID)
-        let bridgeMetadata = BridgeMetadata(homes: targetHomes, isAccessoryVisible: isAccessoryAllowed)
+        let bridgeMetadata = BridgeMetadata(homes: targetHomes, isAccessoryVisible: isAccessoryAllowed, isReachable: reportedReachability)
         var result: [[String: Any]] = []
         for home in targetHomes {
             for room in home.rooms {
@@ -578,7 +578,8 @@ final class HomeKitManager: NSObject, Observable {
                         accessory,
                         cachedState: cache.cachedState(for: id),
                         bridge: bridgeMetadata.bridgeSummary(for: accessory),
-                        bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory)
+                        bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory),
+                        reachable: reportedReachability(of: accessory)
                     )
                 }
                 result.append(dict)
@@ -617,7 +618,7 @@ final class HomeKitManager: NSObject, Observable {
         let allFiltered = targetHomes.flatMap { filterAccessories($0.accessories) }
         let displayNames = DeviceMap.computeDisplayNames(for: allFiltered)
         let roomZones = buildRoomZoneLookup(for: targetHomes)
-        let bridgeMetadata = BridgeMetadata(homes: targetHomes, isAccessoryVisible: isAccessoryAllowed)
+        let bridgeMetadata = BridgeMetadata(homes: targetHomes, isAccessoryVisible: isAccessoryAllowed, isReachable: reportedReachability)
 
         let result = filtered.map { accessory in
             let id = accessory.uniqueIdentifier
@@ -660,7 +661,8 @@ final class HomeKitManager: NSObject, Observable {
         }
         let bridgeMetadata = BridgeMetadata(
             homes: findHome(for: accessory).map { [$0] } ?? filteredHomes(homeID: homeID),
-            isAccessoryVisible: isAccessoryAllowed
+            isAccessoryVisible: isAccessoryAllowed,
+            isReachable: reportedReachability
         )
         var detail = AccessoryModel.accessoryDetail(
             accessory,
@@ -690,7 +692,7 @@ final class HomeKitManager: NSObject, Observable {
         }
         guard let accessory = try findAccessory(id: id, homeID: homeID), isAccessoryAllowed(accessory),
               let home = findHome(for: accessory) else { throw ControlError.accessoryNotFound(id) }
-        guard accessory.isReachable else { throw ControlError.accessoryUnreachable(id) }
+        guard reportedReachability(of: accessory) else { throw ControlError.accessoryUnreachable(id) }
         var snapshot = try await MatterEnergyReader.read(home: home, accessory: accessory) {
             homes.first { $0.uniqueIdentifier == home.uniqueIdentifier }
         }
@@ -777,7 +779,7 @@ final class HomeKitManager: NSObject, Observable {
         var errorDescription: String? {
             switch self {
             case .accessoryNotFound(let id): "Accessory not found: \(id)"
-            case .accessoryUnreachable(let name): "Accessory unreachable: \(name)"
+            case .accessoryUnreachable(let name): "HomeKit reports the accessory offline: \(name)"
             case .characteristicNotFound(let name): "Characteristic not found: \(name)"
             case .characteristicNotWritable(let name): "Characteristic not writable: \(name)"
             case .invalidValue(let detail): "Invalid value: \(detail)"
@@ -970,12 +972,14 @@ final class HomeKitManager: NSObject, Observable {
 
         let bridgeMetadata = BridgeMetadata(
             homes: findHome(for: accessory).map { [$0] } ?? filteredHomes(homeID: homeID),
-            isAccessoryVisible: isAccessoryAllowed
+            isAccessoryVisible: isAccessoryAllowed,
+            isReachable: reportedReachability
         )
         var result = AccessoryModel.accessorySummary(
             accessory,
             bridge: bridgeMetadata.bridgeSummary(for: accessory),
-            bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory)
+            bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory),
+            reachable: reportedReachability(of: accessory)
         )
 
         // The summary's flat `state` map keys on characteristic name, so on a multi-gang
@@ -5809,7 +5813,7 @@ final class HomeKitManager: NSObject, Observable {
 
         let filtered = filterAccessories(results)
         let roomZones = buildRoomZoneLookup(for: targetHomes)
-        let bridgeMetadata = BridgeMetadata(homes: targetHomes, isAccessoryVisible: isAccessoryAllowed)
+        let bridgeMetadata = BridgeMetadata(homes: targetHomes, isAccessoryVisible: isAccessoryAllowed, isReachable: reportedReachability)
 
         let output = filtered.map { accessory in
             let id = accessory.uniqueIdentifier
@@ -5836,7 +5840,9 @@ final class HomeKitManager: NSObject, Observable {
         await waitForReady()
         if Self.isDemoMode { return DemoFixtures.deviceMap() }
         let targetHomes = filteredHomes(homeID: homeID)
-        let result = DeviceMap.buildMap(homes: targetHomes, filter: filterAccessories, cache: cache)
+        let result = DeviceMap.buildMap(
+            homes: targetHomes, filter: filterAccessories, cache: cache, isReachable: reportedReachability
+        )
         if cache.isStale { Task { await warmCache() } }
         return result
     }
@@ -5849,7 +5855,7 @@ final class HomeKitManager: NSObject, Observable {
         await waitForReady()
         if Self.isDemoMode { return DemoFixtures.allAccessoriesWithHome() }
         refreshSavedReferences()
-        let bridgeMetadata = BridgeMetadata(homes: homes)
+        let bridgeMetadata = BridgeMetadata(homes: homes, isReachable: reportedReachability)
         return homes.flatMap { home in
             home.accessories.map { accessory in
                 let id = accessory.uniqueIdentifier.uuidString
@@ -5857,7 +5863,7 @@ final class HomeKitManager: NSObject, Observable {
                     "id": id,
                     "name": accessory.name,
                     "category": CharacteristicMapper.inferredCategoryName(for: accessory),
-                    "reachable": accessory.isReachable,
+                    "reachable": reportedReachability(of: accessory),
                     "home_name": home.name,
                     "home_id": home.uniqueIdentifier.uuidString,
                 ]
@@ -5913,7 +5919,7 @@ final class HomeKitManager: NSObject, Observable {
         guard let selectedHome = targetHomes.first else {
             return ["ready": true, "selected_home": "", "homes": [], "scenes": [], "rooms": []]
         }
-        let bridgeMetadata = BridgeMetadata(homes: [selectedHome], isAccessoryVisible: isAccessoryAllowed)
+        let bridgeMetadata = BridgeMetadata(homes: [selectedHome], isAccessoryVisible: isAccessoryAllowed, isReachable: reportedReachability)
 
         let homesList: [[String: Any]] = homes.map { home in
             [
@@ -5948,12 +5954,15 @@ final class HomeKitManager: NSObject, Observable {
             let accessories: [[String: Any]] = filtered
                 .map { accessory in
                     let id = accessory.uniqueIdentifier.uuidString
-                    return AccessoryModel.accessorySummary(
+                    var summary = AccessoryModel.accessorySummary(
                         accessory,
                         cachedState: cache.cachedState(for: id),
                         bridge: bridgeMetadata.bridgeSummary(for: accessory),
-                        bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory)
+                        bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory),
+                        reachable: reportedReachability(of: accessory)
                     )
+                    summary["homekit_reachable"] = accessory.isReachable
+                    return summary
                 }
                 .sorted { a, b in
                     let catA = a["category"] as? String ?? "other"

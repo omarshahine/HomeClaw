@@ -2,6 +2,25 @@ import Foundation
 
 @main @MainActor struct Runner {
     static var failures = 0
+    static func directSweep() async {
+        for succeeds in [true, false] {
+            let accessory = HMAccessory("Fixture", serial: succeeds ? "fixture-serial" : nil, [
+                ("fixture.probe.first", "on"),
+                ("fixture.probe.second", "on"),
+            ])
+            accessory.isReachable = false
+            let probe = accessory.value("serial_number")
+            let first = accessory.value("fixture.probe.first")
+            let second = accessory.value("fixture.probe.second")
+            let report = await HomeKitManager().readSupportedValues(for: accessory)
+            expect(probe.reads, 1, "Direct sweep starts one recovery probe")
+            expect(first.reads, succeeds ? 1 : 0, "First remaining characteristic read count")
+            expect(second.reads, succeeds ? 1 : 0, "Direct sweep continues only after successful recovery")
+            expect(report.attestation(for: probe.uniqueIdentifier)?.succeeded, succeeds, "Probe attestation")
+            expect(report.attestation(for: second.uniqueIdentifier)?.succeeded, succeeds, "Remaining row attestation")
+        }
+    }
+
     static func expect<T: Equatable>(_ actual: T, _ expected: T, _ text: String) {
         print("\(actual == expected ? "ok  " : "FAIL") \(text)\(actual == expected ? "" : ": \(actual), expected \(expected)")")
         if actual != expected { failures += 1 }
@@ -100,6 +119,7 @@ import Foundation
     }
 
     static func main() async {
+        await directSweep()
         URLProtocol.registerClass(WebhookReceiver.self)
         defer { try? FileManager.default.removeItem(at: fixtureDirectory) }
         let config = HomeClawConfig.shared

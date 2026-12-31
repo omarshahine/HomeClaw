@@ -27,6 +27,7 @@ methods = [extract(signature) for signature in (
     'func refreshSavedReferences()', 'private func updateSavedReferences()', 'private func warmRecoveredAccessories()',
     'private func nextRecoveredAccessory()', 'private var exposedDeviceHash: String', 'private func isFirstValue(',
     'func warmCache()', 'private func warm(_ accessory:', 'private func readValueWithTimeout(',
+    'func readSupportedValues(for accessory:', 'private func readDirectValue(', 'private func reportedReachability(',
     'private nonisolated static func logReadTimeout(', 'private static func startRead(',
     'private func filterAccessories(_ accessories:', 'private func isAccessoryAllowed(_ accessory:',
     'private func findHome(for accessory:', 'nonisolated func accessoryDidUpdateReachability(',
@@ -36,7 +37,7 @@ methods = [extract(signature) for signature in (
     'import Foundation\n@MainActor final class HomeKitManager {\nstatic let isDemoMode = false\n'
     'var homes: [HMHome] = []\nvar menuPushes = 0\nfunc scheduleMenuDataPush() { menuPushes += 1 }\n'
     'var recoveredIsEmpty: Bool { recoveredAccessoryIDs.isEmpty && !isWarmingRecovered }\n'
-    + '\n'.join(state + methods) + '\n}\n')
+    + '\n'.join(state + [method.replace("private func readSupportedValues", "func readSupportedValues") for method in methods]) + '\n}\n')
 
 # The fixture must never touch the settings of the installed app.
 config = (root / 'Sources/homeclaw/Shared/HomeClawConfig.swift').read_text()
