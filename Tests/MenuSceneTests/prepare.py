@@ -72,9 +72,10 @@ model = [extract(sources["model"], signature) for signature in [
 (out / "ExtractedMethods.swift").write_text(
     "import Foundation\n@MainActor final class FixtureManager {\n"
     + (root / "Tests/MenuSceneTests/ManagerMembers.swift.txt").read_text()
+    + "var recoveredAccessory: UUID?\nprivate func reportedReachability(of accessory: HMAccessory) -> Bool { accessory.isReachable || accessory.uniqueIdentifier == recoveredAccessory }\n"
     + "\n".join(methods) + "\n}\n@MainActor enum AccessoryModel {\n"
-    + """static func accessorySummary(_ accessory: HMAccessory, cachedState: [String: String], bridge: [String: Any]?, bridgedAccessoryIDs: [String]) -> [String: Any] {
-        ["id": accessory.uniqueIdentifier.uuidString, "name": accessory.name, "category": accessory.category, "reachable": true, "state": cachedState]
+    + """static func accessorySummary(_ accessory: HMAccessory, cachedState: [String: String], bridge: [String: Any]?, bridgedAccessoryIDs: [String], reachable: Bool) -> [String: Any] {
+        ["id": accessory.uniqueIdentifier.uuidString, "name": accessory.name, "category": accessory.category, "reachable": reachable, "state": cachedState]
     }
 """ + "\n".join(model) + "\n}\n")
 (out / "source-hashes.json").write_text(json.dumps({

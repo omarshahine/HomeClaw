@@ -22,7 +22,11 @@ final class HMService {
 final class HMAccessory {
     let uniqueIdentifier: UUID; let name: String; let services: [HMService]
     let category: HMCategory; weak var room: HMRoom?
-    let manufacturer: String? = nil; let isReachable = true; let matterNodeID: UInt64? = nil
+    let model: String? = nil
+    let firmwareVersion: String? = nil
+    var bridgedAccessories: [HMAccessory] = []
+    let uniqueIdentifiersForBridgedAccessories: [UUID]? = nil
+    let manufacturer: String? = nil; var isReachable = true; let matterNodeID: UInt64? = nil
     init(_ n: Int, _ name: String, services: [HMService]) {
         uniqueIdentifier = fixtureID(n); self.name = name; self.services = services
         category = HMCategory(categoryType: HMAccessoryCategoryTypeSwitch)
@@ -49,11 +53,6 @@ struct CharacteristicCache {
     // Deliberately contradicts kitchen's real last-known service value. Services
     // must not inherit a collapsed accessory-wide cache value.
     func cachedState(for id: String) -> [String: String] { ["power": "true"] }
-}
-struct BridgeMetadata {
-    init(homes: [HMHome], isAccessoryVisible: (HMAccessory) -> Bool) {}
-    func bridgeSummary(for accessory: HMAccessory) -> [String: Any]? { nil }
-    func bridgedAccessoryIDs(for accessory: HMAccessory) -> [String] { [] }
 }
 enum DemoFixtures {
     static func accessorySummaries() -> [[String: Any]] { [] }

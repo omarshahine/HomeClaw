@@ -16,7 +16,11 @@ struct BridgeMetadata {
     private let bridgeByAccessoryID: [UUID: [String: Any]]
     private let bridgedAccessoryIDsByBridgeID: [UUID: [String]]
 
-    init(homes: [HMHome], isAccessoryVisible: (HMAccessory) -> Bool = { _ in true }) {
+    init(
+        homes: [HMHome],
+        isAccessoryVisible: (HMAccessory) -> Bool = { _ in true },
+        isReachable: (HMAccessory) -> Bool = { $0.isReachable }
+    ) {
         var bridgeByAccessoryID: [UUID: [String: Any]] = [:]
         var bridgedAccessoryIDsByBridgeID: [UUID: [String]] = [:]
 
@@ -45,7 +49,7 @@ struct BridgeMetadata {
                 guard !visibleChildIDs.isEmpty else { continue }
 
                 bridgedAccessoryIDsByBridgeID[bridge.uniqueIdentifier] = visibleChildIDs.map(\.uuidString)
-                let summary = Self.bridgeSummary(for: bridge)
+                let summary = Self.bridgeSummary(for: bridge, reachable: isReachable(bridge))
                 for childID in visibleChildIDs {
                     bridgeByAccessoryID[childID] = summary
                 }
@@ -80,12 +84,12 @@ struct BridgeMetadata {
         }
     }
 
-    private static func bridgeSummary(for bridge: HMAccessory) -> [String: Any] {
+    private static func bridgeSummary(for bridge: HMAccessory, reachable: Bool) -> [String: Any] {
         var dict: [String: Any] = [
             "id": bridge.uniqueIdentifier.uuidString,
             "name": bridge.name,
             "category": CharacteristicMapper.inferredCategoryName(for: bridge),
-            "reachable": bridge.isReachable,
+            "reachable": reachable,
         ]
 
         if let room = bridge.room {

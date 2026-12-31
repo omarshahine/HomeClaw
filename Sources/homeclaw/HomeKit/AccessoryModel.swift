@@ -78,13 +78,14 @@ enum AccessoryModel {
         displayName: String? = nil,
         semanticType: String? = nil,
         bridge: [String: Any]? = nil,
-        bridgedAccessoryIDs: [String] = []
+        bridgedAccessoryIDs: [String] = [],
+        reachable: Bool? = nil
     ) -> [String: Any] {
         var dict: [String: Any] = [
             "id": accessory.uniqueIdentifier.uuidString,
             "name": accessory.name,
             "category": CharacteristicMapper.inferredCategoryName(for: accessory),
-            "reachable": accessory.isReachable,
+            "reachable": reachable ?? accessory.isReachable,
         ]
         if let room = accessory.room {
             dict["room"] = room.name
@@ -162,13 +163,14 @@ enum AccessoryModel {
         _ accessory: HMAccessory,
         bridge: [String: Any]? = nil,
         bridgedAccessoryIDs: [String] = [],
-        readReport: AccessoryReadReport? = nil
+        readReport: AccessoryReadReport? = nil,
+        reachable: Bool? = nil
     ) -> [String: Any] {
         var dict: [String: Any] = [
             "id": accessory.uniqueIdentifier.uuidString,
             "name": accessory.name,
             "category": CharacteristicMapper.inferredCategoryName(for: accessory),
-            "reachable": accessory.isReachable,
+            "reachable": reachable ?? accessory.isReachable,
             "bridged": accessory.isBridged,
         ]
         if let room = accessory.room {

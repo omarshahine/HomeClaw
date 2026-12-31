@@ -16,6 +16,7 @@ final class HMAccessory {
     let name: String
     let category: String
     let room: HMRoom?
+    var isReachable = true
     init(_ n: Int, _ name: String, room: HMRoom?, category: String = "lightbulb") {
         uniqueIdentifier = fixtureID(n); self.name = name; self.room = room; self.category = category
     }
@@ -69,7 +70,7 @@ struct FixtureCache {
     func cachedState(for id: String) -> [String: String] { ["power": "false"] }
 }
 @MainActor struct BridgeMetadata {
-    init(homes: [HMHome], isAccessoryVisible: (HMAccessory) -> Bool) {}
+    init(homes: [HMHome], isAccessoryVisible: (HMAccessory) -> Bool, isReachable: (HMAccessory) -> Bool) {}
     func bridgeSummary(for accessory: HMAccessory) -> [String: Any]? { nil }
     func bridgedAccessoryIDs(for accessory: HMAccessory) -> [String] { [] }
 }

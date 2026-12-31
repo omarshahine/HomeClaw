@@ -388,6 +388,7 @@ public class MacOSController: NSObject, iOS2Mac, NSMenuDelegate {
         let id = accessory["id"] as? String ?? ""
         let category = accessory["category"] as? String ?? "other"
         let reachable = accessory["reachable"] as? Bool ?? false
+        let canControl = accessory["homekit_reachable"] as? Bool ?? reachable
         let state = accessory["state"] as? [String: String] ?? [:]
 
         // Skip infrastructure devices that aren't user-controllable
@@ -406,7 +407,7 @@ public class MacOSController: NSObject, iOS2Mac, NSMenuDelegate {
         case .toggle(let isOn):
             let item = NSMenuItem(
                 title: name,
-                action: reachable ? #selector(toggleAccessory(_:)) : nil,
+                action: canControl ? #selector(toggleAccessory(_:)) : nil,
                 keyEquivalent: "")
             item.target = self
             item.representedObject = ["id": id, "category": category]
@@ -414,13 +415,13 @@ public class MacOSController: NSObject, iOS2Mac, NSMenuDelegate {
                 systemSymbolName: symbolForCategory(category, isOn: isOn),
                 accessibilityDescription: nil)
             if isOn { item.state = .on }
-            if !reachable { item.isEnabled = false }
+            if !canControl { item.isEnabled = false }
             item.indentationLevel = 1
             menu.addItem(item)
 
             // Brightness as a separate item below the toggle (NSMenu items with
             // submenus don't fire their action on click — they open the submenu)
-            if reachable && category == "lightbulb" && isOn {
+            if canControl && category == "lightbulb" && isOn {
                 let currentBrightness = state["brightness"].flatMap(Int.init)
                 let brightnessTitle = currentBrightness.map { "Brightness: \($0)%" } ?? "Brightness"
                 let brightnessItem = NSMenuItem(

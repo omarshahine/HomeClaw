@@ -165,7 +165,7 @@ export const TOOLS: ToolDef[] = [
 	},
 	{
 		name: 'homekit_get_lock_state',
-		description: 'Read only one lock service current bolt state with a six-second read timeout. Requires exact UUIDs. Check read.succeeded and observed_at; other values are last_known. Never locks or unlocks.',
+		description: 'Read only one lock service current bolt state with a six-second read timeout, two seconds when HomeKit reports offline. Requires exact UUIDs. Check read.succeeded and observed_at; other values are last_known. Never locks or unlocks.',
 		parameters: Type.Object({
 			accessory: Type.String({ description: 'Exact accessory UUID' }),
 			home_id: Type.String({ description: 'Exact home UUID' }),

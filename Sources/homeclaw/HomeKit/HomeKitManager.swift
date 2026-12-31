@@ -319,7 +319,7 @@ final class HomeKitManager: NSObject, Observable {
     private let cache = CharacteristicCache.shared
     private var isWarmingCache = false
     /// Last-known reachability per accessory, used to drop no-op delegate callbacks.
-    private var reachability = ReachabilityTracker()
+    private let reachability = ReachabilityTracker()
     private var menuPushTask: Task<Void, Never>?
     private var hydrationRetryTask: Task<Void, Never>?
     private var savedReferenceTask: Task<Void, Never>?
@@ -565,7 +565,7 @@ final class HomeKitManager: NSObject, Observable {
         await waitForReady()
         if Self.isDemoMode { return DemoFixtures.roomSummaries() }
         let targetHomes = filteredHomes(homeID: homeID)
-        let bridgeMetadata = BridgeMetadata(homes: targetHomes, isAccessoryVisible: isAccessoryAllowed)
+        let bridgeMetadata = BridgeMetadata(homes: targetHomes, isAccessoryVisible: isAccessoryAllowed, isReachable: reportedReachability)
         var result: [[String: Any]] = []
         for home in targetHomes {
             for room in home.rooms {
@@ -578,7 +578,8 @@ final class HomeKitManager: NSObject, Observable {
                         accessory,
                         cachedState: cache.cachedState(for: id),
                         bridge: bridgeMetadata.bridgeSummary(for: accessory),
-                        bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory)
+                        bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory),
+                        reachable: reportedReachability(of: accessory)
                     )
                 }
                 result.append(dict)
@@ -617,7 +618,7 @@ final class HomeKitManager: NSObject, Observable {
         let allFiltered = targetHomes.flatMap { filterAccessories($0.accessories) }
         let displayNames = DeviceMap.computeDisplayNames(for: allFiltered)
         let roomZones = buildRoomZoneLookup(for: targetHomes)
-        let bridgeMetadata = BridgeMetadata(homes: targetHomes, isAccessoryVisible: isAccessoryAllowed)
+        let bridgeMetadata = BridgeMetadata(homes: targetHomes, isAccessoryVisible: isAccessoryAllowed, isReachable: reportedReachability)
 
         let result = filtered.map { accessory in
             let id = accessory.uniqueIdentifier
@@ -630,7 +631,8 @@ final class HomeKitManager: NSObject, Observable {
                 displayName: displayNames[id],
                 semanticType: semanticType.rawValue,
                 bridge: bridgeMetadata.bridgeSummary(for: accessory),
-                bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory)
+                bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory),
+                reachable: reportedReachability(of: accessory)
             )
         }
         if cache.isStale { Task { await warmCache() } }
@@ -659,13 +661,15 @@ final class HomeKitManager: NSObject, Observable {
         }
         let bridgeMetadata = BridgeMetadata(
             homes: findHome(for: accessory).map { [$0] } ?? filteredHomes(homeID: homeID),
-            isAccessoryVisible: isAccessoryAllowed
+            isAccessoryVisible: isAccessoryAllowed,
+            isReachable: reportedReachability
         )
         var detail = AccessoryModel.accessoryDetail(
             accessory,
             bridge: bridgeMetadata.bridgeSummary(for: accessory),
             bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory),
-            readReport: readReport
+            readReport: readReport,
+            reachable: reportedReachability(of: accessory)
         )
         if let readReport {
             detail = readReport.applyingFreshness(to: detail)
@@ -688,7 +692,7 @@ final class HomeKitManager: NSObject, Observable {
         }
         guard let accessory = try findAccessory(id: id, homeID: homeID), isAccessoryAllowed(accessory),
               let home = findHome(for: accessory) else { throw ControlError.accessoryNotFound(id) }
-        guard accessory.isReachable else { throw ControlError.accessoryUnreachable(id) }
+        guard reportedReachability(of: accessory) else { throw ControlError.accessoryUnreachable(id) }
         var snapshot = try await MatterEnergyReader.read(home: home, accessory: accessory) {
             homes.first { $0.uniqueIdentifier == home.uniqueIdentifier }
         }
@@ -723,15 +727,17 @@ final class HomeKitManager: NSObject, Observable {
             $0.characteristicType == HMCharacteristicTypeCurrentLockMechanismState
                 && $0.properties.contains(HMCharacteristicPropertyReadable)
         }, kind: "current lock state")
-        let attestation = !Task.isCancelled && accessory.isReachable
-            ? await readValueWithTimeout(current, timeout: LockStateRead.timeout)
-            : .completed(succeeded: false)
+        let attestation = await readDirectValue(
+            current, accessory: accessory, allowRecovery: true, timeout: LockStateRead.timeout
+        )
         var report = AccessoryReadReport()
         report.record(characteristicID: current.uniqueIdentifier, attestation: attestation)
         // Permission can change while the HomeKit read is suspended.
         guard isAccessoryAllowed(accessory), homes.contains(where: { $0.uniqueIdentifier == homeUUID }) else { return nil }
         if attestation.succeeded { updateCacheFromAccessory(accessory, readReport: report) }
-        let detail = AccessoryModel.accessoryDetail(accessory, readReport: report)
+        let detail = AccessoryModel.accessoryDetail(
+            accessory, readReport: report, reachable: reportedReachability(of: accessory)
+        )
         var payload = try LockStateRead.payload(detail: detail, serviceID: service.uniqueIdentifier.uuidString, report: report)
         payload["home_id"] = home.uniqueIdentifier.uuidString
         return payload
@@ -773,7 +779,7 @@ final class HomeKitManager: NSObject, Observable {
         var errorDescription: String? {
             switch self {
             case .accessoryNotFound(let id): "Accessory not found: \(id)"
-            case .accessoryUnreachable(let name): "Accessory unreachable: \(name)"
+            case .accessoryUnreachable(let name): "HomeKit reports the accessory offline: \(name)"
             case .characteristicNotFound(let name): "Characteristic not found: \(name)"
             case .characteristicNotWritable(let name): "Characteristic not writable: \(name)"
             case .invalidValue(let detail): "Invalid value: \(detail)"
@@ -966,12 +972,14 @@ final class HomeKitManager: NSObject, Observable {
 
         let bridgeMetadata = BridgeMetadata(
             homes: findHome(for: accessory).map { [$0] } ?? filteredHomes(homeID: homeID),
-            isAccessoryVisible: isAccessoryAllowed
+            isAccessoryVisible: isAccessoryAllowed,
+            isReachable: reportedReachability
         )
         var result = AccessoryModel.accessorySummary(
             accessory,
             bridge: bridgeMetadata.bridgeSummary(for: accessory),
-            bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory)
+            bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory),
+            reachable: reportedReachability(of: accessory)
         )
 
         // The summary's flat `state` map keys on characteristic name, so on a multi-gang
@@ -5805,7 +5813,7 @@ final class HomeKitManager: NSObject, Observable {
 
         let filtered = filterAccessories(results)
         let roomZones = buildRoomZoneLookup(for: targetHomes)
-        let bridgeMetadata = BridgeMetadata(homes: targetHomes, isAccessoryVisible: isAccessoryAllowed)
+        let bridgeMetadata = BridgeMetadata(homes: targetHomes, isAccessoryVisible: isAccessoryAllowed, isReachable: reportedReachability)
 
         let output = filtered.map { accessory in
             let id = accessory.uniqueIdentifier
@@ -5818,7 +5826,8 @@ final class HomeKitManager: NSObject, Observable {
                 displayName: displayNames[id],
                 semanticType: semanticType.rawValue,
                 bridge: bridgeMetadata.bridgeSummary(for: accessory),
-                bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory)
+                bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory),
+                reachable: reportedReachability(of: accessory)
             )
         }
         if cache.isStale { Task { await warmCache() } }
@@ -5831,7 +5840,9 @@ final class HomeKitManager: NSObject, Observable {
         await waitForReady()
         if Self.isDemoMode { return DemoFixtures.deviceMap() }
         let targetHomes = filteredHomes(homeID: homeID)
-        let result = DeviceMap.buildMap(homes: targetHomes, filter: filterAccessories, cache: cache)
+        let result = DeviceMap.buildMap(
+            homes: targetHomes, filter: filterAccessories, cache: cache, isReachable: reportedReachability
+        )
         if cache.isStale { Task { await warmCache() } }
         return result
     }
@@ -5844,7 +5855,7 @@ final class HomeKitManager: NSObject, Observable {
         await waitForReady()
         if Self.isDemoMode { return DemoFixtures.allAccessoriesWithHome() }
         refreshSavedReferences()
-        let bridgeMetadata = BridgeMetadata(homes: homes)
+        let bridgeMetadata = BridgeMetadata(homes: homes, isReachable: reportedReachability)
         return homes.flatMap { home in
             home.accessories.map { accessory in
                 let id = accessory.uniqueIdentifier.uuidString
@@ -5852,7 +5863,7 @@ final class HomeKitManager: NSObject, Observable {
                     "id": id,
                     "name": accessory.name,
                     "category": CharacteristicMapper.inferredCategoryName(for: accessory),
-                    "reachable": accessory.isReachable,
+                    "reachable": reportedReachability(of: accessory),
                     "home_name": home.name,
                     "home_id": home.uniqueIdentifier.uuidString,
                 ]
@@ -5908,7 +5919,7 @@ final class HomeKitManager: NSObject, Observable {
         guard let selectedHome = targetHomes.first else {
             return ["ready": true, "selected_home": "", "homes": [], "scenes": [], "rooms": []]
         }
-        let bridgeMetadata = BridgeMetadata(homes: [selectedHome], isAccessoryVisible: isAccessoryAllowed)
+        let bridgeMetadata = BridgeMetadata(homes: [selectedHome], isAccessoryVisible: isAccessoryAllowed, isReachable: reportedReachability)
 
         let homesList: [[String: Any]] = homes.map { home in
             [
@@ -5943,12 +5954,15 @@ final class HomeKitManager: NSObject, Observable {
             let accessories: [[String: Any]] = filtered
                 .map { accessory in
                     let id = accessory.uniqueIdentifier.uuidString
-                    return AccessoryModel.accessorySummary(
+                    var summary = AccessoryModel.accessorySummary(
                         accessory,
                         cachedState: cache.cachedState(for: id),
                         bridge: bridgeMetadata.bridgeSummary(for: accessory),
-                        bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory)
+                        bridgedAccessoryIDs: bridgeMetadata.bridgedAccessoryIDs(for: accessory),
+                        reachable: reportedReachability(of: accessory)
                     )
+                    summary["homekit_reachable"] = accessory.isReachable
+                    return summary
                 }
                 .sorted { a, b in
                     let catA = a["category"] as? String ?? "other"
@@ -6144,26 +6158,87 @@ final class HomeKitManager: NSObject, Observable {
     /// the sweep. Their rows are kept, without a live-read attestation.
     private func readSupportedValues(for accessory: HMAccessory) async -> AccessoryReadReport {
         var report = AccessoryReadReport()
+        var readable: [(characteristic: HMCharacteristic, isState: Bool, isMetadata: Bool)] = []
         for service in accessory.services {
             for characteristic in service.characteristics {
                 guard characteristic.properties.contains(HMCharacteristicPropertyReadable) else { continue }
-                let id = characteristic.uniqueIdentifier
                 let type = characteristic.characteristicType
-                let mapped = CharacteristicMapper.name(for: type) != type
+                let name = CharacteristicMapper.name(for: type)
+                let mapped = name != type
                 guard AccessoryReadReport.requiresLiveRead(characteristicType: type, isMapped: mapped) else {
-                    report.skipUnmapped(characteristicID: id)
+                    report.skipUnmapped(characteristicID: characteristic.uniqueIdentifier)
                     continue
                 }
-                // Don't start additional reads after cancellation. Still record
-                // every required row so a partial sweep can't appear complete.
-                let attestation = !Task.isCancelled && accessory.isReachable
-                    ? await readValueWithTimeout(characteristic)
-                    : .completed(succeeded: false)
-                report.record(characteristicID: id, attestation: attestation)
+                let isMetadata = service.serviceType == HMServiceTypeAccessoryInformation
+                    || Self.recoveryMetadataNames.contains(name)
+                let isState = !isMetadata && (AccessoryModel.isInterestingState(name)
+                    || (mapped && CharacteristicMapper.isWebhookRelevant(name)))
+                readable.append((characteristic, isState, isMetadata))
             }
+        }
+
+        // A bridge can serve accessory information for an offline child.
+        // Select the state probe before reading anything in service order.
+        var probeID: UUID?
+        var recovered = false
+        var metadataFallbackID: UUID?
+        if !accessory.isReachable, !Task.isCancelled {
+            if let probe = readable.first(where: { $0.isState })?.characteristic {
+                probeID = probe.uniqueIdentifier
+                let attestation = await readDirectValue(probe, accessory: accessory, allowRecovery: true)
+                report.record(characteristicID: probe.uniqueIdentifier, attestation: attestation)
+                recovered = attestation.succeeded
+            }
+            if !reportedReachability(of: accessory) {
+                metadataFallbackID = readable.first(where: { $0.isMetadata })?.characteristic.uniqueIdentifier
+            }
+        }
+
+        for row in readable {
+            let characteristic = row.characteristic
+            let id = characteristic.uniqueIdentifier
+            guard id != probeID else { continue }
+            let attestation: CharacteristicReadAttestation
+            if !Task.isCancelled && (accessory.isReachable || (recovered && reportedReachability(of: accessory))) {
+                attestation = await readValueWithTimeout(characteristic)
+            } else if !Task.isCancelled && id == metadataFallbackID {
+                // Metadata can still be useful, but never proves reachability.
+                attestation = await readValueWithTimeout(characteristic, timeout: Self.recoveryReadTimeout)
+            } else {
+                attestation = .completed(succeeded: false)
+            }
+            report.record(characteristicID: id, attestation: attestation)
         }
         return report
     }
+
+    private func reportedReachability(of accessory: HMAccessory) -> Bool {
+        reachability.reportedReachability(
+            accessoryID: accessory.uniqueIdentifier.uuidString, homeKitReachable: accessory.isReachable
+        )
+    }
+
+    private func readDirectValue(
+        _ characteristic: HMCharacteristic, accessory: HMAccessory,
+        allowRecovery: Bool, timeout: TimeInterval = HomeKitManager.readTimeout
+    ) async -> CharacteristicReadAttestation {
+        let reachable = accessory.isReachable
+        let wasReportedReachable = reportedReachability(of: accessory)
+        let timeout = reachable ? timeout : Self.recoveryReadTimeout
+        let result = await reachability.read(
+            accessoryID: accessory.uniqueIdentifier.uuidString, homeKitReachable: reachable,
+            allowRecovery: allowRecovery, timeout: timeout, onTimeout: { Self.logReadTimeout(timeout) }
+        ) { completion in
+            Self.startRead(characteristic, completion: completion)
+        }
+        if wasReportedReachable != reportedReachability(of: accessory) { scheduleMenuDataPush() }
+        return result
+    }
+
+    private static let recoveryReadTimeout: TimeInterval = 2
+    private static let recoveryMetadataNames: Set<String> = [
+        "name", "manufacturer", "model", "serial_number", "firmware_version", "hardware_version", "software_version",
+    ]
 
     /// Hard ceiling for a single HomeKit characteristic read.
     private static let readTimeout: TimeInterval = 6
@@ -6187,15 +6262,21 @@ final class HomeKitManager: NSObject, Observable {
     private func readValueWithTimeout(
         _ characteristic: HMCharacteristic, timeout: TimeInterval = HomeKitManager.readTimeout
     ) async -> CharacteristicReadAttestation {
-        await BoundedCharacteristicRead.run(timeout: timeout, onTimeout: {
-            AppLogger.homekit.warning("readValue timed out after \(timeout, format: .fixed(precision: 0))s; serving last-known value")
-        }) { completion in
-            characteristic.readValue { error in
-                if let error {
-                    AppLogger.homekit.debug("readValue failed: \(error.localizedDescription, privacy: .public)")
-                }
-                completion(error == nil)
+        await BoundedCharacteristicRead.run(timeout: timeout, onTimeout: { Self.logReadTimeout(timeout) }) {
+            Self.startRead(characteristic, completion: $0)
+        }
+    }
+
+    private nonisolated static func logReadTimeout(_ timeout: TimeInterval) {
+        AppLogger.homekit.warning("readValue timed out after \(timeout, format: .fixed(precision: 0))s; serving last-known value")
+    }
+
+    private static func startRead(_ characteristic: HMCharacteristic, completion: @escaping @Sendable (Bool) -> Void) {
+        characteristic.readValue { error in
+            if let error {
+                AppLogger.homekit.debug("readValue failed: \(error.localizedDescription, privacy: .public)")
             }
+            completion(error == nil)
         }
     }
 

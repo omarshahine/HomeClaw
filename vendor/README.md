@@ -20,7 +20,7 @@ affected glob 13.0.5 through 14.0.5, which also flagged npm-packlist). Earlier
 refreshes addressed GHSA-3g3m-2fjr-6pw4 (glob traversal after cancellation) and
 GHSA-g3hv-75wg-m249 (minimatch pattern amplification). These fixes require new
 upstream majors; they are not source backports. The root minimatch override
-(11.0.10) patches OpenClaw's separate copy. The OpenClaw host version is not downgraded. Only the enumerated, expiring development-tool tar advisories are excepted; all other audit findings still fail CI.
+(11.0.10) patches OpenClaw's separate copy. The OpenClaw host version is not downgraded. CI blocks runtime findings and reports confirmed development-only findings as warnings.
 
 The December 26 refresh moves postcss-selector-parser from 7.1.6 to 7.2.1, which
 fixes GHSA-67xj-gfww-g738 (fixed in 7.1.8). npm 12.2.3 is still the latest

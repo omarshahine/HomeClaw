@@ -83,6 +83,7 @@ enum AccessoryModel {
     static func matterNodeIDString(_ id: UInt64?) -> String? { nil }
 }
 enum CharacteristicMapper {
+    static func isWebhookRelevant(_ name: String) -> Bool { false }
     static func name(for type: String) -> String { type }
     static func serviceCategory(for type: String) -> String { type }
     static func formatValue(_ value: Any?, for type: String) -> String { value.map { "\($0)" } ?? "--" }

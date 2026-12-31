@@ -2,6 +2,39 @@ import Foundation
 
 @main @MainActor struct Runner {
     static var failures = 0
+    static func directSweep() async {
+        for succeeds in [true, false] {
+            let accessory = HMAccessory("Fixture", serial: "fixture-serial", [
+                ("fixture.probe.first", succeeds ? "on" : nil),
+                ("fixture.probe.second", succeeds ? "on" : nil),
+            ])
+            accessory.isReachable = false
+            let manager = HomeKitManager()
+            let serial = accessory.value("serial_number")
+            let probe = accessory.value("fixture.probe.first")
+            let second = accessory.value("fixture.probe.second")
+            var readOrder: [String] = []
+            serial.onRead = { readOrder.append("serial") }
+            probe.onRead = { readOrder.append("state") }
+            let report = await manager.readSupportedValues(for: accessory)
+            expect(readOrder, ["state", "serial"], "State probe precedes metadata in service order")
+            expect(probe.reads, 1, "Direct sweep starts one state recovery probe")
+            expect(second.reads, succeeds ? 1 : 0, "Direct sweep continues only after successful recovery")
+            expect(report.attestation(for: serial.uniqueIdentifier)?.succeeded, true, "Serial read succeeds either way")
+            expect(report.attestation(for: probe.uniqueIdentifier)?.succeeded, succeeds, "State probe attestation")
+            expect(manager.reportedReachability(of: accessory), succeeds, "Only a successful state probe recovers reachability")
+            expect(manager.menuPushes, succeeds ? 1 : 0, "Recovery schedules one menu refresh")
+        }
+
+        let metadataOnly = HMAccessory("Metadata fixture", serial: "fixture-serial", [])
+        metadataOnly.isReachable = false
+        let manager = HomeKitManager()
+        let report = await manager.readSupportedValues(for: metadataOnly)
+        expect(report.attestation(for: metadataOnly.value("serial_number").uniqueIdentifier)?.succeeded, true,
+               "Metadata-only accessory can still return its serial")
+        expect(manager.reportedReachability(of: metadataOnly), false, "Metadata-only read is not recovery")
+    }
+
     static func expect<T: Equatable>(_ actual: T, _ expected: T, _ text: String) {
         print("\(actual == expected ? "ok  " : "FAIL") \(text)\(actual == expected ? "" : ": \(actual), expected \(expected)")")
         if actual != expected { failures += 1 }
@@ -100,6 +133,7 @@ import Foundation
     }
 
     static func main() async {
+        await directSweep()
         URLProtocol.registerClass(WebhookReceiver.self)
         defer { try? FileManager.default.removeItem(at: fixtureDirectory) }
         let config = HomeClawConfig.shared

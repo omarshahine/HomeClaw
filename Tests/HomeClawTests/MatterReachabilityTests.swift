@@ -49,15 +49,16 @@ final class MatterNodeIDFormatTests: XCTestCase {
     }
 }
 
+@MainActor
 final class ReachabilityTrackerTests: XCTestCase {
     func testSeededValueSuppressesNoOpCallback() {
-        var tracker = ReachabilityTracker()
+        let tracker = ReachabilityTracker()
         tracker.seed(accessoryID: "a", reachable: true)
         XCTAssertFalse(tracker.update(accessoryID: "a", reachable: true))
     }
 
     func testRealTransitionsAreReported() {
-        var tracker = ReachabilityTracker()
+        let tracker = ReachabilityTracker()
         tracker.seed(accessoryID: "a", reachable: true)
         XCTAssertTrue(tracker.update(accessoryID: "a", reachable: false))
         XCTAssertFalse(tracker.update(accessoryID: "a", reachable: false), "duplicate unreachable")
@@ -66,14 +67,14 @@ final class ReachabilityTrackerTests: XCTestCase {
     }
 
     func testUnseenAccessoryIsReported() {
-        var tracker = ReachabilityTracker()
+        let tracker = ReachabilityTracker()
         XCTAssertTrue(tracker.update(accessoryID: "new", reachable: false))
         XCTAssertFalse(tracker.update(accessoryID: "new", reachable: false))
     }
 
     func testSeedDoesNotOverwriteKnownValue() {
         // A homes refresh must not hide a transition the delegate already recorded.
-        var tracker = ReachabilityTracker()
+        let tracker = ReachabilityTracker()
         XCTAssertTrue(tracker.update(accessoryID: "a", reachable: false))
         tracker.seed(accessoryID: "a", reachable: true)
         XCTAssertEqual(tracker.lastKnownReachable(accessoryID: "a"), false)
@@ -81,7 +82,7 @@ final class ReachabilityTrackerTests: XCTestCase {
     }
 
     func testAccessoriesAreTrackedIndependently() {
-        var tracker = ReachabilityTracker()
+        let tracker = ReachabilityTracker()
         tracker.seed(accessoryID: "a", reachable: true)
         tracker.seed(accessoryID: "b", reachable: true)
         XCTAssertTrue(tracker.update(accessoryID: "a", reachable: false))
@@ -89,12 +90,130 @@ final class ReachabilityTrackerTests: XCTestCase {
     }
 
     func testRetainDropsRemovedAccessories() {
-        var tracker = ReachabilityTracker()
+        let tracker = ReachabilityTracker()
         tracker.seed(accessoryID: "a", reachable: true)
         tracker.seed(accessoryID: "gone", reachable: false)
         tracker.retain(accessoryIDs: ["a"])
         XCTAssertNil(tracker.lastKnownReachable(accessoryID: "gone"))
         XCTAssertEqual(tracker.lastKnownReachable(accessoryID: "a"), true)
+    }
+}
+
+@MainActor
+final class ReachabilityRecoveryTests: XCTestCase {
+    private final class FakeAccessory {
+        let id = "fixture"
+        var reads = 0
+
+        func read(_ completion: @escaping @Sendable (Bool) -> Void) {
+            reads += 1
+            completion(true)
+        }
+
+        func hang(_ completion: @escaping @Sendable (Bool) -> Void) {
+            reads += 1
+        }
+    }
+
+    func testSuccessfulProbeCorrectsReportedReachabilityUntilNextDelegateEvent() async {
+        let accessory = FakeAccessory()
+        let tracker = ReachabilityTracker()
+        tracker.seed(accessoryID: accessory.id, reachable: false)
+        let result = await tracker.read(
+            accessoryID: accessory.id, homeKitReachable: false, allowRecovery: true,
+            timeout: 0.02, start: accessory.read
+        )
+        XCTAssertTrue(result.succeeded)
+        XCTAssertEqual(accessory.reads, 1)
+        XCTAssertTrue(tracker.reportedReachability(accessoryID: accessory.id, homeKitReachable: false))
+
+        XCTAssertFalse(tracker.update(accessoryID: accessory.id, reachable: false))
+        XCTAssertFalse(tracker.reportedReachability(accessoryID: accessory.id, homeKitReachable: false))
+        XCTAssertTrue(tracker.update(accessoryID: accessory.id, reachable: true))
+        XCTAssertTrue(tracker.reportedReachability(accessoryID: accessory.id, homeKitReachable: true))
+    }
+
+    func testUnresponsiveAccessoryGetsOneBoundedRead() async {
+        let accessory = FakeAccessory()
+        let tracker = ReachabilityTracker()
+        let start = ContinuousClock.now
+        let result = await tracker.read(
+            accessoryID: accessory.id, homeKitReachable: false, allowRecovery: true,
+            timeout: 0.02, start: accessory.hang
+        )
+        let remaining = await tracker.read(
+            accessoryID: accessory.id, homeKitReachable: false, allowRecovery: false,
+            timeout: 0.02, start: accessory.hang
+        )
+        XCTAssertFalse(result.succeeded)
+        XCTAssertFalse(remaining.succeeded)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1))
+        XCTAssertEqual(accessory.reads, 1)
+        XCTAssertFalse(tracker.reportedReachability(accessoryID: accessory.id, homeKitReachable: false))
+    }
+
+    func testListingUnreachableAccessoryDoesNotReadIt() {
+        let accessories = [FakeAccessory()]
+        let tracker = ReachabilityTracker()
+        let listed = accessories.map {
+            tracker.reportedReachability(accessoryID: $0.id, homeKitReachable: false)
+        }
+        XCTAssertEqual(listed, [false])
+        XCTAssertEqual(accessories.map(\.reads), [0])
+    }
+
+    func testRecoveryExpiresAndFallsBackToHomeKit() async {
+        let accessory = FakeAccessory()
+        var now = Date()
+        let tracker = ReachabilityTracker(now: { now })
+        let result = await tracker.read(
+            accessoryID: accessory.id, homeKitReachable: false, allowRecovery: true,
+            timeout: 1, start: accessory.read
+        )
+        guard let observedAt = result.observedAt else { return XCTFail("Missing successful read time") }
+        now = observedAt.addingTimeInterval(59)
+        XCTAssertTrue(tracker.reportedReachability(accessoryID: accessory.id, homeKitReachable: false))
+        now = observedAt.addingTimeInterval(60)
+        XCTAssertFalse(tracker.reportedReachability(accessoryID: accessory.id, homeKitReachable: false))
+        XCTAssertTrue(tracker.reportedReachability(accessoryID: accessory.id, homeKitReachable: true))
+        XCTAssertEqual(accessory.reads, 1)
+    }
+
+    func testOverlappingProbePreservesSuccessfulRecovery() async {
+        let tracker = ReachabilityTracker()
+        var secondProbe: Task<CharacteristicReadAttestation, Never>?
+        var finishSecond: (@Sendable (Bool) -> Void)?
+        let first = await tracker.read(
+            accessoryID: "fixture", homeKitReachable: false, allowRecovery: true, timeout: 1
+        ) { finishFirst in
+            secondProbe = Task {
+                await tracker.read(
+                    accessoryID: "fixture", homeKitReachable: false, allowRecovery: true, timeout: 1
+                ) { completion in
+                    finishSecond = completion
+                    finishFirst(true)
+                }
+            }
+        }
+        XCTAssertTrue(first.succeeded)
+        XCTAssertTrue(tracker.reportedReachability(accessoryID: "fixture", homeKitReachable: false))
+
+        finishSecond?(false)
+        let second = await secondProbe?.value
+        XCTAssertEqual(second?.succeeded, false)
+        XCTAssertTrue(tracker.reportedReachability(accessoryID: "fixture", homeKitReachable: false))
+    }
+
+    func testDelegateEventDuringProbeSupersedesRecovery() async {
+        let tracker = ReachabilityTracker()
+        let result = await tracker.read(
+            accessoryID: "fixture", homeKitReachable: false, allowRecovery: true, timeout: 0.02
+        ) { completion in
+            _ = tracker.update(accessoryID: "fixture", reachable: false)
+            completion(true)
+        }
+        XCTAssertTrue(result.succeeded)
+        XCTAssertFalse(tracker.reportedReachability(accessoryID: "fixture", homeKitReachable: false))
     }
 }
 
