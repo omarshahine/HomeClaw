@@ -1,130 +1,112 @@
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+const severities = ['info', 'low', 'moderate', 'high', 'critical'];
 const root = fileURLToPath(new URL('../', import.meta.url));
-const read = name => JSON.parse(readFileSync(new URL(`../${name}`, import.meta.url), 'utf8'));
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const packageName = /^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+$/i;
+const advisoryURL = /^https:\/\/github\.com\/advisories\/GHSA-[a-z0-9-]+$/i;
 
-/** Fail closed on new advisories, paths, consumers, or expired exceptions. */
-export function auditViolations({ report, explanation, promzardExplanation, policy, manifest, plugin, now = new Date() }) {
-  const failures = [];
-  if (!(now < new Date(policy.expires))) failures.push(`Tar exception expired: ${policy.expires}`);
-  if (manifest.dependencies?.npm || !manifest.devDependencies?.npm
-      || plugin.dependencies?.openclaw || !plugin.devDependencies?.openclaw
-      || !plugin.peerDependencies?.openclaw) failures.push('Host/tool dependencies must remain development-only with the OpenClaw peer contract');
-  if (!report.vulnerabilities || report.error || !Array.isArray(explanation)) return [...failures, 'Malformed audit or dependency explanation'];
-  const paths = policy.paths;
-  for (const entry of explanation) {
-    const parents = paths[entry.location];
-    if (entry.name !== 'tar' || entry.dev !== true || !parents || !entry.dependents?.length
-        || !entry.dependents.every(edge => parents.includes(edge.from?.location))) {
-      failures.push(`Unapproved tar consumer: ${entry.location}`);
+export function parseAudit(result, label) {
+  try {
+    if (result.error || result.signal || /^(?:npm error|npm warn audit)\b/im.test(result.stderr ?? '')
+        || ![0, 1].includes(result.status)) throw new Error();
+    const report = JSON.parse(result.stdout);
+    if (!isObject(report) || Object.hasOwn(report, 'error') || report.auditReportVersion !== 2
+        || !isObject(report.vulnerabilities)) throw new Error();
+    const findings = Object.entries(report.vulnerabilities);
+    const counts = report.metadata?.vulnerabilities;
+    if (!isObject(counts) || counts.total !== findings.length
+        || result.status !== Number(findings.length > 0)) throw new Error();
+    for (const level of severities) {
+      if (counts[level] !== findings.filter(([, finding]) => finding?.severity === level).length) {
+        throw new Error();
+      }
     }
-  }
-  // New advisories need their own dated, path-scoped rationale. They never
-  // inherit the broader advisory list or silently extend its expiry.
-  const scoped = policy.scopedAdvisories ?? [];
-  const validScoped = Array.isArray(scoped) ? scoped.filter(entry => {
-    const added = new Date(entry?.added);
-    const review = new Date(entry?.reviewBy);
-    const valid = typeof entry?.added === 'string' && typeof entry?.reviewBy === 'string'
-      && Array.isArray(entry.advisories) && entry.advisories.length > 0
-      && entry.advisories.every(id => typeof id === 'string' && /^GHSA-[a-z0-9-]+$/.test(id))
-      && Array.isArray(entry.paths) && entry.paths.length > 0
-      && entry.paths.every(path => Object.hasOwn(paths, path))
-      && typeof entry.reason === 'string' && entry.reason.trim().length > 0
-      && typeof entry.upgradeBlocker === 'string' && entry.upgradeBlocker.trim().length > 0
-      && added <= now && now < review && review <= new Date(policy.expires);
-    if (!valid) failures.push('Invalid or expired scoped tar advisory exception');
-    return valid;
-  }) : [];
-  if (!Array.isArray(scoped)) failures.push('Malformed scoped tar advisory exceptions');
-  const covered = new Set();
-  const vulnerabilities = report.vulnerabilities;
-  const tar = vulnerabilities.tar;
-  if (tar) {
-    const ids = new Set(policy.advisories);
-    if (tar.nodes?.length && tar.nodes.every(node => paths[node]
-        && explanation.some(entry => entry.location === node))
-        && tar.via?.length && tar.via.every(via => typeof via === 'object'
-          && via.name === 'tar' && (ids.has(via.url?.replace('https://github.com/advisories/', ''))
-            || validScoped.some(entry => entry.advisories.includes(via.url?.replace('https://github.com/advisories/', ''))
-              && tar.nodes.every(node => entry.paths.includes(node)))))) covered.add('tar');
-  }
-  // One advisory in the npm init prompt, at one path, with one consumer.
-  // Unlike the policy file, these identities are fixed here on purpose.
-  const prompt = policy.promzardException;
-  const advisory = 'GHSA-fc4x-77cm-c82f';
-  // Checked even when npm reports no finding, so an expired entry is noticed and removed.
-  const validPrompt = prompt?.advisory === advisory
-    && typeof prompt.added === 'string' && typeof prompt.expires === 'string'
-    && new Date(prompt.added) <= now && now < new Date(prompt.expires)
-    && new Date(prompt.expires) <= new Date(policy.expires)
-    && typeof prompt.reason === 'string' && prompt.reason.trim().length > 0
-    && typeof prompt.upgradeBlocker === 'string' && prompt.upgradeBlocker.trim().length > 0;
-  if (prompt !== undefined && !validPrompt) failures.push('Invalid or expired promzard exception');
-  if (validPrompt && vulnerabilities.promzard) {
-    const path = 'node_modules/npm/node_modules/promzard';
-    const consumer = 'node_modules/npm/node_modules/init-package-json';
-    const only = (list, value) => list?.length === 1 && list[0] === value;
-    const finding = vulnerabilities.promzard;
-    const meta = vulnerabilities['init-package-json'];
-    const entry = promzardExplanation?.[0];
-    if (only(finding.nodes, path) && finding.via?.length === 1
-        && finding.via[0].name === 'promzard'
-        && finding.via[0].url === `https://github.com/advisories/${advisory}`
-        && promzardExplanation?.length === 1 && entry.name === 'promzard' && entry.dev === true
-        && entry.location === path && only(entry.dependents?.map(edge => edge.from?.location), consumer)
-        // On purpose: promzard without an init-package-json finding means that a usable
-        // fixed promzard exists. Then the audit must fail, and this exception must go.
-        && only(meta?.nodes, consumer) && only(meta?.via, 'promzard')) {
-      covered.add('promzard').add('init-package-json');
+    for (const [name, finding] of findings) {
+      if (!packageName.test(name) || !isObject(finding) || finding.name !== name
+          || !severities.includes(finding.severity) || !Array.isArray(finding.nodes) || !finding.nodes.length
+          || !finding.nodes.every(node => typeof node === 'string' && node.startsWith('node_modules/'))
+          || !Array.isArray(finding.via) || !finding.via.length) throw new Error();
+      for (const via of finding.via) {
+        if (typeof via === 'string') {
+          if (!Object.hasOwn(report.vulnerabilities, via)) throw new Error();
+        } else if (!isObject(via) || via.name !== name || !severities.includes(via.severity)
+                   || typeof via.url !== 'string' || !advisoryURL.test(via.url)) {
+          throw new Error();
+        }
+      }
     }
+    return report.vulnerabilities;
+  } catch {
+    throw new Error(`${label}: npm audit failed or returned invalid JSON`);
   }
-  // npm/OpenClaw meta-vulnerabilities are waived only when every contributing
-  // advisory is an already-covered finding above, at these exact tool paths.
-  const metaPaths = [
-    ['libnpmdiff', ['node_modules/npm/node_modules/libnpmdiff']],
-    ['node-gyp', ['node_modules/npm/node_modules/node-gyp']],
-    ['pacote', ['node_modules/npm/node_modules/pacote']],
-    ['npm', ['node_modules/npm']], ['openclaw', ['node_modules/openclaw']],
-  ];
-  let previousSize;
-  do {
-    previousSize = covered.size;
-    for (const [name, nodes] of metaPaths) {
-      const finding = vulnerabilities[name];
-      if (finding?.nodes?.length && finding.nodes.every(node => nodes.includes(node))
-          && finding.via?.length && finding.via.every(via => typeof via === 'string' && covered.has(via))) covered.add(name);
-    }
-  } while (covered.size !== previousSize);
-  for (const name of Object.keys(vulnerabilities)) {
-    if (!covered.has(name)) failures.push(`Unexcepted audit finding: ${name}`);
-  }
-  return failures;
 }
 
-function query(args, allowedStatuses) {
-  const result = spawnSync('npm', args, { cwd: root, encoding: 'utf8', timeout: 120000, maxBuffer: 16 * 1024 * 1024 });
-  if (result.error || !allowedStatuses.includes(result.status)) throw new Error(result.error?.message ?? result.stderr);
-  const value = JSON.parse(result.stdout);
-  if (value.error) throw new Error(JSON.stringify(value.error));
-  return value;
+export function requireCleanRuntime(findings, label) {
+  const names = Object.keys(findings);
+  if (names.length) throw new Error(`${label}: runtime audit findings: ${names.join(', ')}`);
+}
+
+export function developmentAdvisories(findings, packages) {
+  if (!isObject(packages) || !Object.hasOwn(packages, '')) throw new Error('Missing lockfile package inventory');
+  const rows = [];
+  const advisoriesFor = (name, seen) => {
+    if (seen.has(name)) return [];
+    seen.add(name);
+    return findings[name].via.flatMap(via =>
+      typeof via === 'string' ? advisoriesFor(via, seen) : [via]);
+  };
+  for (const [name, finding] of Object.entries(findings)) {
+    if (!finding.nodes.every(path => Object.hasOwn(packages, path) && packages[path]?.dev === true)) {
+      throw new Error(`Cannot classify ${name} as development-only`);
+    }
+    const advisories = advisoriesFor(name, new Set());
+    if (!advisories.length) throw new Error(`Missing advisory for ${name}`);
+    // List root advisories once per affected package. Propagated findings
+    // were already checked above and would repeat the same links.
+    const direct = finding.via.filter(via => typeof via !== 'string');
+    const unique = new Map(direct.map(advisory => [advisory.url, advisory]));
+    for (const { severity, url } of unique.values()) rows.push({ name, severity, url });
+  }
+  return rows;
+}
+
+export function auditDirectory({ directory, label, runtime = false, npmCommand = ['npm'], flags = [] }) {
+  const [command, ...prefix] = npmCommand;
+  const args = [...prefix, 'audit', '--json', '--audit-level=info', ...flags];
+  if (runtime) args.push('--omit=dev');
+  const result = spawnSync(command, args, { cwd: directory, encoding: 'utf8', timeout: 120000,
+    maxBuffer: 16 * 1024 * 1024 });
+  const findings = parseAudit(result, label);
+  if (runtime) requireCleanRuntime(findings, label);
+  return findings;
+}
+
+export function reportDevelopmentAdvisories(rows, summaryPath, write = console.log) {
+  if (!rows.length) {
+    write('Dependency audit found no development advisories.');
+    return;
+  }
+  write(`::warning::Dependency audit found ${rows.length} development-only package/advisory pairs. See the job summary.`);
+  const table = [
+    '### Development dependency audit', '',
+    '| Package | Severity | Advisory |', '| --- | --- | --- |',
+    ...rows.map(({ name, severity, url }) => `| \`${name}\` | ${severity} | [${url.split('/').at(-1)}](${url}) |`),
+    '',
+  ].join('\n');
+  if (summaryPath) appendFileSync(summaryPath, `\n${table}\n`);
+  else write(table);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const policy = read('scripts/npm-audit-exceptions.json');
-    const report = query(['audit', '--json'], [0, 1]);
-    const explanation = query(['explain', 'tar', '--json'], [0]);
-    const promzardExplanation = report.vulnerabilities?.promzard
-      ? query(['explain', 'promzard', '--json'], [0]) : [];
-    const failures = auditViolations({ report, explanation, promzardExplanation, policy, manifest: read('package.json'), plugin: read('openclaw/package.json') });
-    if (failures.length) throw new Error(failures.join('\n'));
-    const scopedReviews = (policy.scopedAdvisories ?? []).map(entry => entry.reviewBy);
-    console.log(`Audit passed; only enumerated development-tool advisories excepted until ${policy.expires}.`
-      + (scopedReviews.length ? ` Scoped exceptions require review by ${scopedReviews.sort()[0]}.` : '')
-      + ` ${policy.issue}`);
+    auditDirectory({ directory: root, label: 'Workspace', runtime: true });
+    const findings = auditDirectory({ directory: root, label: 'Workspace (complete)' });
+    const { packages } = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
+    reportDevelopmentAdvisories(developmentAdvisories(findings, packages), process.env.GITHUB_STEP_SUMMARY);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

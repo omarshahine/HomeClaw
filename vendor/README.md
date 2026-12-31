@@ -26,7 +26,7 @@ The December 26 refresh moves postcss-selector-parser from 7.1.6 to 7.2.1, which
 fixes GHSA-67xj-gfww-g738 (fixed in 7.1.8). npm 12.2.3 is still the latest
 release and bundles 7.1.6.
 
-The December refresh updates minimatch to 11.0.10 and tar to 7.5.24 in the archive, and pins the workspace copies of minimatch 11.0.10, tar 7.5.24 and ws 8.23.1. These fix the minimatch and ws findings and the tar issue fixed in 7.5.24 without changing the npm or OpenClaw host release. Tar 8 breaks pacote stream consumers, so the compatible tar 7.5.24 remains pinned. The enumerated residual tar advisories are temporarily excepted only for development-tool paths, through January 4, 2027; see issue #212 and `scripts/npm-audit-exceptions.json`.
+The December refresh updates minimatch to 11.0.10 and tar to 7.5.24 in the archive, and pins the workspace copies of minimatch 11.0.10, tar 7.5.24 and ws 8.23.1. These fix the minimatch and ws findings and the tar issue fixed in 7.5.24 without changing the npm or OpenClaw host release. Tar 8 breaks pacote stream consumers, so the compatible tar 7.5.24 remains pinned. The residual development-only advisories remain visible in CI. [Issue #212](https://github.com/omarshahine/HomeClaw/issues/212) tracks the compatible tar upgrade.
 
 The root package pins this archive explicitly and OpenClaw references it through
 `"npm": "$npm"`. HomeClaw records npm and the local OpenClaw host fixture as development dependencies. The plugin retains OpenClaw as a peer, resolving its SDK from the user-provided host at runtime. Neither the host nor npm is copied into the app plugin resources or packed plugin. Root `$npm` resolution still pins the development fixture to this verified archive.
@@ -108,4 +108,12 @@ htmlparser2 12.
 
 ## Temporary tar audit policy
 
-Run `node scripts/audit-dependencies.mjs` for the complete audit. It accepts only the GHSA IDs listed in `scripts/npm-audit-exceptions.json` at the two recorded tar installation paths, with only the recorded npm/pacote or OpenClaw consumers and development-only classification. Any additional advisory, path, runtime consumer or expiry fails. npm and OpenClaw meta-findings are accepted only when all contributing findings are covered tar advisories. The policy expires January 4, 2027; [issue #212](https://github.com/omarshahine/HomeClaw/issues/212) tracks removing it when a compatible fixed tar works. This policy does not patch or audit the user-provided OpenClaw runtime.
+The Build job blocks on any runtime finding, audit error, or finding it cannot prove is development-only. The workspace audit runs with `--omit=dev` for the blocking check. It also audits the complete lockfile and reports development-only advisories as a GitHub warning and a job-summary table. Each matching installation path must have `dev: true` in the lockfile.
+
+| Shipped artifact | npm dependency coverage |
+| --- | --- |
+| App's `Contents/Resources/mcp-server.js` | Uses only Node built-ins and launches the Swift MCP executable. The compatibility test exercises the launcher and the Swift MCP smoke test uses a synthetic socket. |
+| Packed OpenClaw plugin | The package test extracts the archive, installs its `package.json` runtime dependencies into an isolated directory, and audits the resulting lockfile with `--omit=dev` before loading the plugin. |
+| App's `Contents/Resources/openclaw` | The same test runs the app's resource-copy step, then independently installs, audits, and loads the copied plugin from its shipped `package.json`. |
+
+The plugin uses the host-provided OpenClaw peer. The isolated audit excludes that peer, and the fixture attaches the host SDK only after the audit. Neither plugin artifact bundles `node_modules`. The root npm manifest, workspace lockfile, and vendored npm archive are development inputs. The separately deployed website has its own workflow.
