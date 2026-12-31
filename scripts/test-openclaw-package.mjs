@@ -1,3 +1,4 @@
+import { auditDirectory } from './audit-dependencies.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
@@ -34,11 +35,11 @@ function copyApp(script, products, projectDir) {
   return join(contents, 'Resources/openclaw');
 }
 
-function installRuntimeDependencies(directory) {
+function installRuntimeDependencies(directory, label) {
   // A cold cache needs registry access. Use the repository's pinned npm and
   // allow time for a registry retry without unbounding the packaging test.
   const install = preference => spawnSync(process.execPath, [npm, 'install', preference, '--omit=dev',
-    '--legacy-peer-deps', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock'], {
+    '--legacy-peer-deps', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock'], {
     cwd: directory, encoding: 'utf8', timeout: 120000,
   });
   let result = install('--prefer-offline');
@@ -47,6 +48,10 @@ function installRuntimeDependencies(directory) {
   if (/^npm error code ETARGET$/m.test(result.stderr)) result = install('--prefer-online');
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
+  auditDirectory({
+    directory, label, runtime: true, npmCommand: [process.execPath, npm],
+    flags: ['--legacy-peer-deps'],
+  });
   // Only the host SDK is supplied by the host. Plugin dependencies must
   // resolve from the install above.
   mkdirSync(join(directory, 'node_modules'), { recursive: true });
@@ -94,10 +99,10 @@ test('packed and app-copied plugins register against the real host SDK without b
   const pkg = JSON.parse(readFileSync(join(scratch, 'package/package.json')));
   assert.equal(pkg.dependencies?.openclaw, undefined);
   assert.ok(pkg.peerDependencies.openclaw);
-  installRuntimeDependencies(join(scratch, 'package'));
+  installRuntimeDependencies(join(scratch, 'package'), 'Packed OpenClaw plugin');
   await loadAndRegister(join(scratch, 'package/dist/index.js'));
 
-  installRuntimeDependencies(destination);
+  installRuntimeDependencies(destination, 'App-copied OpenClaw plugin');
   await loadAndRegister(join(destination, 'dist/index.js'));
   // Prove the inspection catches host dependencies added by the build script.
   const leakingScript = script + '\nmkdir -p "${APP}/Resources/openclaw/node_modules"\n';
