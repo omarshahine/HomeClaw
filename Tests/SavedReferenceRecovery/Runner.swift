@@ -4,21 +4,35 @@ import Foundation
     static var failures = 0
     static func directSweep() async {
         for succeeds in [true, false] {
-            let accessory = HMAccessory("Fixture", serial: succeeds ? "fixture-serial" : nil, [
-                ("fixture.probe.first", "on"),
-                ("fixture.probe.second", "on"),
+            let accessory = HMAccessory("Fixture", serial: "fixture-serial", [
+                ("fixture.probe.first", succeeds ? "on" : nil),
+                ("fixture.probe.second", succeeds ? "on" : nil),
             ])
             accessory.isReachable = false
-            let probe = accessory.value("serial_number")
-            let first = accessory.value("fixture.probe.first")
+            let manager = HomeKitManager()
+            let serial = accessory.value("serial_number")
+            let probe = accessory.value("fixture.probe.first")
             let second = accessory.value("fixture.probe.second")
-            let report = await HomeKitManager().readSupportedValues(for: accessory)
-            expect(probe.reads, 1, "Direct sweep starts one recovery probe")
-            expect(first.reads, succeeds ? 1 : 0, "First remaining characteristic read count")
+            var readOrder: [String] = []
+            serial.onRead = { readOrder.append("serial") }
+            probe.onRead = { readOrder.append("state") }
+            let report = await manager.readSupportedValues(for: accessory)
+            expect(readOrder, ["state", "serial"], "State probe precedes metadata in service order")
+            expect(probe.reads, 1, "Direct sweep starts one state recovery probe")
             expect(second.reads, succeeds ? 1 : 0, "Direct sweep continues only after successful recovery")
-            expect(report.attestation(for: probe.uniqueIdentifier)?.succeeded, succeeds, "Probe attestation")
-            expect(report.attestation(for: second.uniqueIdentifier)?.succeeded, succeeds, "Remaining row attestation")
+            expect(report.attestation(for: serial.uniqueIdentifier)?.succeeded, true, "Serial read succeeds either way")
+            expect(report.attestation(for: probe.uniqueIdentifier)?.succeeded, succeeds, "State probe attestation")
+            expect(manager.reportedReachability(of: accessory), succeeds, "Only a successful state probe recovers reachability")
+            expect(manager.menuPushes, succeeds ? 1 : 0, "Recovery schedules one menu refresh")
         }
+
+        let metadataOnly = HMAccessory("Metadata fixture", serial: "fixture-serial", [])
+        metadataOnly.isReachable = false
+        let manager = HomeKitManager()
+        let report = await manager.readSupportedValues(for: metadataOnly)
+        expect(report.attestation(for: metadataOnly.value("serial_number").uniqueIdentifier)?.succeeded, true,
+               "Metadata-only accessory can still return its serial")
+        expect(manager.reportedReachability(of: metadataOnly), false, "Metadata-only read is not recovery")
     }
 
     static func expect<T: Equatable>(_ actual: T, _ expected: T, _ text: String) {

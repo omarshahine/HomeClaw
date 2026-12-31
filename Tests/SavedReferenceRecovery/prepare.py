@@ -21,13 +21,14 @@ def extract(signature):
 
 state = [line for line in source.splitlines() if line.startswith('    private') and any(name in line for name in (
     'let cache = CharacteristicCache', 'var isWarmingCache', 'let serialNumberReader', 'var recoveredAccessoryIDs', 'var readAccessoryIDs',
-    'var isWarmingRecovered', 'var unreadCharacteristicIDs', 'var missingFirstValues', 'let reachability', 'let readTimeout'))]
-assert len(state) == 10, state
+    'var isWarmingRecovered', 'var unreadCharacteristicIDs', 'var missingFirstValues', 'let reachability', 'let readTimeout', 'let recoveryReadTimeout'))]
+assert len(state) == 11, state
+metadata = source[source.index('    private static let recoveryMetadataNames:'):].split('    ]', 1)[0] + '    ]'
 methods = [extract(signature) for signature in (
     'func refreshSavedReferences()', 'private func updateSavedReferences()', 'private func warmRecoveredAccessories()',
     'private func nextRecoveredAccessory()', 'private var exposedDeviceHash: String', 'private func isFirstValue(',
     'func warmCache()', 'private func warm(_ accessory:', 'private func readValueWithTimeout(',
-    'func readSupportedValues(for accessory:', 'private func readDirectValue(', 'private func reportedReachability(',
+    'func readSupportedValues(for accessory:', 'private func readDirectValue(', 'func reportedReachability(',
     'private nonisolated static func logReadTimeout(', 'private static func startRead(',
     'private func filterAccessories(_ accessories:', 'private func isAccessoryAllowed(_ accessory:',
     'private func findHome(for accessory:', 'nonisolated func accessoryDidUpdateReachability(',
@@ -37,7 +38,7 @@ methods = [extract(signature) for signature in (
     'import Foundation\n@MainActor final class HomeKitManager {\nstatic let isDemoMode = false\n'
     'var homes: [HMHome] = []\nvar menuPushes = 0\nfunc scheduleMenuDataPush() { menuPushes += 1 }\n'
     'var recoveredIsEmpty: Bool { recoveredAccessoryIDs.isEmpty && !isWarmingRecovered }\n'
-    + '\n'.join(state + [method.replace("private func readSupportedValues", "func readSupportedValues") for method in methods]) + '\n}\n')
+    + '\n'.join(state + [metadata] + [method.replace("private func readSupportedValues", "func readSupportedValues") for method in methods]) + '\n}\n')
 
 # The fixture must never touch the settings of the installed app.
 config = (root / 'Sources/homeclaw/Shared/HomeClawConfig.swift').read_text()

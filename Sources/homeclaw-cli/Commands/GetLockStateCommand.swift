@@ -4,7 +4,7 @@ import Foundation
 struct GetLockState: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "get-lock-state",
-        abstract: "Read one lock service's current bolt state (six-second read timeout, read-only)"
+        abstract: "Read one lock service's current bolt state (six-second read timeout, two seconds when HomeKit reports offline, read-only)"
     )
 
     @Argument(help: "Accessory UUID") var accessory: String

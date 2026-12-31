@@ -665,7 +665,9 @@ Use `homeclaw-cli get-lock-state <accessory-uuid> --home <home-uuid> --service-i
 
 The socket command is `get_lock_state` with `id`, `home_id`, and `service_id`. The stdio and HTTP MCP action is `homekit_accessories` with `action: "get_lock_state"`, `accessory_id`, `home_id`, and `service_id`. OpenClaw exposes `homekit_get_lock_state` with `accessory`, `home_id`, and `service_id`.
 
-Only current lock state is read, with a six-second HomeKit read timeout after readiness. `refreshed` and `read.succeeded` attest success; `read.observed_at` is the actual successful completion time. Failed reads return `refreshed: false`, no observation timestamp, and `value_source: "last_known"`. Target state and other service values are explicitly last-known. Consumers must inspect attestation and observation age before treating a value as fresh. This command never writes lock state.
+Only current lock state is read. After readiness, the read timeout is six seconds when HomeKit reports the accessory online and two seconds otherwise. `refreshed` and `read.succeeded` attest success; `read.observed_at` is the actual successful completion time. Failed reads return `refreshed: false`, no observation timestamp, and `value_source: "last_known"`. Target state and other service values are explicitly last-known. Consumers must inspect attestation and observation age before treating a value as fresh. This command never writes lock state.
+
+A successful direct state read can make `reachable` true for up to 60 seconds. Writes still require HomeKit to report the accessory online.
 
 ### Security system automation states
 

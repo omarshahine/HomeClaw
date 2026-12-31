@@ -6158,35 +6158,56 @@ final class HomeKitManager: NSObject, Observable {
     /// the sweep. Their rows are kept, without a live-read attestation.
     private func readSupportedValues(for accessory: HMAccessory) async -> AccessoryReadReport {
         var report = AccessoryReadReport()
-        var triedRecovery = false
-        var recovered = false
+        var readable: [(characteristic: HMCharacteristic, isState: Bool, isMetadata: Bool)] = []
         for service in accessory.services {
             for characteristic in service.characteristics {
                 guard characteristic.properties.contains(HMCharacteristicPropertyReadable) else { continue }
-                let id = characteristic.uniqueIdentifier
                 let type = characteristic.characteristicType
-                let mapped = CharacteristicMapper.name(for: type) != type
+                let name = CharacteristicMapper.name(for: type)
+                let mapped = name != type
                 guard AccessoryReadReport.requiresLiveRead(characteristicType: type, isMapped: mapped) else {
-                    report.skipUnmapped(characteristicID: id)
+                    report.skipUnmapped(characteristicID: characteristic.uniqueIdentifier)
                     continue
                 }
-                // A failed probe leaves the remaining rows unrefreshed. After a
-                // successful probe, finish the normal refresh with the same values
-                // and freshness contract as for an accessory HomeKit says is online.
-                let reachable = accessory.isReachable
-                let canContinue = recovered && reportedReachability(of: accessory)
-                let attestation: CharacteristicReadAttestation
-                if !reachable && !triedRecovery {
-                    triedRecovery = true
-                    attestation = await readDirectValue(characteristic, accessory: accessory, allowRecovery: true)
-                    recovered = attestation.succeeded
-                } else if !Task.isCancelled && (reachable || canContinue) {
-                    attestation = await readValueWithTimeout(characteristic)
-                } else {
-                    attestation = .completed(succeeded: false)
-                }
-                report.record(characteristicID: id, attestation: attestation)
+                let isMetadata = service.serviceType == HMServiceTypeAccessoryInformation
+                    || Self.recoveryMetadataNames.contains(name)
+                let isState = !isMetadata && (AccessoryModel.isInterestingState(name)
+                    || (mapped && CharacteristicMapper.isWebhookRelevant(name)))
+                readable.append((characteristic, isState, isMetadata))
             }
+        }
+
+        // A bridge can serve accessory information for an offline child.
+        // Select the state probe before reading anything in service order.
+        var probeID: UUID?
+        var recovered = false
+        var metadataFallbackID: UUID?
+        if !accessory.isReachable, !Task.isCancelled {
+            if let probe = readable.first(where: { $0.isState })?.characteristic {
+                probeID = probe.uniqueIdentifier
+                let attestation = await readDirectValue(probe, accessory: accessory, allowRecovery: true)
+                report.record(characteristicID: probe.uniqueIdentifier, attestation: attestation)
+                recovered = attestation.succeeded
+            }
+            if !reportedReachability(of: accessory) {
+                metadataFallbackID = readable.first(where: { $0.isMetadata })?.characteristic.uniqueIdentifier
+            }
+        }
+
+        for row in readable {
+            let characteristic = row.characteristic
+            let id = characteristic.uniqueIdentifier
+            guard id != probeID else { continue }
+            let attestation: CharacteristicReadAttestation
+            if !Task.isCancelled && (accessory.isReachable || (recovered && reportedReachability(of: accessory))) {
+                attestation = await readValueWithTimeout(characteristic)
+            } else if !Task.isCancelled && id == metadataFallbackID {
+                // Metadata can still be useful, but never proves reachability.
+                attestation = await readValueWithTimeout(characteristic, timeout: Self.recoveryReadTimeout)
+            } else {
+                attestation = .completed(succeeded: false)
+            }
+            report.record(characteristicID: id, attestation: attestation)
         }
         return report
     }
@@ -6202,14 +6223,22 @@ final class HomeKitManager: NSObject, Observable {
         allowRecovery: Bool, timeout: TimeInterval = HomeKitManager.readTimeout
     ) async -> CharacteristicReadAttestation {
         let reachable = accessory.isReachable
-        let timeout = reachable ? timeout : 2
-        return await reachability.read(
+        let wasReportedReachable = reportedReachability(of: accessory)
+        let timeout = reachable ? timeout : Self.recoveryReadTimeout
+        let result = await reachability.read(
             accessoryID: accessory.uniqueIdentifier.uuidString, homeKitReachable: reachable,
             allowRecovery: allowRecovery, timeout: timeout, onTimeout: { Self.logReadTimeout(timeout) }
         ) { completion in
             Self.startRead(characteristic, completion: completion)
         }
+        if wasReportedReachable != reportedReachability(of: accessory) { scheduleMenuDataPush() }
+        return result
     }
+
+    private static let recoveryReadTimeout: TimeInterval = 2
+    private static let recoveryMetadataNames: Set<String> = [
+        "name", "manufacturer", "model", "serial_number", "firmware_version", "hardware_version", "software_version",
+    ]
 
     /// Hard ceiling for a single HomeKit characteristic read.
     private static let readTimeout: TimeInterval = 6
