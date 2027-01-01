@@ -25,6 +25,16 @@ struct UpdateScene: ParsableCommand {
 
     var socketCommand: String { merge ? "patch_scene" : "update_scene" }
 
+    static func sceneTarget(in parsed: [String: Any]) throws -> (id: String?, name: String?) {
+        // Choose the field before casting so a malformed id cannot redirect the write by name.
+        let key = parsed["id"] == nil ? "name" : "id"
+        guard let target = parsed[key] as? String,
+              !target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ValidationError("Scene '\(key)' must be a non-empty string")
+        }
+        return (parsed["id"] as? String, parsed["name"] as? String)
+    }
+
     func run() throws {
         let data = try readCommandInputData(file)
         guard let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -39,11 +49,7 @@ struct UpdateScene: ParsableCommand {
                     + "plus either 'id' (preferred) or 'name' to identify the scene"
             )
         }
-        let id = parsed["id"] as? String
-        let name = parsed["name"] as? String
-        guard id != nil || name != nil else {
-            throw ValidationError("JSON input must contain 'id' or 'name'")
-        }
+        let (id, name) = try Self.sceneTarget(in: parsed)
 
         var args: [String: Any] = [
             "actions": actions,

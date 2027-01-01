@@ -785,6 +785,23 @@ struct AutomationsParsingTests {
     #expect(try UpdateScene.parse(["scene.json", "--merge"]).socketCommand == "patch_scene")
 }
 
+@Test func updateSceneRejectsInvalidIDInsteadOfFallingBackToName() throws {
+    for invalid in [NSNull(), false, 42, "", " \n"] as [Any] {
+        #expect(throws: ValidationError.self) {
+            try UpdateScene.sceneTarget(in: ["id": invalid, "name": "Evening", "actions": []])
+        }
+    }
+    #expect(throws: ValidationError.self) { try UpdateScene.sceneTarget(in: [:]) }
+    #expect(throws: ValidationError.self) { try UpdateScene.sceneTarget(in: ["name": " "]) }
+    let named = try UpdateScene.sceneTarget(in: ["name": "Evening"])
+    #expect(named.id == nil)
+    #expect(named.name == "Evening")
+    let id = UUID().uuidString
+    #expect(try UpdateScene.sceneTarget(in: ["id": "Evening", "name": "Other"]).id == "Evening")
+    #expect(try UpdateScene.sceneTarget(in: ["id": id]).id == id)
+    #expect(try UpdateScene.sceneTarget(in: ["id": id, "name": "Evening"]).id == id)
+}
+
 @Test func humanLockStateRequiresSuccessfulObservation() throws {
     try GetLockState.checkHumanRead(["refreshed": true])
     #expect(throws: CommandFailure.self) {

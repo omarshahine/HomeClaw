@@ -10,6 +10,18 @@ final class SceneUpdateTests: XCTestCase {
         XCTAssertNil(SocketServer.sceneUpdateReplacement(for: "import_scene"))
     }
 
+    func testSocketSceneUpdateUsesNameOnlyWhenIDIsAbsent() {
+        for invalid in [NSNull(), false, 42, "", " \n"] as [Any] {
+            XCTAssertNil(SocketServer.sceneUpdateTarget(in: ["id": invalid, "name": "Evening"]))
+        }
+        let id = UUID().uuidString
+        XCTAssertEqual(SocketServer.sceneUpdateTarget(in: ["id": "Evening", "name": "Other"]), "Evening")
+        XCTAssertEqual(SocketServer.sceneUpdateTarget(in: ["id": id, "name": "Evening"]), id)
+        XCTAssertEqual(SocketServer.sceneUpdateTarget(in: ["name": "Evening"]), "Evening")
+        XCTAssertNil(SocketServer.sceneUpdateTarget(in: [:]))
+        XCTAssertNil(SocketServer.sceneUpdateTarget(in: ["name": " "]))
+    }
+
     @MainActor
     func testExistingSecurityActionCanRoundTripButCannotChange() throws {
         let type = HMCharacteristicTypeTargetSecuritySystemState

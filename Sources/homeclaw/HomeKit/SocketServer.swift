@@ -51,6 +51,13 @@ final class SocketServer: @unchecked Sendable {
         "edit_automation_threshold",
     ]
 
+    static func sceneUpdateTarget(in args: [String: Any]) -> String? {
+        // Only an absent id permits selecting a scene by name.
+        guard let target = (args["id"] ?? args["name"]) as? String,
+              !target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return target
+    }
+
     static func sceneUpdateReplacement(for command: String) -> Bool? {
         switch command {
         case "update_scene": true
@@ -1396,8 +1403,8 @@ final class SocketServer: @unchecked Sendable {
                 )
 
             case let command where Self.sceneUpdateReplacement(for: command) != nil:
-                guard let nameOrID = (args["id"] as? String) ?? (args["name"] as? String) else {
-                    return encodeResponse(success: false, error: "Missing 'name' or 'id' argument")
+                guard let nameOrID = Self.sceneUpdateTarget(in: args) else {
+                    return encodeResponse(success: false, error: "Provide a non-empty string 'id', or omit 'id' and supply 'name'")
                 }
                 let actions: [[String: String]]
                 do {
