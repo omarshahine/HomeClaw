@@ -21,6 +21,12 @@
     "wrangler": "4.169.1"
   },
   "overrides": {
-    "css-what": "^8.1.0"
+    "css-what": "^8.1.0",
+    "svgo": {
+      "css-select": "7.0.0"
+    },
+    "miniflare": {
+      "ws": "8.23.4"
+    }
   }
 }
